@@ -105,6 +105,29 @@ O usuário quer montar um ecossistema em cima do sistema, automatizando o que fo
 
 ---
 
+## Como começar um livro novo
+
+Cada livro tem a sua própria sessão do Claude Code.
+
+1. Abra uma **sessão nova** com a pasta deste projeto (`leitura-just-in-time`).
+2. Anexe o PDF ou EPUB (ou informe o caminho) e cole a mensagem abaixo, preenchendo o objetivo:
+
+   ```
+   Livro novo para o projeto: <caminho do PDF/EPUB>
+   Objetivo: <o que você quer aprender com este livro e por quê>
+   Siga o fluxo do CLAUDE.md: copie o livro, registre o objetivo e gere o mapa.
+   ```
+
+3. A sessão copia o livro, extrai o texto, registra o objetivo e gera o mapa, que passa pelo revisor e entra no leitor.
+4. Depois, peça os relatórios na mesma sessão: "capítulo 1", "capítulo 2"… ou um tema ("sagas").
+5. Para ler, abra o `leitor.html`. Ele mostra todos os livros juntos, cada um com seu progresso.
+
+**Dicas**
+- Para continuar um livro depois, volte à sessão dele. Se ela não existir mais, abra uma nova e diga "continuar o livro <título>": tudo que a sessão precisa está nos arquivos.
+- Se for ler pelo celular, ligue o Remote Control na sessão do livro.
+
+---
+
 ## Estrutura da pasta
 
 - `livros/` — PDFs/EPUBs fornecidos pelo usuário (fora do git).
