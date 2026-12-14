@@ -109,15 +109,13 @@ Você leria no original cerca de **45% do livro**, uma redução de ~55%, dentro
 
 ---
 
-## 4. Ordem de leitura sugerida
+## 4. Ordem de leitura
 
-1. **Base mental:** cap. 1 (relatório) → 2 → 4 → 5
-2. **Medir e escopar:** 6 → 7 → 3 (relatório + connascence)
-3. **Estrutura:** 8 → 9 (relatório + particionamento)
-4. **Estilos:** relatórios de 10, 11 e 14 → **15** → **18** → **19**
-5. **Padrões e decisões:** 20 (relatório) → **21**
-6. **Soft skills e contexto:** relatórios de 22 a 26
-7. **Fechamento:** **27**
+A ordem é a do próprio livro, do capítulo 1 ao 27. A classificação decide *como* ler cada capítulo, não *quando*:
+
+- 🔴 relatório primeiro, depois o original.
+- 🟡 só o relatório, mais os trechos marcados.
+- ⚪ um relatório curto, só para saber que o assunto existe e onde ele está.
 
 ---
 
@@ -266,4 +264,4 @@ Use esta lista para voltar ao livro sob demanda. As páginas são as impressas; 
 
 Peça um relatório por capítulo ou por tema. Por exemplo: "capítulo 2", "architecture quantum" ou "sagas".
 
-Pela ordem sugerida, o primeiro relatório seria o do **capítulo 1** (relatório só), seguido do **capítulo 2** (🔴, ler com o relatório como guia).
+Os relatórios seguem a ordem do livro, a partir do **capítulo 1**.

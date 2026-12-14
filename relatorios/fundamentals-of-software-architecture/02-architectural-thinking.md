@@ -31,7 +31,7 @@ Na prática quase toda decisão fica no meio do caminho. Para posicionar uma dec
 | **Esforço para mudar** | Difícil de desfazer ("the stuff that's hard to change", de Fowler) | Fácil de refazer |
 | **Peso dos trade-offs** | Trade-offs grandes (ex.: microsserviços trazem escala, mas também custo e complexidade) | Trade-offs pequenos (ex.: quebrar uma classe em duas) |
 
-**Por que importa:** o critério diz **quem é responsável** pela decisão. Decisões perto do lado da arquitetura são do arquiteto, e decisões perto do lado do design são do time.
+**Por que importa:** segundo o livro, o espectro ajuda a definir **quem é responsável** pela decisão. *Leitura minha:* na prática, isso costuma significar que decisões perto do lado da arquitetura ficam com o arquiteto, e decisões perto do lado do design ficam com o time.
 
 ### 2. Amplitude técnica > profundidade (p. 20–24)
 
@@ -52,7 +52,8 @@ Para um dev, a carreira é crescer o topo. Para um arquiteto, é **alargar o mei
 
 ### 3. Como ganhar amplitude (p. 24–29)
 
-- **Regra dos 20 minutos:** pelo menos 20 minutos por dia aprendendo algo novo, **de manhã, antes de abrir o e-mail**. Almoço e noite quase nunca funcionam.
+- **Regra dos 20 minutos:** pelo menos 20 minutos por dia aprendendo algo novo, **de manhã, antes de abrir o e-mail**. Almoço e noite quase nunca funcionam. O livro sugere fontes como InfoQ, DZone Refcardz e o próprio Technology Radar.
+- **Por que um radar (p. 25–26):** um dos autores viu uma empresa inteira perder o conhecimento acumulado em Clipper quando o mercado migrou de DOS para Windows. Quem investe pesado numa tecnologia acaba vivendo numa **bolha**, uma câmara de eco onde não chegam avaliações de fora, e só percebe a queda quando já é tarde.
 - **Radar pessoal**, inspirado no Thoughtworks Technology Radar. São quatro quadrantes (ferramentas, linguagens e frameworks, técnicas, plataformas) e quatro anéis, que no uso pessoal ganham este sentido:
 
 | Anel | Significado pessoal |
@@ -60,9 +61,9 @@ Para um dev, a carreira é crescer o topo. Para um arquiteto, é **alargar o mei
 | **Hold** | Evitar, inclusive *hábitos* de baixo valor (ex.: fofoca de fórum) |
 | **Assess** | Ouvi falar bem, quero avaliar |
 | **Trial** | Estou experimentando (spikes, POCs) para poder incluir em análises de trade-off |
-| **Adopt** | O que já uso e recomendo |
+| **Adopt** | As novidades que mais me empolgam e as melhores práticas que uso para problemas específicos |
 
-A recomendação é tratar o seu portfólio técnico **como uma carteira de investimentos: diversificar**. Isso inclui tecnologias de alta demanda e algumas apostas. O livro também ressalta que o *exercício* de montar o radar vale mais que o resultado, porque obriga você a reservar tempo para pensar nisso.
+A recomendação é tratar o seu portfólio técnico **como uma carteira de investimentos: diversificar**. Isso inclui tecnologias de alta demanda e algumas apostas. O livro também ressalta que o *exercício* de montar o radar vale mais que o resultado, porque obriga você a reservar tempo para pensar nisso. Para a visualização, a Thoughtworks oferece a ferramenta **Build Your Own Radar**, que gera o radar a partir de uma planilha.
 
 ### 4. Analisar trade-offs: o exemplo do leilão (p. 30–33)
 
@@ -88,11 +89,15 @@ Pensar como arquiteto também é **traduzir objetivos de negócio em caracterís
 
 O livro defende que todo arquiteto **deve programar**. O risco é a **Bottleneck Trap**: o arquiteto assume código do caminho crítico (o framework, as partes difíceis), não tem tempo de entregar, e o time fica travado esperando.
 
-**Como evitar:** delegar o caminho crítico ao time e pegar uma funcionalidade de negócio pequena, uma a três iterações à frente.
+**Como evitar:** delegar o caminho crítico ao time e pegar uma funcionalidade de negócio pequena, uma a três iterações à frente. Isso tem três efeitos:
+
+- O arquiteto continua escrevendo código de produção sem travar ninguém.
+- O time passa a ser dono das partes difíceis do sistema e as entende melhor.
+- O arquiteto sente as mesmas dores de processo e ambiente que o time, e tem motivo para melhorá-las.
 
 **Formas de manter a profundidade técnica:**
 
-- **POCs frequentes**, com qualidade de produção, porque o "código descartável" costuma virar referência para o time.
+- **POCs frequentes**, com qualidade de produção, porque o "código descartável" costuma virar referência para o time. Exemplo do livro: na dúvida entre duas soluções de cache, implementar as duas e comparar esforço, performance e tolerância a falhas.
 - **Atacar dívida técnica**, que é baixa prioridade e não trava a iteração se atrasar.
 - **Corrigir bugs**, o que também revela fraquezas da arquitetura.
 - **Automatizar** tarefas repetitivas do time, como validadores e **fitness functions** (cap. 6).
@@ -102,8 +107,12 @@ O livro defende que todo arquiteto **deve programar**. O risco é a **Bottleneck
 
 ## Trade-offs, limites e pontos datados
 
-- **A tabela do leilão envelheceu em parte.** O livro trata "tópico vs. fila" como binário e diz que tópicos não permitem monitorar nem escalar por consumidor. Hoje os brokers mais usados resolvem isso com um **meio-termo**: **SNS → SQS** (fan-out) na AWS e **topic + subscriptions** no Azure Service Bus. Nos dois, cada assinatura se comporta como uma fila própria, que pode ser monitorada e escalada à parte, com filtro e permissão por assinatura. No Kafka, o *consumer lag* por grupo cumpre o papel de "tamanho da fila". O próprio livro admite que o trade-off "é específico da tecnologia", ao citar AMQP. **A lição continua valendo, mas os detalhes da tabela dependem do broker.** É um ótimo exemplo da 3ª lei: a resposta fica no espectro, não em A ou B.
-- **"Não dá para perguntar a um LLM" é meia verdade.** Um LLM não sabe o *seu* contexto (orçamento, time, cultura), mas é útil para **levantar trade-offs que você não considerou**. O próprio livro discute isso no cap. 21. O julgamento final continua sendo seu.
+- **A tabela do leilão envelheceu em parte.**
+  - **O que o livro diz:** trata "tópico vs. fila" como binário e afirma que tópicos não permitem monitorar nem escalar por consumidor. Mas ele mesmo admite que esse ponto é específico da tecnologia, citando o AMQP (p. 32–33).
+  - **AWS e Azure:** hoje o meio-termo é padrão. **SNS → SQS** (fan-out) e **topic + subscriptions** no Service Bus fazem cada assinatura se comportar como uma fila própria, com monitoramento, escala, filtro e permissão independentes.
+  - **Kafka:** o *consumer lag* por grupo cumpre o papel de "tamanho da fila".
+  - **Lição:** o método de análise continua valendo, mas os detalhes da tabela dependem do broker. É um ótimo exemplo da 3ª lei: a resposta fica no espectro, não em A ou B.
+- **"Não dá para perguntar a um LLM" é meia verdade.** Um LLM não sabe o *seu* contexto (orçamento, time, cultura), mas é útil para **levantar trade-offs que você não considerou**. O próprio livro recomenda esse uso no cap. 21 (p. 403). No cap. 26 (p. 484–485), os autores contam que tiveram pouco sucesso usando LLMs para *decidir*. O julgamento final continua sendo seu.
 - **Amplitude sem profundidade nenhuma vira superficialidade.** O livro pede para manter *alguma* expertise, mas não diz quanto. Um modelo prático é o profissional em "T" ou em "π": uma ou duas áreas fundas (no seu caso, .NET e sistemas distribuídos) e muita largura em volta.
 - **Os critérios de arquitetura vs. design são subjetivos**, como o próprio livro admite. Eles servem para a conversa, não como regra.
 
@@ -112,7 +121,8 @@ O livro defende que todo arquiteto **deve programar**. O risco é a **Bottleneck
 ## No mundo real (sua stack)
 
 - **Leilão em AWS:** um tópico SNS com uma fila SQS por consumidor dá a extensibilidade do tópico com o isolamento das filas. Com **KEDA** no Kubernetes você escala cada consumidor pelo tamanho da *sua* fila, que é justamente o ponto fraco do tópico puro na tabela do livro.
-- **Em .NET com MassTransit (ou NServiceBus):** a diferença aparece na API. `Publish` é evento para quem quiser ouvir (tópico), e `Send` é comando para um destinatário (fila). Escolher entre os dois é fazer a análise do leilão em miniatura.
+- **Em .NET com MassTransit (ou NServiceBus):** a diferença aparece na API. `Publish` é evento para quem quiser ouvir (tópico), e `Send` é comando para um destinatário (fila). Escolher entre os dois é fazer a análise do leilão em miniatura. Atenção à licença: o NServiceBus é comercial, e o MassTransit passou a ter licença comercial a partir da v9. Isso também entra na análise de trade-off.
+- **Automatizar como no livro:** o ArchUnit que o livro cita (p. 35) tem equivalentes em .NET, o **ArchUnitNET** e o **NetArchTest**. Escrever esses testes é uma boa forma de continuar programando como arquiteto, e é a ponte para as fitness functions do cap. 6.
 - **Arquitetura vs. design no seu dia a dia:** "cada microsserviço tem o próprio banco" fica perto do lado da arquitetura (estratégico, caro de mudar, trade-offs grandes). "Usar Dapper ou EF Core neste serviço" fica perto do design, *salvo* se houver um requisito de performance que force a escolha para o sistema todo.
 - **Seu radar pessoal agora:** Go provavelmente está em *Trial*. Assuntos como modular monolith, EDA, KEDA ou OpenTelemetry podem entrar em *Assess* ou *Trial* conforme você avança no livro. Se quiser, dá para montar o radar no Notion, junto do seu roadmap de estudos.
 - **Bottleneck Trap em times .NET:** é o arquiteto que escreve sozinho o "Core/Shared" (base repositories, pipeline do MediatR, wrappers de mensageria) e vira dono exclusivo dele. É melhor delegar e revisar.
@@ -128,6 +138,7 @@ O livro defende que todo arquiteto **deve programar**. O risco é a **Bottleneck
 | **24–29** | Regra dos 20 minutos e radar | **Rápido.** O relatório cobre bem |
 | **30–33** | O exemplo do leilão (tópico vs. filas) | **Devagar.** É o modelo de análise de trade-off do livro inteiro |
 | **33–35** | Bottleneck Trap e formas de manter a profundidade técnica | Normal |
+| **36** | Fechamento, que só aponta para os próximos capítulos | **Pular** |
 
 ---
 
@@ -139,4 +150,4 @@ O livro defende que todo arquiteto **deve programar**. O risco é a **Bottleneck
 
 ---
 
-> **Próximo na ordem sugerida:** cap. 4 — *Architectural Characteristics Defined* (🔴). O cap. 3 (Modularity) fica para depois do cap. 7, como relatório.
+> **Próximo:** cap. 3 — *Modularity* (🟡). Só o relatório, mais as p. 49–53 (connascence) no original.
