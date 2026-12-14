@@ -109,3 +109,6 @@ O usuário quer montar um ecossistema em cima do sistema, automatizando o que fo
 
 - `livros/` — PDFs/EPUBs fornecidos pelo usuário (fora do git).
 - `relatorios/` — mapas e relatórios gerados, um subdiretório por livro.
+- `leitor.html` — leitor dos relatórios no navegador, gerado por `python scripts/gerar_leitor.py` (fora do git).
+- `leitor/template.html` — o modelo do leitor.
+- `scripts/` — gerador do leitor e verificador de cópia literal.

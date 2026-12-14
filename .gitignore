@@ -1,2 +1,3 @@
 livros/*
 !livros/.gitkeep
+leitor.html

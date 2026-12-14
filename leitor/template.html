@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leitura Just-in-Time</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --bg-side: #f3f1ec; --fg: #23211d; --fg-soft: #6b665d;
+    --line: #e2ded5; --accent: #2f5d8a; --accent-soft: #e6eef6;
+    --code-bg: #efece5; --quote-bg: #f1efe9; --row-alt: #f6f4ef;
+    --red: #c4473a; --yellow: #c99a1e; --white: #9a958c;
+    --font-size: 18px;
+  }
+  [data-theme="dark"] {
+    --bg: #1a1b1e; --bg-side: #212226; --fg: #e4e1da; --fg-soft: #9c978d;
+    --line: #34353a; --accent: #7fb0e0; --accent-soft: #263445;
+    --code-bg: #2a2b30; --quote-bg: #24262b; --row-alt: #1f2024;
+  }
+  * { box-sizing: border-box; }
+  html { font-size: var(--font-size); }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.7; -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); }
+
+  /* layout */
+  .app { display: grid; grid-template-columns: 300px minmax(0, 1fr) 220px; min-height: 100vh; }
+  aside.side {
+    background: var(--bg-side); border-right: 1px solid var(--line);
+    position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 1.2rem 1rem 2rem;
+    font-size: 0.86rem;
+  }
+  main { padding: 2.5rem 3rem 5rem; min-width: 0; }
+  /* ~65–70 caracteres por linha: a faixa clássica de conforto de leitura */
+  .doc { max-width: 68ch; margin: 0 auto; }
+  nav.toc {
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    padding: 2.6rem 1rem 2rem 0; font-size: 0.8rem;
+  }
+
+  /* sidebar */
+  .brand { font-weight: 700; font-size: 1rem; margin: 0 0 0.8rem; }
+  .tools { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.9rem; }
+  .tools button, .topbar button {
+    border: 1px solid var(--line); background: var(--bg); color: var(--fg);
+    border-radius: 6px; padding: 0.25rem 0.55rem; cursor: pointer; font-size: 0.8rem;
+  }
+  .search {
+    width: 100%; padding: 0.45rem 0.6rem; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--fg); font-size: 0.85rem; margin-bottom: 1rem;
+  }
+  .group { margin-bottom: 1.3rem; }
+  .group-title {
+    font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--fg-soft); margin: 0 0 0.35rem; font-weight: 600;
+  }
+  .progress { height: 4px; background: var(--line); border-radius: 2px; margin: 0.2rem 0 0.5rem; overflow: hidden; }
+  .progress > span { display: block; height: 100%; background: var(--accent); }
+  .progress-label { font-size: 0.72rem; color: var(--fg-soft); margin-bottom: 0.3rem; }
+  .side ul { list-style: none; margin: 0; padding: 0; }
+  .side li a {
+    display: flex; gap: 0.45rem; align-items: baseline; padding: 0.28rem 0.45rem;
+    border-radius: 6px; text-decoration: none; color: var(--fg);
+  }
+  .side li a:hover { background: var(--accent-soft); }
+  .side li a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .side li a .t { flex: 1; }
+  .side li a.lido .t { color: var(--fg-soft); }
+  .side li a .check { font-size: 0.75rem; color: var(--accent); }
+  .badge { font-size: 0.72rem; width: 1.1em; text-align: center; }
+  .empty { color: var(--fg-soft); font-style: italic; padding: 0.3rem 0.45rem; }
+
+  /* toc */
+  .toc-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-soft); margin-bottom: 0.4rem; font-weight: 600; }
+  .toc a { display: block; color: var(--fg-soft); text-decoration: none; padding: 0.18rem 0; border-left: 2px solid transparent; padding-left: 0.6rem; }
+  .toc a.h3 { padding-left: 1.3rem; }
+  .toc a:hover, .toc a.on { color: var(--accent); border-left-color: var(--accent); }
+
+  /* document */
+  .crumb { font-size: 0.8rem; color: var(--fg-soft); margin-bottom: 0.3rem; }
+  .doc h1 { font-size: 1.9rem; line-height: 1.25; margin: 0 0 1.2rem; }
+  .doc h2 { font-size: 1.35rem; margin: 2.6rem 0 0.8rem; padding-bottom: 0.3rem; border-bottom: 1px solid var(--line); }
+  .doc h3 { font-size: 1.1rem; margin: 2rem 0 0.6rem; }
+  .doc h4 { font-size: 1rem; margin: 1.6rem 0 0.5rem; }
+  .doc h2, .doc h3 { scroll-margin-top: 1.2rem; }
+  .doc p { margin: 0 0 1rem; }
+  .doc ul, .doc ol { margin: 0 0 1.1rem; padding-left: 1.4rem; }
+  .doc li { margin: 0.3rem 0; }
+  .doc li > ul, .doc li > ol { margin: 0.3rem 0 0.4rem; }
+  .doc hr { border: 0; border-top: 1px solid var(--line); margin: 2.4rem 0; }
+  .doc code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.88em; }
+  .doc pre { background: var(--code-bg); padding: 0.9rem 1rem; border-radius: 8px; overflow-x: auto; font-size: 0.85rem; line-height: 1.5; }
+  .doc pre code { background: none; padding: 0; }
+  .doc blockquote {
+    margin: 0 0 1.3rem; padding: 0.8rem 1.1rem; background: var(--quote-bg);
+    border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; color: var(--fg);
+  }
+  .doc blockquote p:last-child { margin-bottom: 0; }
+  .table-wrap { overflow-x: auto; margin: 0 0 1.3rem; border: 1px solid var(--line); border-radius: 8px; }
+  .doc table { border-collapse: collapse; width: 100%; font-size: 0.9rem; line-height: 1.5; }
+  .doc th, .doc td { padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
+  .doc th { background: var(--bg-side); font-weight: 600; }
+  .doc tr:last-child td { border-bottom: 0; }
+  .doc tbody tr:nth-child(even) td { background: var(--row-alt); }
+
+  .doc-actions { display: flex; gap: 0.6rem; align-items: center; margin: 2.5rem 0 1rem; }
+  .btn-lido {
+    border: 1px solid var(--accent); background: transparent; color: var(--accent);
+    border-radius: 8px; padding: 0.45rem 0.9rem; cursor: pointer; font-size: 0.9rem;
+  }
+  .btn-lido.on { background: var(--accent); color: var(--bg); }
+  .pager { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; margin-top: 1rem; }
+  .pager a {
+    border: 1px solid var(--line); border-radius: 8px; padding: 0.7rem 0.9rem;
+    text-decoration: none; color: var(--fg); font-size: 0.9rem;
+  }
+  .pager a small { display: block; color: var(--fg-soft); font-size: 0.75rem; }
+  .pager a.next { text-align: right; grid-column: 2; }
+  .pager a:hover { border-color: var(--accent); }
+  .gerado { margin-top: 3rem; font-size: 0.75rem; color: var(--fg-soft); text-align: center; }
+
+  /* lembrete de pausa */
+  .pausa {
+    position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 30; max-width: 340px;
+    display: none; flex-direction: column; gap: 0.35rem;
+    background: var(--bg); color: var(--fg); border: 1px solid var(--accent);
+    border-radius: 10px; padding: 0.9rem 1rem; font-size: 0.88rem; line-height: 1.5;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.15);
+  }
+  .pausa.on { display: flex; }
+  .pausa button {
+    align-self: flex-end; border: 0; background: var(--accent); color: var(--bg);
+    border-radius: 6px; padding: 0.3rem 0.8rem; cursor: pointer; font-size: 0.82rem;
+  }
+
+  /* mobile */
+  .topbar { display: none; }
+  @media (max-width: 1150px) {
+    .app { grid-template-columns: 280px minmax(0, 1fr); }
+    nav.toc { display: none; }
+  }
+  @media (max-width: 800px) {
+    .app { display: block; }
+    aside.side {
+      position: fixed; left: 0; top: 0; bottom: 0; width: 85vw; max-width: 320px; z-index: 20;
+      transform: translateX(-100%); transition: transform 0.2s ease; box-shadow: 0 0 30px rgba(0,0,0,0.25);
+    }
+    body.menu-open aside.side { transform: none; }
+    .scrim { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.35); z-index: 10; }
+    body.menu-open .scrim { display: block; }
+    .topbar {
+      display: flex; align-items: center; gap: 0.6rem; position: sticky; top: 0; z-index: 5;
+      background: var(--bg); border-bottom: 1px solid var(--line); padding: 0.55rem 0.9rem;
+    }
+    .topbar .t { font-size: 0.85rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    main { padding: 1.4rem 1.1rem 4rem; }
+    .doc h1 { font-size: 1.5rem; }
+    .pager { grid-template-columns: 1fr; }
+    .pager a.next { grid-column: 1; }
+  }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <button id="menu" aria-label="Abrir menu">☰</button>
+  <span class="t" id="topbar-title"></span>
+</div>
+<div class="scrim" id="scrim"></div>
+<div class="app">
+  <aside class="side" id="side">
+    <p class="brand">📚 Leitura Just-in-Time</p>
+    <div class="tools">
+      <button id="tema" title="Alternar tema claro/escuro">◐ Tema</button>
+      <button id="menor" title="Diminuir fonte">A−</button>
+      <button id="maior" title="Aumentar fonte">A+</button>
+      <button id="pausas" title="Lembrete de pausa a cada 20 min de leitura (regra 20-20-20)"></button>
+    </div>
+    <input class="search" id="busca" type="search" placeholder="Buscar nos relatórios…">
+    <div id="nav"></div>
+  </aside>
+  <main>
+    <div class="doc">
+      <div class="crumb" id="crumb"></div>
+      <article id="conteudo"></article>
+      <div class="doc-actions"><button class="btn-lido" id="btn-lido"></button></div>
+      <div class="pager" id="pager"></div>
+      <p class="gerado" id="gerado"></p>
+    </div>
+  </main>
+  <nav class="toc" id="toc"></nav>
+</div>
+
+<div class="pausa" id="pausa" role="status" aria-live="polite">
+  <strong>Hora da pausa 20-20-20</strong>
+  <span>Olhe para algo a uns 6 metros por 20 segundos e pisque algumas vezes.</span>
+  <button id="pausa-ok">Feito</button>
+</div>
+
+<script id="dados" type="application/json">__DADOS__</script>
+<script>
+(() => {
+  const DADOS = JSON.parse(document.getElementById('dados').textContent);
+
+  // ---------- Markdown (subconjunto usado nos relatórios) ----------
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const semAcento = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const slug = s => semAcento(s.replace(/<[^>]+>/g, '')).toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'secao';
+
+  function inline(s) {
+    return s.split(/(`[^`]+`)/).map(p => {
+      if (/^`[^`]+`$/.test(p)) return '<code>' + esc(p.slice(1, -1)) + '</code>';
+      p = esc(p);
+      p = p.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => `<a href="${u}">${t}</a>`);
+      p = p.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+      p = p.replace(/(^|[^\w*])\*(?!\s)([^*\n]+?)\*(?!\w)/g, '$1<em>$2</em>');
+      return p;
+    }).join('');
+  }
+
+  const RE_ITEM = /^(\s*)([-*]|\d+\.)\s+(.*)$/;
+
+  function lista(linhas) {
+    const itens = [];
+    for (const l of linhas) {
+      const m = l.match(RE_ITEM);
+      if (m) itens.push({ ind: m[1].length, ord: /\d/.test(m[2]), ini: parseInt(m[2], 10), txt: m[3] });
+      else if (itens.length) itens[itens.length - 1].txt += ' ' + l.trim();
+    }
+    let pos = 0;
+    function montar(ind) {
+      const { ord, ini } = itens[pos];
+      let html = ord ? `<ol${ini > 1 ? ` start="${ini}"` : ''}>` : '<ul>';
+      while (pos < itens.length && itens[pos].ind >= ind) {
+        const it = itens[pos++];
+        let txt = it.txt.replace(/^\[ \]\s/, '☐ ').replace(/^\[[xX]\]\s/, '☑ ');
+        let li = inline(txt);
+        if (pos < itens.length && itens[pos].ind > it.ind) li += montar(itens[pos].ind);
+        html += '<li>' + li + '</li>';
+      }
+      return html + (ord ? '</ol>' : '</ul>');
+    }
+    let html = '';
+    while (pos < itens.length) html += montar(itens[pos].ind);
+    return html;
+  }
+
+  function tabela(linhas) {
+    const cel = r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+    const cab = cel(linhas[0]);
+    const al = cel(linhas[1]).map(c => c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : '');
+    const st = i => al[i] ? ` style="text-align:${al[i]}"` : '';
+    let h = '<div class="table-wrap"><table><thead><tr>' +
+      cab.map((c, i) => `<th${st(i)}>${inline(c)}</th>`).join('') + '</tr></thead><tbody>';
+    for (const r of linhas.slice(2)) h += '<tr>' + cel(r).map((c, i) => `<td${st(i)}>${inline(c)}</td>`).join('') + '</tr>';
+    return h + '</tbody></table></div>';
+  }
+
+  function md(src) {
+    const L = src.replace(/\r/g, '').split('\n');
+    const out = [];
+    let i = 0;
+    const inicioBloco = l => /^(#{1,6}\s|>|```|\|)/.test(l) || RE_ITEM.test(l) || /^(-{3,}|\*{3,})\s*$/.test(l);
+    while (i < L.length) {
+      const l = L[i];
+      if (!l.trim()) { i++; continue; }
+      if (/^```/.test(l)) {
+        const buf = []; i++;
+        while (i < L.length && !/^```/.test(L[i])) buf.push(L[i++]);
+        out.push('<pre><code>' + esc(buf.join('\n')) + '</code></pre>'); i++; continue;
+      }
+      const h = l.match(/^(#{1,6})\s+(.*)$/);
+      if (h) {
+        const n = h[1].length, txt = inline(h[2]);
+        out.push(`<h${n} id="${slug(h[2])}">${txt}</h${n}>`); i++; continue;
+      }
+      if (/^(-{3,}|\*{3,})\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
+      if (/^>/.test(l)) {
+        const buf = [];
+        while (i < L.length && /^>/.test(L[i])) buf.push(L[i++].replace(/^> ?/, ''));
+        out.push('<blockquote>' + md(buf.join('\n')) + '</blockquote>'); continue;
+      }
+      if (/^\|/.test(l) && i + 1 < L.length && /^\|?\s*:?-{2,}/.test(L[i + 1])) {
+        const buf = [];
+        while (i < L.length && /^\|/.test(L[i])) buf.push(L[i++]);
+        out.push(tabela(buf)); continue;
+      }
+      if (RE_ITEM.test(l)) {
+        const buf = [];
+        while (i < L.length && L[i].trim() && (RE_ITEM.test(L[i]) || /^\s+\S/.test(L[i]))) buf.push(L[i++]);
+        out.push(lista(buf)); continue;
+      }
+      const buf = [];
+      while (i < L.length && L[i].trim() && !(buf.length && inicioBloco(L[i]))) buf.push(L[i++].trim());
+      out.push('<p>' + inline(buf.join(' ')) + '</p>');
+    }
+    return out.join('\n');
+  }
+
+  // ---------- Dados ----------
+  const docs = [];      // lista plana, na ordem de navegação
+  const grupos = [];    // { titulo, chave, docs: [] }
+  const addGrupo = (titulo, chave, lista, contaProgresso) => {
+    const g = { titulo, chave, docs: [], contaProgresso };
+    for (const d of lista) {
+      const doc = { ...d, grupo: g, chave: chave + '/' + d.id };
+      doc.texto = semAcento(d.md).toLowerCase();
+      g.docs.push(doc); docs.push(doc);
+    }
+    grupos.push(g);
+  };
+  for (const livro of DADOS.livros) addGrupo(livro.titulo, livro.id, livro.docs, true);
+  addGrupo('Projeto', '_projeto', DADOS.projeto, false);
+
+  // ---------- Estado ----------
+  // localStorage pode estar bloqueado (visualizadores embutidos, data: URLs):
+  // nesse caso o estado vale só enquanto a página estiver aberta.
+  const memoria = {};
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return memoria[k] ?? null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { memoria[k] = String(v); } },
+  };
+  const LS = 'leitor-jit:';
+  const lidos = new Set(JSON.parse(store.get(LS + 'lidos') || '[]'));
+  const salvarLidos = () => store.set(LS + 'lidos', JSON.stringify([...lidos]));
+  let fonte = parseFloat(store.get(LS + 'fonte') || '18');
+  // Tema claro por padrão: texto escuro em fundo claro tem melhor desempenho de
+  // leitura. O escuro fica no botão, para ambientes com pouca luz.
+  const tema = store.get(LS + 'tema') || 'light';
+  document.documentElement.dataset.theme = tema;
+  document.documentElement.style.setProperty('--font-size', fonte + 'px');
+
+  // ---------- Navegação lateral ----------
+  const $ = id => document.getElementById(id);
+  function contaVeis(g) { return g.docs.filter(d => d.tipo === 'capitulo'); }
+
+  function desenharNav(filtro = '') {
+    const q = semAcento(filtro.trim()).toLowerCase();
+    const atual = docAtual();
+    let html = '';
+    for (const g of grupos) {
+      const vis = g.docs.filter(d => !q || semAcento(d.titulo).toLowerCase().includes(q) || d.texto.includes(q));
+      if (q && !vis.length) continue;
+      html += `<div class="group"><p class="group-title">${esc(g.titulo)}</p>`;
+      if (g.contaProgresso && !q) {
+        const caps = contaVeis(g);
+        if (caps.length) {
+          const n = caps.filter(d => lidos.has(d.chave)).length;
+          html += `<div class="progress-label">${n} de ${caps.length} relatórios lidos</div>` +
+            `<div class="progress"><span style="width:${(100 * n / caps.length).toFixed(0)}%"></span></div>`;
+        }
+      }
+      html += '<ul>';
+      for (const d of vis) {
+        const cls = [d === atual ? 'active' : '', lidos.has(d.chave) ? 'lido' : ''].join(' ');
+        html += `<li><a href="#${encodeURI(d.chave)}" class="${cls}">` +
+          `<span class="badge">${d.classe || (d.tipo === 'mapa' ? '🗺️' : d.tipo === 'objetivo' ? '🎯' : '📄')}</span>` +
+          `<span class="t">${esc(d.titulo)}</span>` +
+          `${lidos.has(d.chave) ? '<span class="check">✓</span>' : ''}</a></li>`;
+      }
+      if (!vis.length) html += '<li class="empty">Nenhum relatório ainda.</li>';
+      html += '</ul></div>';
+    }
+    if (!html) html = '<p class="empty">Nada encontrado.</p>';
+    $('nav').innerHTML = html;
+  }
+
+  // ---------- Documento ----------
+  function docAtual() {
+    const chave = decodeURI(location.hash.slice(1));
+    return docs.find(d => d.chave === chave) || null;
+  }
+
+  function abrir() {
+    let d = docAtual();
+    if (!d) { d = docs[0]; if (!d) return; history.replaceState(null, '', '#' + encodeURI(d.chave)); }
+    $('crumb').textContent = d.grupo.titulo;
+    $('conteudo').innerHTML = md(d.md);
+    $('topbar-title').textContent = d.titulo;
+    document.title = d.titulo + ' · Leitura Just-in-Time';
+
+    // links internos para outros .md viram navegação no leitor
+    $('conteudo').querySelectorAll('a[href]').forEach(a => {
+      const href = a.getAttribute('href');
+      const m = href.match(/([^/#]+)\.md(?::\d+)?$/);
+      if (!m) { if (/^https?:/.test(href)) a.target = '_blank'; return; }
+      const alvo = d.grupo.docs.find(x => x.arquivo === m[1] + '.md') || docs.find(x => x.arquivo === m[1] + '.md');
+      if (alvo) a.setAttribute('href', '#' + encodeURI(alvo.chave));
+    });
+
+    // sumário da página
+    const hs = [...$('conteudo').querySelectorAll('h2, h3')];
+    $('toc').innerHTML = hs.length
+      ? '<div class="toc-title">Nesta página</div><div class="toc">' +
+        hs.map(h => `<a href="#" data-alvo="${h.id}" class="${h.tagName.toLowerCase()}">${h.textContent}</a>`).join('') + '</div>'
+      : '';
+
+    // lido
+    const b = $('btn-lido');
+    const pintar = () => {
+      const on = lidos.has(d.chave);
+      b.classList.toggle('on', on);
+      b.textContent = on ? '✓ Lido' : 'Marcar como lido';
+    };
+    b.onclick = () => { lidos.has(d.chave) ? lidos.delete(d.chave) : lidos.add(d.chave); salvarLidos(); pintar(); desenharNav($('busca').value); };
+    pintar();
+
+    // anterior / próximo dentro do mesmo grupo
+    const lst = d.grupo.docs, k = lst.indexOf(d);
+    const ant = lst[k - 1], prox = lst[k + 1];
+    $('pager').innerHTML =
+      (ant ? `<a href="#${encodeURI(ant.chave)}"><small>← Anterior</small>${esc(ant.titulo)}</a>` : '') +
+      (prox ? `<a class="next" href="#${encodeURI(prox.chave)}"><small>Próximo →</small>${esc(prox.titulo)}</a>` : '');
+
+    desenharNav($('busca').value);
+    document.body.classList.remove('menu-open');
+    window.scrollTo(0, 0);
+  }
+
+  $('toc').addEventListener('click', e => {
+    const a = e.target.closest('a[data-alvo]');
+    if (!a) return;
+    e.preventDefault();
+    document.getElementById(a.dataset.alvo)?.scrollIntoView({ behavior: 'smooth' });
+  });
+  const marcarToc = () => {
+    const hs = [...document.querySelectorAll('#conteudo h2, #conteudo h3')];
+    let on = null;
+    for (const h of hs) if (h.getBoundingClientRect().top < 120) on = h.id;
+    document.querySelectorAll('.toc a').forEach(a => a.classList.toggle('on', a.dataset.alvo === on));
+  };
+  addEventListener('scroll', marcarToc, { passive: true });
+
+  // ---------- Controles ----------
+  $('busca').addEventListener('input', e => desenharNav(e.target.value));
+  $('tema').onclick = () => {
+    const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t; store.set(LS + 'tema', t);
+  };
+  const mudarFonte = delta => {
+    fonte = Math.min(22, Math.max(14, fonte + delta));
+    document.documentElement.style.setProperty('--font-size', fonte + 'px');
+    store.set(LS + 'fonte', fonte);
+  };
+  $('menor').onclick = () => mudarFonte(-1);
+  $('maior').onclick = () => mudarFonte(1);
+  // Lembrete 20-20-20: conta só o tempo com a página visível.
+  const INTERVALO = 20 * 60;
+  let pausasOn = store.get(LS + 'pausas') !== 'off';
+  let segundos = 0;
+  const pintarPausas = () => { $('pausas').textContent = pausasOn ? '⏱ Pausas' : '⏱ Desligado'; };
+  $('pausas').onclick = () => {
+    pausasOn = !pausasOn; store.set(LS + 'pausas', pausasOn ? 'on' : 'off');
+    segundos = 0; pintarPausas();
+  };
+  $('pausa-ok').onclick = () => { $('pausa').classList.remove('on'); segundos = 0; };
+  setInterval(() => {
+    if (!pausasOn || document.hidden || $('pausa').classList.contains('on')) return;
+    if (++segundos >= INTERVALO) $('pausa').classList.add('on');
+  }, 1000);
+  pintarPausas();
+
+  $('menu').onclick = () => document.body.classList.toggle('menu-open');
+  $('scrim').onclick = () => document.body.classList.remove('menu-open');
+  $('gerado').textContent = 'Gerado em ' + DADOS.gerado + ' a partir dos arquivos .md.';
+
+  addEventListener('hashchange', abrir);
+  abrir();
+})();
+</script>
+</body>
+</html>
