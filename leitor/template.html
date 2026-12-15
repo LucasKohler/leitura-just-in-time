@@ -26,6 +26,7 @@
     text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased;
   }
   a { color: var(--accent); }
+  [hidden] { display: none !important; }
 
   /* layout */
   .app { display: grid; grid-template-columns: 300px minmax(0, 1fr) 220px; min-height: 100vh; }
@@ -106,6 +107,18 @@
   .doc th { background: var(--bg-side); font-weight: 600; }
   .doc tr:last-child td { border-bottom: 0; }
   .doc tbody tr:nth-child(even) td { background: var(--row-alt); }
+  a.pag {
+    color: inherit; text-decoration-line: underline; text-decoration-style: dotted;
+    text-decoration-color: var(--accent); text-underline-offset: 0.15em; cursor: pointer;
+  }
+  a.pag:hover { color: var(--accent); }
+  a.pag.on { background: var(--accent-soft); }
+  .btn-original {
+    display: inline-block; margin: -0.7rem 0 1.4rem;
+    border: 1px solid var(--accent); background: transparent; color: var(--accent);
+    border-radius: 8px; padding: 0.35rem 0.75rem; cursor: pointer; font-size: 0.85rem;
+  }
+  .btn-original:hover { background: var(--accent-soft); }
 
   .doc-actions { display: flex; gap: 0.6rem; align-items: center; margin: 2.5rem 0 1rem; }
   .btn-lido {
@@ -122,6 +135,34 @@
   .pager a.next { text-align: right; grid-column: 2; }
   .pager a:hover { border-color: var(--accent); }
   .gerado { margin-top: 3rem; font-size: 0.75rem; color: var(--fg-soft); text-align: center; }
+
+  /* pdf */
+  .pdf {
+    display: flex; flex-direction: column; min-width: 0; min-height: 0;
+    background: var(--bg);
+  }
+  .pdf-bar {
+    display: flex; align-items: center; gap: 0.7rem; flex: none;
+    padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--line); font-size: 0.85rem;
+  }
+  .pdf-label { font-weight: 600; }
+  .pdf-tab { margin-left: auto; text-decoration: none; }
+  .pdf-tab:hover { text-decoration: underline; }
+  .pdf-close {
+    border: 1px solid var(--line); background: var(--bg); color: var(--fg);
+    border-radius: 6px; padding: 0.1rem 0.45rem; cursor: pointer; font-size: 0.95rem; line-height: 1.3;
+  }
+  .pdf-view { flex: 1; min-height: 0; display: flex; }
+  .pdf-view iframe { display: block; flex: 1; width: 100%; height: 100%; min-height: 0; border: 0; }
+  @media (min-width: 801px) {
+    body.pdf-open aside.side, body.pdf-open nav.toc { display: none; }
+    body.pdf-open .app { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    body.pdf-open main { padding: 1.5rem 1.5rem 5rem; }
+    body.pdf-open .pdf {
+      position: sticky; top: 0; height: 100vh;
+      border-left: 1px solid var(--line);
+    }
+  }
 
   /* lembrete de pausa */
   .pausa {
@@ -145,6 +186,7 @@
   }
   @media (max-width: 800px) {
     .app { display: block; }
+    .pdf { display: none !important; }
     aside.side {
       position: fixed; left: 0; top: 0; bottom: 0; width: 85vw; max-width: 320px; z-index: 20;
       transform: translateX(-100%); transition: transform 0.2s ease; box-shadow: 0 0 30px rgba(0,0,0,0.25);
@@ -191,6 +233,14 @@
       <p class="gerado" id="gerado"></p>
     </div>
   </main>
+  <section class="pdf" id="pdf" hidden aria-label="Livro original">
+    <div class="pdf-bar">
+      <span class="pdf-label" id="pdf-label"></span>
+      <a class="pdf-tab" id="pdf-tab" href="#" target="_blank" rel="noopener">Abrir em outra aba</a>
+      <button class="pdf-close" id="pdf-fechar" type="button" aria-label="Fechar o PDF">✕</button>
+    </div>
+    <div class="pdf-view" id="pdf-view"></div>
+  </section>
   <nav class="toc" id="toc"></nav>
 </div>
 
@@ -304,8 +354,8 @@
   // ---------- Dados ----------
   const docs = [];      // lista plana, na ordem de navegação
   const grupos = [];    // { titulo, chave, docs: [] }
-  const addGrupo = (titulo, chave, lista, contaProgresso) => {
-    const g = { titulo, chave, docs: [], contaProgresso };
+  const addGrupo = (titulo, chave, lista, contaProgresso, pdf = null) => {
+    const g = { titulo, chave, docs: [], contaProgresso, pdf: pdf || null };
     for (const d of lista) {
       const doc = { ...d, grupo: g, chave: chave + '/' + d.id };
       doc.texto = semAcento(d.md).toLowerCase();
@@ -313,7 +363,7 @@
     }
     grupos.push(g);
   };
-  for (const livro of DADOS.livros) addGrupo(livro.titulo, livro.id, livro.docs, true);
+  for (const livro of DADOS.livros) addGrupo(livro.titulo, livro.id, livro.docs, true, livro.pdf);
   addGrupo('Projeto', '_projeto', DADOS.projeto, false);
 
   // ---------- Estado ----------
@@ -375,6 +425,160 @@
     return docs.find(d => d.chave === chave) || null;
   }
 
+  // ---------- PDF original ----------
+  const rotuloPdf = (ini, fim) => ini === fim ? 'PDF ' + ini : `PDF ${ini}–${fim}`;
+  const GRUPOS_PAG = [
+    [1, 2, false], [3, 4, false], [5, 6, false],
+    [7, 8, true], [9, 10, true], [11, 12, true], [13, 14, true], [15, 16, true],
+  ];
+  const ALT_PAG = [
+    '(?<![\\p{L}\\p{M}])páginas?\\s+do\\s+PDF\\s+(\\d+)(?:\\s*[-–]\\s*(\\d+))?',
+    '(?<![\\p{L}\\p{M}])páginas?\\s+(\\d+)(?:\\s*[-–]\\s*(\\d+))?\\s+do\\s+PDF',
+    '(?<![\\p{L}\\p{M}])PDF\\s+(\\d+)(?:\\s*[-–]\\s*(\\d+))?',
+    '(?<![\\p{L}\\p{M}])p\\.\\s*(\\d+)(?:\\s*[-–]\\s*(\\d+))?',
+    '(?<![\\p{L}\\p{M}])p(\\d+)(?:\\s*[-–]\\s*(\\d+))?',
+    '(?<![\\p{L}\\p{M}])páginas?\\s+(\\d+)(?:\\s*[-–]\\s*(\\d+))?',
+    '(?<=\\()(\\d+)\\s*[-–]\\s*(\\d+)(?=\\))',
+  ];
+  const ALT_CELULA = '(?<![\\p{L}\\p{M}\\d])(\\d+)(?:\\s*[-–]\\s*(\\d+))?(?![\\p{L}\\p{M}\\d])';
+  const RE_PAG = new RegExp(ALT_PAG.join('|'), 'giu');
+  const RE_PAG_CELULA = new RegExp([...ALT_PAG, ALT_CELULA].join('|'), 'giu');
+  let pdfAtual = null;
+
+  function faixaDoMatch(m, desloc, total) {
+    for (const [gi, gf, soma] of GRUPOS_PAG) {
+      if (m[gi] === undefined) continue;
+      let ini = parseInt(m[gi], 10);
+      let fim = m[gf] !== undefined ? parseInt(m[gf], 10) : ini;
+      if (fim < ini) return null;
+      if (soma) { ini += desloc; fim += desloc; }
+      if (ini < 1 || fim < 1) return null;
+      if (total != null && (ini > total || fim > total)) return null;
+      return [ini, fim];
+    }
+    return null;
+  }
+
+  function criarLinkPag(ini, fim, texto, pdf) {
+    const a = document.createElement('a');
+    a.className = 'pag';
+    a.setAttribute('href', pdf.caminho + '#page=' + ini);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.dataset.ini = ini;
+    a.dataset.fim = fim;
+    a.title = `Abrir no original (${rotuloPdf(ini, fim)})`;
+    a.textContent = texto;
+    return a;
+  }
+
+  function aplicarLinks(no, re, pdf, desloc, total) {
+    const txt = no.nodeValue;
+    re.lastIndex = 0;
+    let m, pos = 0, frag = null;
+    while ((m = re.exec(txt))) {
+      if (!m[0]) { re.lastIndex++; continue; }
+      const faixa = faixaDoMatch(m, desloc, total);
+      if (!faixa) continue;
+      if (!frag) frag = document.createDocumentFragment();
+      if (m.index > pos) frag.appendChild(document.createTextNode(txt.slice(pos, m.index)));
+      frag.appendChild(criarLinkPag(faixa[0], faixa[1], m[0], pdf));
+      pos = m.index + m[0].length;
+    }
+    if (!frag) return;
+    if (pos < txt.length) frag.appendChild(document.createTextNode(txt.slice(pos)));
+    no.parentNode.replaceChild(frag, no);
+  }
+
+  function nosDeTexto(raiz, ignorar) {
+    const walker = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+    const nos = [];
+    let n;
+    while ((n = walker.nextNode())) {
+      const p = n.parentElement;
+      if (!p || !n.nodeValue) continue;
+      if (p.closest('a, code, pre')) continue;
+      if (ignorar && ignorar(p)) continue;
+      nos.push(n);
+    }
+    return nos;
+  }
+
+  function celulasDePaginas(raiz) {
+    const celulas = new Set();
+    raiz.querySelectorAll('table').forEach(t => {
+      const cols = new Set();
+      [...t.querySelectorAll('thead th')].forEach((th, i) => {
+        if (semAcento(th.textContent).trim().toLowerCase().startsWith('paginas')) cols.add(i);
+      });
+      if (!cols.size) return;
+      t.querySelectorAll('tbody tr').forEach(tr => {
+        [...tr.children].forEach((td, i) => {
+          if (cols.has(i) && td.tagName === 'TD') celulas.add(td);
+        });
+      });
+    });
+    return celulas;
+  }
+
+  function ligarPaginas(d) {
+    const pdf = d.grupo.pdf;
+    if (!pdf) return;
+    const raiz = $('conteudo');
+    const desloc = pdf.deslocamento || 0;
+    const total = pdf.total;
+    const celulas = celulasDePaginas(raiz);
+
+    celulas.forEach(cel => {
+      nosDeTexto(cel).forEach(no => aplicarLinks(no, RE_PAG_CELULA, pdf, desloc, total));
+    });
+    nosDeTexto(raiz, p => {
+      const td = p.closest('td');
+      return !!(td && celulas.has(td));
+    }).forEach(no => aplicarLinks(no, RE_PAG, pdf, desloc, total));
+
+    const bq = raiz.querySelector('blockquote');
+    if (d.tipo === 'capitulo' && bq) {
+      const primeiro = bq.querySelector('a.pag');
+      if (primeiro) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-original';
+        btn.textContent = '📖 Abrir o capítulo no original';
+        btn.addEventListener('click', () => {
+          const ini = +primeiro.dataset.ini, fim = +primeiro.dataset.fim;
+          if (window.innerWidth <= 800) window.open(primeiro.href, '_blank', 'noopener');
+          else abrirPdf(pdf, ini, fim, primeiro);
+        });
+        bq.after(btn);
+      }
+    }
+  }
+
+  function fecharPdf() {
+    $('pdf-view').replaceChildren();
+    $('pdf').hidden = true;
+    document.body.classList.remove('pdf-open');
+    document.querySelectorAll('a.pag.on').forEach(a => a.classList.remove('on'));
+    pdfAtual = null;
+  }
+
+  function abrirPdf(livroPdf, ini, fim, ancora = null) {
+    if (window.innerWidth <= 800) return;
+    const rotulo = rotuloPdf(ini, fim);
+    $('pdf-label').textContent = rotulo;
+    $('pdf-tab').setAttribute('href', livroPdf.caminho + '#page=' + ini);
+    const frame = document.createElement('iframe');
+    frame.src = livroPdf.caminho + '#page=' + ini + '&navpanes=0&view=FitH';
+    frame.title = 'Livro original (' + rotulo + ')';
+    $('pdf-view').replaceChildren(frame);
+    $('pdf').hidden = false;
+    document.body.classList.add('pdf-open');
+    pdfAtual = livroPdf;
+    document.querySelectorAll('a.pag.on').forEach(a => a.classList.remove('on'));
+    if (ancora) ancora.classList.add('on');
+  }
+
   function abrir() {
     let d = docAtual();
     if (!d) { d = docs[0]; if (!d) return; history.replaceState(null, '', '#' + encodeURI(d.chave)); }
@@ -391,6 +595,9 @@
       const alvo = d.grupo.docs.find(x => x.arquivo === m[1] + '.md') || docs.find(x => x.arquivo === m[1] + '.md');
       if (alvo) a.setAttribute('href', '#' + encodeURI(alvo.chave));
     });
+
+    ligarPaginas(d);
+    if (pdfAtual && d.grupo.pdf !== pdfAtual) fecharPdf();
 
     // sumário da página
     const hs = [...$('conteudo').querySelectorAll('h2, h3')];
@@ -420,6 +627,20 @@
     document.body.classList.remove('menu-open');
     window.scrollTo(0, 0);
   }
+
+  $('conteudo').addEventListener('click', e => {
+    const a = e.target.closest('a.pag');
+    if (!a) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey || window.innerWidth <= 800) return;
+    e.preventDefault();
+    const d = docAtual();
+    if (!d || !d.grupo.pdf) return;
+    abrirPdf(d.grupo.pdf, +a.dataset.ini, +a.dataset.fim, a);
+  });
+  $('pdf-fechar').onclick = fecharPdf;
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !$('pdf').hidden) fecharPdf();
+  });
 
   $('toc').addEventListener('click', e => {
     const a = e.target.closest('a[data-alvo]');
