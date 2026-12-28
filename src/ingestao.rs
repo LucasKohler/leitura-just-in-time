@@ -1,6 +1,6 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -122,13 +122,30 @@ fn garantir_dir(caminho: &Path, criados: &mut Vec<PathBuf>) -> Result<(), String
     Ok(())
 }
 
+fn mesmo_arquivo(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
 fn copiar_arquivo(
     origem: &Path,
     destino: &Path,
     criados: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
+    let mut entrada = File::open(origem)
+        .map_err(|erro| format!("não foi possível abrir o livro original: {erro}"))?;
+    let mut saida = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destino)
+        .map_err(|erro| format!("não foi possível criar {}: {erro}", destino.display()))?;
     criados.push(destino.to_path_buf());
-    fs::copy(origem, destino)
+    io::copy(&mut entrada, &mut saida)
         .map_err(|erro| format!("não foi possível copiar o livro: {erro}"))?;
     Ok(())
 }
@@ -150,6 +167,13 @@ fn escrever_novo(
 fn limpar_criados(arquivos: &[PathBuf], dirs: &[PathBuf]) {
     for arquivo in arquivos.iter().rev() {
         if arquivo.is_file() {
+            if let Ok(metadados) = fs::metadata(arquivo) {
+                let mut permissoes = metadados.permissions();
+                if permissoes.readonly() {
+                    permissoes.set_readonly(false);
+                    let _ = fs::set_permissions(arquivo, permissoes);
+                }
+            }
             let _ = fs::remove_file(arquivo);
         }
     }
@@ -193,30 +217,133 @@ fn resolver_objeto<'a>(doc: &'a Document, objeto: &'a Object) -> Option<&'a Obje
     }
 }
 
+fn resolver_com_visita<'a>(
+    doc: &'a Document,
+    objeto: &'a Object,
+    visitados: &mut HashSet<lopdf::ObjectId>,
+) -> Option<&'a Object> {
+    match objeto {
+        Object::Reference(id) => {
+            if !visitados.insert(*id) {
+                return None;
+            }
+            doc.get_object(*id).ok()
+        }
+        outro => Some(outro),
+    }
+}
+
+fn buscar_em_name_tree<'a>(
+    doc: &'a Document,
+    no: &'a Object,
+    nome: &[u8],
+    visitados: &mut HashSet<lopdf::ObjectId>,
+) -> Option<&'a Object> {
+    let resolvido = resolver_com_visita(doc, no, visitados)?;
+    let dicionario = match resolvido {
+        Object::Dictionary(dicionario) => dicionario,
+        _ => return None,
+    };
+    if let Ok(names_obj) = dicionario.get(b"Names") {
+        if let Some(Object::Array(itens)) = resolver_com_visita(doc, names_obj, visitados) {
+            let mut indice = 0usize;
+            while indice + 1 < itens.len() {
+                let confere = match resolver_com_visita(doc, &itens[indice], visitados) {
+                    Some(Object::String(bytes, _)) | Some(Object::Name(bytes)) => {
+                        bytes.as_slice() == nome
+                    }
+                    _ => false,
+                };
+                if confere {
+                    return Some(&itens[indice + 1]);
+                }
+                indice += 2;
+            }
+        }
+    }
+    if let Ok(kids_obj) = dicionario.get(b"Kids") {
+        if let Some(Object::Array(kids)) = resolver_com_visita(doc, kids_obj, visitados) {
+            for kid in kids {
+                if let Some(destino) = buscar_em_name_tree(doc, kid, nome, visitados) {
+                    return Some(destino);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn procurar_destino_nomeado<'a>(
+    doc: &'a Document,
+    nome: &[u8],
+    visitados: &mut HashSet<lopdf::ObjectId>,
+) -> Option<&'a Object> {
+    let catalogo = doc.catalog().ok()?;
+    if let Ok(dests_obj) = catalogo.get(b"Dests") {
+        if let Some(dicionario) = como_dicionario(doc, dests_obj) {
+            if let Ok(destino) = dicionario.get(nome) {
+                return Some(destino);
+            }
+            if let Some(sem_barra) = nome.strip_prefix(b"/") {
+                if let Ok(destino) = dicionario.get(sem_barra) {
+                    return Some(destino);
+                }
+            }
+        }
+    }
+    if let Ok(names_obj) = catalogo.get(b"Names") {
+        if let Some(names_dict) = como_dicionario(doc, names_obj) {
+            if let Ok(dests_tree) = names_dict.get(b"Dests") {
+                if let Some(destino) = buscar_em_name_tree(doc, dests_tree, nome, visitados) {
+                    return Some(destino);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn pagina_do_destino(
     doc: &Document,
     destino: &Object,
     paginas: &BTreeMap<u32, lopdf::ObjectId>,
+    visitados: &mut HashSet<lopdf::ObjectId>,
 ) -> Option<u32> {
     match destino {
         Object::Array(elementos) => {
             let primeiro = elementos.first()?;
-            pagina_do_destino(doc, primeiro, paginas)
+            pagina_do_destino(doc, primeiro, paginas, visitados)
+        }
+        Object::Dictionary(dicionario) => {
+            let d = dicionario.get(b"D").ok()?;
+            pagina_do_destino(doc, d, paginas, visitados)
+        }
+        Object::String(nome, _) | Object::Name(nome) => {
+            let alvo = procurar_destino_nomeado(doc, nome, visitados)?;
+            pagina_do_destino(doc, alvo, paginas, visitados)
         }
         Object::Reference(id) => {
             if let Some((numero, _)) = paginas.iter().find(|(_, page_id)| *page_id == id) {
                 return Some(*numero);
             }
+            if !visitados.insert(*id) {
+                return None;
+            }
             let objeto = doc.get_object(*id).ok()?;
             match objeto {
                 Object::Array(elementos) => {
                     let primeiro = elementos.first()?;
-                    pagina_do_destino(doc, primeiro, paginas)
+                    pagina_do_destino(doc, primeiro, paginas, visitados)
                 }
                 Object::Dictionary(dicionario) => {
                     let d = dicionario.get(b"D").ok()?;
-                    pagina_do_destino(doc, d, paginas)
+                    pagina_do_destino(doc, d, paginas, visitados)
                 }
+                Object::String(nome, _) | Object::Name(nome) => {
+                    let alvo = procurar_destino_nomeado(doc, nome, visitados)?;
+                    pagina_do_destino(doc, alvo, paginas, visitados)
+                }
+                Object::Reference(_) => pagina_do_destino(doc, objeto, paginas, visitados),
                 _ => None,
             }
         }
@@ -237,14 +364,16 @@ fn pagina_do_item_outline(
     paginas: &BTreeMap<u32, lopdf::ObjectId>,
 ) -> Option<u32> {
     if let Ok(destino) = dicionario.get(b"Dest") {
-        if let Some(pagina) = pagina_do_destino(doc, destino, paginas) {
+        let mut visitados = HashSet::new();
+        if let Some(pagina) = pagina_do_destino(doc, destino, paginas, &mut visitados) {
             return Some(pagina);
         }
     }
     if let Ok(acao) = dicionario.get(b"A") {
         if let Some(acao_dict) = como_dicionario(doc, acao) {
             if let Ok(destino) = acao_dict.get(b"D") {
-                return pagina_do_destino(doc, destino, paginas);
+                let mut visitados = HashSet::new();
+                return pagina_do_destino(doc, destino, paginas, &mut visitados);
             }
         }
     }
@@ -436,21 +565,48 @@ fn parse_opf(xml: &str) -> (HashMap<String, String>, Vec<String>, Vec<String>) {
     (manifest, manifest_ordem, spine)
 }
 
-fn normalizar_caminho_zip(partes: &[&str]) -> String {
+fn percent_decode_utf8(valor: &str) -> String {
+    let bytes = valor.as_bytes();
+    let mut saida = Vec::with_capacity(bytes.len());
+    let mut indice = 0usize;
+    while indice < bytes.len() {
+        if bytes[indice] == b'%' && indice + 2 < bytes.len() {
+            let alto = (bytes[indice + 1] as char).to_digit(16);
+            let baixo = (bytes[indice + 2] as char).to_digit(16);
+            if let (Some(alto), Some(baixo)) = (alto, baixo) {
+                saida.push((alto * 16 + baixo) as u8);
+                indice += 3;
+                continue;
+            }
+        }
+        saida.push(bytes[indice]);
+        indice += 1;
+    }
+    String::from_utf8_lossy(&saida).into_owned()
+}
+
+fn normalizar_caminho_zip(partes: &[&str]) -> Option<String> {
     let mut pilha: Vec<&str> = Vec::new();
     for parte in partes {
         match *parte {
             "" | "." => {}
             ".." => {
+                if pilha.is_empty() {
+                    return None;
+                }
                 pilha.pop();
             }
             outra => pilha.push(outra),
         }
     }
-    pilha.join("/")
+    if pilha.is_empty() {
+        None
+    } else {
+        Some(pilha.join("/"))
+    }
 }
 
-fn resolver_href_zip(opf_path: &str, href: &str) -> String {
+fn resolver_href_zip(opf_path: &str, href: &str) -> Option<String> {
     let href = href.split(['#', '?']).next().unwrap_or(href);
     if let Some(sem_barra) = href.strip_prefix('/') {
         let partes: Vec<&str> = sem_barra.split('/').collect();
@@ -462,6 +618,20 @@ fn resolver_href_zip(opf_path: &str, href: &str) -> String {
     }
     partes.extend(href.split('/'));
     normalizar_caminho_zip(&partes)
+}
+
+fn candidatos_href_zip(opf_path: &str, href: &str) -> Vec<String> {
+    let decodificado = percent_decode_utf8(href);
+    let mut candidatos = Vec::new();
+    if let Some(caminho) = resolver_href_zip(opf_path, &decodificado) {
+        candidatos.push(caminho);
+    }
+    if let Some(caminho) = resolver_href_zip(opf_path, href) {
+        if !candidatos.contains(&caminho) {
+            candidatos.push(caminho);
+        }
+    }
+    candidatos
 }
 
 fn extrair_titulo_xhtml(xml: &str) -> Option<String> {
@@ -543,21 +713,34 @@ fn extrair_capitulos_epub(caminho: &Path) -> Result<Vec<String>, String> {
     let opf_xml = ler_texto_zip(&mut archive, &opf_path)?;
     let (manifest, manifest_ordem, spine) = parse_opf(&opf_xml);
 
-    let mut hrefs = Vec::new();
+    let mut hrefs: Vec<Vec<String>> = Vec::new();
     for id in spine {
         if let Some(href) = manifest.get(&id) {
-            hrefs.push(resolver_href_zip(&opf_path, href));
+            let candidatos = candidatos_href_zip(&opf_path, href);
+            if !candidatos.is_empty() {
+                hrefs.push(candidatos);
+            }
         }
     }
     if hrefs.is_empty() {
         for href in manifest_ordem {
-            hrefs.push(resolver_href_zip(&opf_path, &href));
+            let candidatos = candidatos_href_zip(&opf_path, &href);
+            if !candidatos.is_empty() {
+                hrefs.push(candidatos);
+            }
         }
     }
 
     let mut titulos = Vec::new();
-    for href in hrefs {
-        let Ok(xhtml) = ler_texto_zip(&mut archive, &href) else {
+    for candidatos in hrefs {
+        let mut encontrado = None;
+        for href in &candidatos {
+            if let Ok(xhtml) = ler_texto_zip(&mut archive, href) {
+                encontrado = Some((href.clone(), xhtml));
+                break;
+            }
+        }
+        let Some((href, xhtml)) = encontrado else {
             continue;
         };
         let titulo = extrair_titulo_xhtml(&xhtml).unwrap_or_else(|| {
@@ -637,7 +820,7 @@ fn montar_mapa(
             )),
             Some(valor) => md.push_str(&format!(
                 "**Como achar as páginas no PDF:** a página do PDF é a página impressa - {}.\n\n",
-                valor.abs()
+                valor.unsigned_abs()
             )),
             None => md.push_str(
                 "**Deslocamento de páginas:** ainda não calibrado; ajuste a relação entre página impressa e página do PDF antes de usar as citações.\n\n",
@@ -657,11 +840,22 @@ fn montar_mapa(
     md.push_str("## 3. Classificação dos capítulos\n\n");
     md.push_str("| Cap. | Título | Páginas | Classe | Por quê |\n");
     md.push_str("|---|---|---|---|---|\n");
-    for (indice, capitulo) in capitulos.iter().enumerate() {
-        let paginas = if capitulo.inicio == capitulo.fim {
-            format!("{}", capitulo.inicio)
+    let converter_pagina = |pagina: u32| -> u32 {
+        if eh_epub {
+            pagina
+        } else if let Some(offset) = offset_pdf {
+            (pagina as i64 - offset as i64).max(1) as u32
         } else {
-            format!("{}–{}", capitulo.inicio, capitulo.fim)
+            pagina
+        }
+    };
+    for (indice, capitulo) in capitulos.iter().enumerate() {
+        let inicio = converter_pagina(capitulo.inicio);
+        let fim = converter_pagina(capitulo.fim);
+        let paginas = if inicio == fim {
+            format!("{inicio}")
+        } else {
+            format!("{inicio}–{fim}")
         };
         md.push_str(&format!(
             "| {} | {} | {} | 🔴 | Rascunho inicial — revisar |\n",
@@ -715,12 +909,20 @@ pub fn ingerir_livro(
         FormatoLivro::Epub => "epub",
     };
 
-    let slug = if let Some(existente) = pedido
-        .slug_existente
-        .as_deref()
-        .map(str::trim)
-        .filter(|valor| !valor.is_empty())
-    {
+    let slug = if let Some(existente) = pedido.slug_existente.as_deref() {
+        let valido = !existente.is_empty()
+            && !existente.contains("..")
+            && existente.chars().all(|caractere| {
+                caractere.is_ascii_lowercase()
+                    || caractere.is_ascii_digit()
+                    || caractere == '_'
+                    || caractere == '-'
+            });
+        if !valido {
+            return Err(format!(
+                "slug existente inválido: '{existente}' (use apenas [a-z0-9_-])"
+            ));
+        }
         existente.to_string()
     } else {
         let do_arquivo = origem
@@ -759,6 +961,16 @@ pub fn ingerir_livro(
 
     let livros_dir = raiz.join("livros");
     let caminho_livro = livros_dir.join(format!("{slug}.{extensao}"));
+    if caminho_livro.exists() {
+        let pode_reutilizar = pedido.slug_existente.is_some()
+            && mesmo_arquivo(origem, &caminho_livro);
+        if !pode_reutilizar {
+            return Err(format!(
+                "já existe um arquivo em {}; envie outro slug ou reingira o mesmo arquivo",
+                caminho_livro.display()
+            ));
+        }
+    }
     let caminho_txt = livros_dir.join(format!("{slug}.txt"));
     let caminho_objetivo = relatorios_livro.join("objetivo.md");
     let caminho_mapa = relatorios_livro.join("00-mapa.md");
@@ -850,5 +1062,27 @@ pub fn ingerir_livro(
             limpar_criados(&arquivos_criados, &dirs_criados);
             Err(erro)
         }
+    }
+}
+
+#[cfg(test)]
+mod testes_limpeza {
+    use super::*;
+
+    #[test]
+    fn limpar_criados_remove_arquivo_somente_leitura() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let arquivo = dir.path().join("parcial.pdf");
+        fs::write(&arquivo, b"parcial").expect("escrever arquivo parcial");
+        let mut permissoes = fs::metadata(&arquivo).unwrap().permissions();
+        permissoes.set_readonly(true);
+        fs::set_permissions(&arquivo, permissoes).unwrap();
+
+        limpar_criados(std::slice::from_ref(&arquivo), &[]);
+
+        assert!(
+            !arquivo.exists(),
+            "rollback deve remover arquivo somente leitura"
+        );
     }
 }

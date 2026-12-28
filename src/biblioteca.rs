@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -227,7 +226,6 @@ fn resumir_a_partir_do_relatorio(
 
 pub fn descobrir_livros(raiz: &Path, estado: &EstadoLocal) -> Vec<ResumoLivro> {
     let mut livros = Vec::new();
-    let mut slugs: HashSet<String> = HashSet::new();
     let mut arquivos_referenciados: Vec<PathBuf> = Vec::new();
 
     let relatorios_dir = raiz.join("relatorios");
@@ -250,7 +248,6 @@ pub fn descobrir_livros(raiz: &Path, estado: &EstadoLocal) -> Vec<ResumoLivro> {
                 if let Some(arquivo) = arquivo_referenciado {
                     arquivos_referenciados.push(arquivo);
                 }
-                slugs.insert(slug);
                 livros.push(resumo);
             }
         }
@@ -273,16 +270,18 @@ pub fn descobrir_livros(raiz: &Path, estado: &EstadoLocal) -> Vec<ResumoLivro> {
             else {
                 continue;
             };
-            if slugs.contains(&slug) {
-                continue;
-            }
             if arquivos_referenciados
                 .iter()
                 .any(|referencia| mesmo_arquivo(referencia, &caminho))
             {
                 continue;
             }
-            slugs.insert(slug.clone());
+            if livros
+                .iter()
+                .any(|livro| livro.slug == slug && livro.arquivo_presente)
+            {
+                continue;
+            }
             let progresso_pct = estado
                 .progresso_livros
                 .get(&slug)

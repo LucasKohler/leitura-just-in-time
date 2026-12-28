@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -41,6 +42,179 @@ fn mapa_md(titulo: &str, offset: i32, conceitos: &[(&str, &str, &str)]) -> Strin
         md.push_str(&format!("| {conceito} | {capitulo} | {paginas} |\n"));
     }
     md
+}
+
+fn criar_pdf_com_outline(
+    caminho: &Path,
+    total_paginas: u32,
+    capitulos: &[(&str, u32)],
+    nomeado: bool,
+) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+
+    let page_ids: Vec<lopdf::ObjectId> =
+        (0..total_paginas).map(|_| doc.new_object_id()).collect();
+    let mut kids: Vec<Object> = Vec::new();
+    for page_id in &page_ids {
+        let content = Content {
+            operations: vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 18.into()]),
+                Operation::new("Td", vec![72.into(), 720.into()]),
+                Operation::new("Tj", vec![Object::string_literal("Pagina")]),
+                Operation::new("ET", vec![]),
+            ],
+        };
+        let bytes = content.encode().expect("codificar página do outline");
+        let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+        doc.objects.insert(
+            *page_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                "Resources" => dictionary! {
+                    "Font" => dictionary! {
+                        "F1" => font_id,
+                    },
+                },
+                "Contents" => content_id,
+            }),
+        );
+        kids.push((*page_id).into());
+    }
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => total_paginas as i64,
+        }),
+    );
+
+    let outlines_id = doc.new_object_id();
+    let item_ids: Vec<lopdf::ObjectId> =
+        (0..capitulos.len()).map(|_| doc.new_object_id()).collect();
+    let mut dests = lopdf::Dictionary::new();
+
+    for (indice, (titulo, pagina_fisica)) in capitulos.iter().enumerate() {
+        let page_index = (*pagina_fisica as usize)
+            .saturating_sub(1)
+            .min(page_ids.len().saturating_sub(1));
+        let page_id = page_ids[page_index];
+        let destino_array = Object::Array(vec![page_id.into(), Object::Name(b"Fit".to_vec())]);
+        let destino = if nomeado {
+            let nome = format!("cap{}", indice + 1);
+            dests.set(nome.clone(), destino_array.clone());
+            if indice % 2 == 0 {
+                Object::string_literal(nome)
+            } else {
+                Object::Name(nome.into_bytes())
+            }
+        } else {
+            destino_array
+        };
+        let mut item = dictionary! {
+            "Title" => Object::string_literal(*titulo),
+            "Parent" => outlines_id,
+            "Dest" => destino,
+        };
+        if indice > 0 {
+            item.set("Prev", item_ids[indice - 1]);
+        }
+        if indice + 1 < item_ids.len() {
+            item.set("Next", item_ids[indice + 1]);
+        }
+        doc.objects.insert(item_ids[indice], Object::Dictionary(item));
+    }
+    doc.objects.insert(
+        outlines_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Outlines",
+            "First" => item_ids[0],
+            "Last" => *item_ids.last().expect("outline com capítulos"),
+            "Count" => item_ids.len() as i64,
+        }),
+    );
+
+    let mut catalogo = dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+        "Outlines" => outlines_id,
+    };
+    if nomeado {
+        catalogo.set("Dests", dests);
+    }
+    let catalog_id = doc.add_object(catalogo);
+    doc.trailer.set("Root", catalog_id);
+
+    if let Some(pai) = caminho.parent() {
+        fs::create_dir_all(pai).expect("criar pasta do PDF com outline");
+    }
+    doc.save(caminho).expect("salvar PDF com outline");
+    fs::read(caminho).expect("ler PDF com outline")
+}
+
+fn criar_epub_com_hrefs(
+    caminho: &Path,
+    capitulos: &[(&str, &str, &str, &str)],
+) -> Vec<u8> {
+    if let Some(pai) = caminho.parent() {
+        fs::create_dir_all(pai).expect("criar pasta do EPUB de hrefs");
+    }
+    let arquivo = fs::File::create(caminho).expect("criar EPUB de hrefs");
+    let mut zip = zip::ZipWriter::new(arquivo);
+    let opcoes = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored);
+
+    zip.start_file("mimetype", opcoes).unwrap();
+    zip.write_all(b"application/epub+zip").unwrap();
+    zip.start_file("META-INF/container.xml", opcoes).unwrap();
+    zip.write_all(
+        br#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>"#,
+    )
+    .unwrap();
+
+    let mut manifest = String::new();
+    let mut spine = String::new();
+    for (id, href, zip_path, titulo) in capitulos {
+        manifest.push_str(&format!(
+            r#"<item id="{id}" href="{href}" media-type="application/xhtml+xml"/>"#
+        ));
+        spine.push_str(&format!(r#"<itemref idref="{id}"/>"#));
+        let xhtml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>{titulo}</title></head>
+<body><p>Conteúdo</p></body>
+</html>"#
+        );
+        zip.start_file(*zip_path, opcoes).unwrap();
+        zip.write_all(xhtml.as_bytes()).unwrap();
+    }
+    let opf = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Hrefs</dc:title></metadata>
+  <manifest>{manifest}</manifest>
+  <spine>{spine}</spine>
+</package>"#
+    );
+    zip.start_file("content.opf", opcoes).unwrap();
+    zip.write_all(opf.as_bytes()).unwrap();
+    zip.finish().unwrap();
+    fs::read(caminho).expect("ler EPUB de hrefs")
 }
 
 fn criar_pdf(caminho: &Path, paginas: &[&str]) -> Vec<u8> {
@@ -321,6 +495,59 @@ fn descoberta_local_mapeia_livros_com_mapa_ausentes_e_soltos() {
     assert_eq!(guia.formato, FormatoLivro::Epub);
     assert!(guia.arquivo_presente);
     assert!(guia.mapa.is_none());
+}
+
+#[test]
+fn descoberta_nao_esconde_solto_quando_relatorio_aponta_arquivo_ausente() {
+    let dir = TempDir::new().expect("tempdir");
+    let raiz = dir.path();
+
+    escrever(
+        &raiz
+            .join("relatorios")
+            .join("mesmo-slug")
+            .join("objetivo.md"),
+        &objetivo_md(
+            "Livro com mapa órfão",
+            "Autora",
+            "livros/outro-caminho.pdf",
+            "Testar arquivo declarado ausente.",
+        ),
+    );
+    escrever(
+        &raiz
+            .join("relatorios")
+            .join("mesmo-slug")
+            .join("00-mapa.md"),
+        &mapa_md("Livro com mapa órfão", 10, &[]),
+    );
+    escrever(
+        &raiz.join("livros").join("mesmo-slug.pdf"),
+        "pdf avulso presente",
+    );
+
+    let livros = descobrir_livros(raiz, &EstadoLocal::default());
+    assert_eq!(livros.len(), 2);
+
+    let orfao = livros
+        .iter()
+        .find(|l| l.slug == "mesmo-slug" && l.status == StatusLivro::ComMapa)
+        .expect("relatório com arquivo declarado ausente");
+    assert!(!orfao.arquivo_presente);
+    assert_eq!(
+        orfao.arquivo_origem.as_deref(),
+        Some(raiz.join("livros").join("outro-caminho.pdf").as_path())
+    );
+
+    let solto = livros
+        .iter()
+        .find(|l| l.slug == "mesmo-slug" && l.arquivo_presente)
+        .expect("arquivo avulso não pode ser escondido pelo relatório órfão");
+    assert_eq!(solto.status, StatusLivro::SemMapa);
+    assert_eq!(
+        solto.arquivo_origem.as_deref(),
+        Some(raiz.join("livros").join("mesmo-slug.pdf").as_path())
+    );
 }
 
 #[test]
@@ -624,7 +851,7 @@ fn ingestao_livro_preexistente_sem_mapa_preserva_original() {
 
     let pedido = PedidoIngestao {
         arquivo_origem: caminho_existente.clone(),
-        slug_existente: None,
+        slug_existente: Some("guia-existente".to_string()),
         titulo: Some("Guia Existente".to_string()),
         objetivo_aprendizado: "Dominar o guia existente.".to_string(),
         perfil: PerfilCompressao::ProdutoNegocios,
@@ -805,4 +1032,262 @@ fn estado_persiste_leitura_respostas_e_gabarito() {
 
     fs::write(&arquivo_estado, "{ isso não é json").unwrap();
     assert_eq!(carregar_estado(dir.path()), EstadoLocal::default());
+}
+
+#[test]
+fn slug_existente_rejeita_traversal_e_caracteres_invalidos() {
+    let dir = TempDir::new().expect("tempdir");
+    let raiz = dir.path();
+    let fonte = raiz.join("entrada").join("origem.pdf");
+    criar_pdf(&fonte, &["texto"]);
+
+    for invalido in [
+        "../escapar",
+        "pasta/slug",
+        "pasta\\slug",
+        "",
+        "Com Maiúscula",
+        "slug..duplo",
+        "slug.com.ponto",
+    ] {
+        let pedido = PedidoIngestao {
+            arquivo_origem: fonte.clone(),
+            slug_existente: Some(invalido.to_string()),
+            titulo: Some("Inválido".to_string()),
+            objetivo_aprendizado: "Objetivo válido.".to_string(),
+            perfil: PerfilCompressao::ArquiteturaEngenharia,
+            offset_pdf: None,
+        };
+        assert!(
+            ingerir_livro(raiz, &pedido).is_err(),
+            "slug_existente {invalido:?} deveria ser rejeitado"
+        );
+    }
+
+    let pedido_valido = PedidoIngestao {
+        arquivo_origem: fonte,
+        slug_existente: Some("livro_v2-final".to_string()),
+        titulo: Some("Válido".to_string()),
+        objetivo_aprendizado: "Objetivo válido.".to_string(),
+        perfil: PerfilCompressao::ArquiteturaEngenharia,
+        offset_pdf: None,
+    };
+    let resultado = ingerir_livro(raiz, &pedido_valido).expect("slug permitido");
+    assert_eq!(resultado.slug, "livro_v2-final");
+    assert!(raiz
+        .join("relatorios")
+        .join("livro_v2-final")
+        .join("objetivo.md")
+        .is_file());
+}
+
+#[test]
+fn ingestao_rejeita_colisao_com_arquivo_externo_sem_sobrescrever() {
+    let dir = TempDir::new().expect("tempdir");
+    let raiz = dir.path();
+    let existente = raiz.join("livros").join("colisao.pdf");
+    let bytes_existentes = criar_pdf(&existente, &["Original existente"]);
+    let externo = raiz.join("entrada").join("externo.pdf");
+    let bytes_externos = criar_pdf(&externo, &["Outro arquivo externo"]);
+    assert_ne!(bytes_existentes, bytes_externos);
+
+    let pedido = PedidoIngestao {
+        arquivo_origem: externo,
+        slug_existente: Some("colisao".to_string()),
+        titulo: Some("Colisão".to_string()),
+        objetivo_aprendizado: "Testar colisão.".to_string(),
+        perfil: PerfilCompressao::ArquiteturaEngenharia,
+        offset_pdf: None,
+    };
+
+    assert!(
+        ingerir_livro(raiz, &pedido).is_err(),
+        "arquivo externo não pode sobrescrever livro existente"
+    );
+    assert_eq!(fs::read(&existente).unwrap(), bytes_existentes);
+    assert!(!raiz.join("relatorios").join("colisao").exists());
+}
+
+#[test]
+fn rollback_pdf_somente_leitura_nao_deixa_arquivos_parciais() {
+    let dir = TempDir::new().expect("tempdir");
+    let raiz = dir.path();
+    let fonte = raiz.join("entrada").join("rollback-ro.pdf");
+    criar_pdf(&fonte, &["texto"]);
+    let mut permissoes = fs::metadata(&fonte).unwrap().permissions();
+    permissoes.set_readonly(true);
+    fs::set_permissions(&fonte, permissoes).unwrap();
+
+    escrever(&raiz.join("relatorios"), "bloqueio como arquivo");
+    let pedido = pedido_padrao(fonte.clone());
+    assert!(ingerir_livro(raiz, &pedido).is_err());
+    assert!(!raiz.join("livros").join("rollback-ro.pdf").exists());
+    assert!(!raiz.join("livros").join("rollback-ro.txt").exists());
+    if raiz.join("livros").exists() {
+        let restantes: Vec<PathBuf> = fs::read_dir(raiz.join("livros"))
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .collect();
+        assert!(
+            restantes.is_empty(),
+            "rollback deixou arquivos parciais: {restantes:?}"
+        );
+    }
+
+    let mut permissoes = fs::metadata(&fonte).unwrap().permissions();
+    permissoes.set_readonly(false);
+    let _ = fs::set_permissions(&fonte, permissoes);
+}
+
+#[test]
+fn outline_pdf_com_offset_converte_pagina_impressa() {
+    let dir = TempDir::new().expect("tempdir");
+    let raiz = dir.path();
+    let origem = raiz.join("entrada").join("outline.pdf");
+    criar_pdf_com_outline(
+        &origem,
+        16,
+        &[("Capítulo Um", 15), ("Capítulo Dois", 16)],
+        false,
+    );
+
+    let pedido = PedidoIngestao {
+        arquivo_origem: origem,
+        slug_existente: None,
+        titulo: Some("Livro Outline".to_string()),
+        objetivo_aprendizado: "Testar outline com offset.".to_string(),
+        perfil: PerfilCompressao::ArquiteturaEngenharia,
+        offset_pdf: Some(14),
+    };
+
+    let resultado = ingerir_livro(raiz, &pedido).expect("ingestão com outline");
+    let md = fs::read_to_string(&resultado.caminho_mapa).expect("ler mapa");
+    assert!(md.contains("página impressa + 14"));
+    let mapa = parse_mapa(&md);
+    assert_eq!(mapa.offset_pdf, Some(14));
+    assert_eq!(mapa.capitulos.len(), 2);
+    assert_eq!(mapa.capitulos[0].titulo, "Capítulo Um");
+    assert_eq!(
+        (mapa.capitulos[0].paginas_inicio, mapa.capitulos[0].paginas_fim),
+        (1, 1)
+    );
+    assert_eq!(mapa.capitulos[1].titulo, "Capítulo Dois");
+    assert_eq!(
+        (mapa.capitulos[1].paginas_inicio, mapa.capitulos[1].paginas_fim),
+        (2, 2)
+    );
+}
+
+#[test]
+fn outline_pdf_resolve_destinos_nomeados() {
+    let dir = TempDir::new().expect("tempdir");
+    let raiz = dir.path();
+    let origem = raiz.join("entrada").join("outline-nomeado.pdf");
+    criar_pdf_com_outline(
+        &origem,
+        16,
+        &[("Capítulo Um", 15), ("Capítulo Dois", 16)],
+        true,
+    );
+
+    let pedido = PedidoIngestao {
+        arquivo_origem: origem,
+        slug_existente: None,
+        titulo: Some("Livro Outline Nomeado".to_string()),
+        objetivo_aprendizado: "Testar destinos nomeados.".to_string(),
+        perfil: PerfilCompressao::ArquiteturaEngenharia,
+        offset_pdf: Some(14),
+    };
+
+    let resultado = ingerir_livro(raiz, &pedido).expect("ingestão com destinos nomeados");
+    let mapa = parse_mapa(&fs::read_to_string(&resultado.caminho_mapa).expect("ler mapa"));
+    assert_eq!(mapa.capitulos.len(), 2);
+    assert_eq!(mapa.capitulos[0].titulo, "Capítulo Um");
+    assert_eq!(mapa.capitulos[0].paginas_inicio, 1);
+    assert_eq!(mapa.capitulos[1].titulo, "Capítulo Dois");
+    assert_eq!(mapa.capitulos[1].paginas_inicio, 2);
+}
+
+#[test]
+fn epub_decodifica_hrefs_percentuais_e_ignora_escape() {
+    let dir = TempDir::new().expect("tempdir");
+    let raiz = dir.path();
+    let origem = raiz.join("entrada").join("hrefs.epub");
+    criar_epub_com_hrefs(
+        &origem,
+        &[
+            (
+                "cap1",
+                "cap%201.xhtml",
+                "cap 1.xhtml",
+                "Capítulo Um",
+            ),
+            (
+                "cap2",
+                "cap%202.xhtml",
+                "cap%202.xhtml",
+                "Capítulo Dois",
+            ),
+            ("cap3", "../fora.xhtml", "fora.xhtml", "Fora"),
+        ],
+    );
+
+    let pedido = PedidoIngestao {
+        arquivo_origem: origem,
+        slug_existente: None,
+        titulo: Some("Livro Hrefs".to_string()),
+        objetivo_aprendizado: "Testar hrefs do EPUB.".to_string(),
+        perfil: PerfilCompressao::ProdutoNegocios,
+        offset_pdf: None,
+    };
+
+    let resultado = ingerir_livro(raiz, &pedido).expect("ingestão de EPUB com hrefs");
+    let md = fs::read_to_string(&resultado.caminho_mapa).expect("ler mapa");
+    assert!(md.contains("Capítulo Um"));
+    assert!(md.contains("Capítulo Dois"));
+    assert!(!md.contains("Fora"));
+    let titulos: Vec<String> = parse_mapa(&md)
+        .capitulos
+        .into_iter()
+        .map(|capitulo| capitulo.titulo)
+        .collect();
+    assert_eq!(titulos, vec!["Capítulo Um", "Capítulo Dois"]);
+}
+
+#[test]
+fn estado_persiste_progresso_capitulos() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut estado = EstadoLocal::default();
+    let mut livro_a = BTreeMap::new();
+    livro_a.insert("01-intro".to_string(), 100u8);
+    livro_a.insert("02-arquitetura".to_string(), 40u8);
+    estado
+        .progresso_capitulos
+        .insert("livro-a".to_string(), livro_a);
+    estado
+        .progresso_capitulos
+        .insert("livro-b".to_string(), BTreeMap::new());
+
+    salvar_estado(dir.path(), &estado).expect("salvar progresso por capítulo");
+    let carregado = carregar_estado(dir.path());
+    assert_eq!(carregado, estado);
+    assert_eq!(
+        carregado
+            .progresso_capitulos
+            .get("livro-a")
+            .and_then(|mapa| mapa.get("01-intro")),
+        Some(&100)
+    );
+    assert_eq!(
+        carregado
+            .progresso_capitulos
+            .get("livro-a")
+            .and_then(|mapa| mapa.get("02-arquitetura")),
+        Some(&40)
+    );
+    assert!(carregado
+        .progresso_capitulos
+        .get("livro-b")
+        .map(|mapa| mapa.is_empty())
+        .unwrap_or(false));
 }

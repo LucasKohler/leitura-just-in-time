@@ -34,6 +34,7 @@ pub struct RespostaSalva {
 pub struct EstadoLocal {
     pub ultima_leitura: Option<UltimaLeitura>,
     pub progresso_livros: BTreeMap<String, u8>,
+    pub progresso_capitulos: BTreeMap<String, BTreeMap<String, u8>>,
     pub respostas: BTreeMap<String, RespostaSalva>,
 }
 
