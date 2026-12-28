@@ -1,0 +1,6 @@
+2026-12-27 | 1.2 | pendente | não rodou (sem Cargo.toml antes da 1.1; CI verde no PR #2) | caminho protegido .agents/validadores.txt aguarda merge do Lucas no PR #2; sem Cargo.toml antes da 1.1 | 1 | pi ctx_2b70f3ed22fb | agy
+2026-12-27 | revisão .agents/validadores.txt R1: 1 achados, 0 corrigidos, 1 justificados | revisão | ok (CI validar PR #2) | - | 1 | codex ctx_62f7c5c0b8ad | agy
+2026-12-27 | 1.1 | aceita | ok (cargo test) | - | 1 | pi ctx_28c9f211c1d9 | agy
+2026-12-27 | 1.1-ci | aceita | ok (cargo test) | - | 2 | pi ctx_f8efbec53f18 | agy
+2026-12-27 | revisão Cargo.toml/src/tests R1: 9 achados, 9 corrigidos, 0 justificados | revisão | ok (cargo test) | - | 1 | codex ctx_017f2b9e9334 | agy
+2026-12-27 | revisão Cargo.toml/src/tests R2: 5 achados, 0 corrigidos, 3 justificados | revisão | ok (cargo test) | - | 2 | codex ctx_06a9e9847237 | agy

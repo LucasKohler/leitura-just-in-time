@@ -5,14 +5,14 @@
 
 ## Onda 1
 
-- [ ] 1.1 [worker] Base do projeto Rust, contratos de domínio, parsers de Markdown/citações e infraestrutura de captura headless `1440x900`
+- [x] 1.1 [worker] Base do projeto Rust, contratos de domínio, parsers de Markdown/citações e infraestrutura de captura headless `1440x900`
   - ALVOS: `Cargo.toml`, `.gitignore`, `src/lib.rs`, `src/modelos.rs`, `src/parsers/mod.rs`, `src/parsers/objetivo.rs`, `src/parsers/mapa.rs`, `src/parsers/relatorio.rs`, `src/parsers/citacoes.rs`, `src/captura.rs`, `tests/captura_telas.rs`, `tests/parsers_e_captura.rs`
   - DEPENDE DE: nada
   - REF: `openspec/changes/app-nativo-rust-leitor-pdf/design.md`, `openspec/changes/app-nativo-rust-leitor-pdf/specs/mapa-e-relatorios/spec.md`, `openspec/changes/app-nativo-rust-leitor-pdf/specs/captura-visual-nativa/spec.md`, `scripts/gerar_leitor.py`, `relatorios/fundamentals-of-software-architecture/objetivo.md`, `relatorios/fundamentals-of-software-architecture/00-mapa.md`, `relatorios/fundamentals-of-software-architecture/02-architectural-thinking.md`
   - TESTES: criar `Cargo.toml` com as dependências aprovadas, modelos em `src/modelos.rs` (incluindo `pagina_pdf_inicio: Option<u32>` e `hash_enunciado`), parsers testados contra os arquivos reais em `relatorios/fundamentals-of-software-architecture/` (offset `+N`/`-N`/`zero`/`None`, prioridades 🔴/🟡/⚪, destinos múltiplos `6–8, 487–496`, citações `p. 30–33`/`PDF 54–57`/coluna `Páginas`, 3 perguntas de fixação), rasterizador CPU headless `src/captura.rs` e `tests/captura_telas.rs` (teste de fumaça gerando PNG `1440x900` válido em `.capturas/`, ignorado no `.gitignore` junto com `.leitura-estado.json`).
   - VALIDADOR: `cargo test`
 
-- [ ] 1.2 [worker] Registrar comandos de captura headless no `.agents/validadores.txt` (PR próprio, merge exclusivo do Lucas)
+- [x] 1.2 [worker] Registrar comandos de captura headless no `.agents/validadores.txt` (PR próprio, merge exclusivo do Lucas)
   - ALVOS: `.agents/validadores.txt`
   - DEPENDE DE: nada
   - REF: `openspec/changes/app-nativo-rust-leitor-pdf/proposal.md`, `openspec/changes/app-nativo-rust-leitor-pdf/specs/captura-visual-nativa/spec.md`
