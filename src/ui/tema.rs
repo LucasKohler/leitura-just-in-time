@@ -135,8 +135,28 @@ pub fn aplicar_tema(ctx: &egui::Context) {
     ctx.data_mut(|dados| dados.insert_temp(chave, true));
 }
 
+pub fn familia_editorial_pronta(ctx: &egui::Context) -> bool {
+    ctx.fonts(|fontes| {
+        fontes
+            .families()
+            .contains(&FontFamily::Name(FAMILIA_EDITORIAL.into()))
+    })
+}
+
 pub fn fonte_editorial(px: f32) -> FontId {
     FontId::new(px, FontFamily::Name(FAMILIA_EDITORIAL.into()))
+}
+
+/// Devolve a fonte editorial apenas quando a família já está registrada no
+/// egui; no primeiro passe, em que `set_fonts` ainda não teve efeito, usa a
+/// fonte de UI e pede outro frame para não quebrar a renderização.
+pub fn fonte_editorial_para(ctx: &egui::Context, px: f32) -> FontId {
+    if familia_editorial_pronta(ctx) {
+        fonte_editorial(px)
+    } else {
+        ctx.request_repaint();
+        fonte_ui(px)
+    }
 }
 
 pub fn fonte_ui(px: f32) -> FontId {

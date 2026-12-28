@@ -5,7 +5,7 @@ use crate::ui::tema::{
     ACENTO_FUNDO_SUAVE, ACENTO_HOVER, ACENTO_PRIMARIO, ACENTO_TEXTO_ATIVO,
     ALTURA_BOTAO_PRIMARIO, DIAMETRO_PONTO_PRIORIDADE, DIVISORIA, FUNDO_FOLHA,
     FUNDO_PRINCIPAL, FUNDO_VIEWPORT_PDF, PRIORIDADE_ORIGINAL, PRIORIDADE_REFERENCIA,
-    PRIORIDADE_RELATORIO, RAIO_BOTAO, TEXTO_PRIMARIO, TEXTO_SECUNDARIO,
+    PRIORIDADE_RELATORIO, RAIO_BOTAO, TEXTO_PRIMARIO,
 };
 
 pub fn cor_prioridade(prioridade: &Prioridade) -> Color32 {
@@ -93,9 +93,9 @@ pub fn ponto_prioridade(ui: &mut egui::Ui, prioridade: &Prioridade) {
 
 pub fn chip_citacao(ui: &mut egui::Ui, rotulo: &str, ativo: bool) -> egui::Response {
     let (fundo, texto) = if ativo {
-        (ACENTO_FUNDO_SUAVE, ACENTO_TEXTO_ATIVO)
+        (ACENTO_PRIMARIO, FUNDO_FOLHA)
     } else {
-        (FUNDO_VIEWPORT_PDF, TEXTO_SECUNDARIO)
+        (ACENTO_FUNDO_SUAVE, ACENTO_TEXTO_ATIVO)
     };
     let fonte = crate::ui::tema::fonte_mono(12.0);
     let galeria = ui

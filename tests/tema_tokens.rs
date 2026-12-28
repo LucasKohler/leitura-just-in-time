@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use egui::Color32;
 use leitura_just_in_time::captura;
@@ -9,6 +11,23 @@ use leitura_just_in_time::ui::{chrome, componentes, fixtures, tema};
 fn rgb(cor: Color32) -> (u8, u8, u8) {
     let [r, g, b, _] = cor.to_array();
     (r, g, b)
+}
+
+fn intervalo_x_cor(
+    imagem: &image::RgbaImage,
+    y: u32,
+    cor: (u8, u8, u8),
+) -> Option<(u32, u32)> {
+    let mut minimo = None;
+    let mut maximo = None;
+    for x in 0..imagem.width() {
+        let [r, g, b, _] = imagem.get_pixel(x, y).0;
+        if (r, g, b) == cor {
+            minimo = Some(minimo.map_or(x, |valor: u32| valor.min(x)));
+            maximo = Some(maximo.map_or(x, |valor: u32| valor.max(x)));
+        }
+    }
+    minimo.zip(maximo)
 }
 
 #[test]
@@ -97,6 +116,73 @@ fn aplicar_tema_carrega_as_tres_fontes() {
             }
         });
     });
+}
+
+#[test]
+fn aplicar_tema_no_primeiro_passe_nao_quebra_e_usa_newsreader_depois() {
+    let ctx = egui::Context::default();
+    let mut pronta_primeiro = None;
+    let mut familia_primeiro = None;
+    let mut pronta_segundo = None;
+    let mut familia_segundo = None;
+
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        tema::aplicar_tema(ctx);
+        pronta_primeiro = Some(tema::familia_editorial_pronta(ctx));
+        let fonte = tema::fonte_editorial_para(ctx, 28.0);
+        familia_primeiro = Some(fonte.family.clone());
+        ctx.fonts(|fontes| {
+            let galeria = fontes.layout_no_wrap(
+                "Editorial".to_owned(),
+                fonte,
+                Color32::BLACK,
+            );
+            assert!(galeria.size().x > 0.0);
+        });
+    });
+    assert_eq!(pronta_primeiro, Some(false));
+    assert_eq!(
+        familia_primeiro,
+        Some(egui::FontFamily::Proportional)
+    );
+
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        pronta_segundo = Some(tema::familia_editorial_pronta(ctx));
+        let fonte = tema::fonte_editorial_para(ctx, 28.0);
+        familia_segundo = Some(fonte.family.clone());
+        ctx.fonts(|fontes| {
+            let galeria = fontes.layout_no_wrap(
+                "Editorial".to_owned(),
+                fonte,
+                Color32::BLACK,
+            );
+            assert!(galeria.size().x > 0.0);
+        });
+    });
+    assert_eq!(pronta_segundo, Some(true));
+    assert_eq!(
+        familia_segundo,
+        Some(egui::FontFamily::Name("Newsreader".into()))
+    );
+}
+
+#[test]
+fn aplicar_tema_idempotente_preserva_ajuste_de_visuals() {
+    let ctx = egui::Context::default();
+    tema::aplicar_tema(&ctx);
+
+    let cor_ajustada = Color32::from_rgb(12, 34, 56);
+    let mut visuals = ctx.style().visuals.clone();
+    visuals.panel_fill = cor_ajustada;
+    ctx.set_visuals(visuals);
+
+    tema::aplicar_tema(&ctx);
+    assert_eq!(ctx.style().visuals.panel_fill, cor_ajustada);
+
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        tema::aplicar_tema(ctx);
+    });
+    assert_eq!(ctx.style().visuals.panel_fill, cor_ajustada);
 }
 
 #[test]
@@ -189,6 +275,185 @@ fn fixtures_dos_cinco_prototipos_estao_preenchidos() {
 }
 
 #[test]
+fn chip_citacao_distingue_ativo_e_inativo() {
+    let caminho = PathBuf::from(".capturas").join("chips-regressao.png");
+    let _ = fs::remove_file(&caminho);
+    let mut retangulos = Vec::new();
+
+    captura::capturar_para_png(&caminho, 240, 80, |ctx| {
+        let tela = ctx.screen_rect();
+        ctx.layer_painter(egui::LayerId::background())
+            .rect_filled(tela, 0.0, tema::TEXTO_PRIMARIO);
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(tema::TEXTO_PRIMARIO)
+                    .inner_margin(egui::Margin::same(0)),
+            )
+            .show(ctx, |ui| {
+                ui.add_space(20.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    let ativo = componentes::chip_citacao(ui, "p. 47", true);
+                    ui.add_space(12.0);
+                    let inativo = componentes::chip_citacao(ui, "p. 52", false);
+                    retangulos.push((ativo.rect, inativo.rect));
+                });
+            });
+    })
+    .expect("captura dos chips deveria gerar o PNG");
+
+    let imagem = image::open(&caminho)
+        .expect("PNG dos chips deveria abrir")
+        .to_rgba8();
+    let (ativo, inativo) = retangulos
+        .last()
+        .copied()
+        .expect("chips deveriam ter sido desenhados");
+
+    let pixel_ativo = imagem
+        .get_pixel(ativo.left() as u32 + 4, ativo.center().y as u32)
+        .0;
+    assert_eq!(
+        pixel_ativo,
+        [0xB8, 0x4A, 0x27, 0xFF],
+        "chip ativo deve ter fundo ACENTO_PRIMARIO"
+    );
+    let pixel_inativo = imagem
+        .get_pixel(inativo.left() as u32 + 4, inativo.center().y as u32)
+        .0;
+    assert_eq!(
+        pixel_inativo,
+        [0xF7, 0xEA, 0xE5, 0xFF],
+        "chip inativo deve ter fundo ACENTO_FUNDO_SUAVE"
+    );
+
+    let faixa_x = (ativo.left() + 4.0) as u32..(inativo.right() - 4.0) as u32;
+    let faixa_y = (ativo.top() + 4.0) as u32..(ativo.bottom() - 4.0) as u32;
+    let mut texto_branco_visivel = false;
+    let mut texto_terracota_visivel = false;
+    for y in faixa_y.clone() {
+        for x in faixa_x.clone() {
+            let [r, g, b, _] = imagem.get_pixel(x, y).0;
+            if x <= ativo.right() as u32
+                && b > 80
+                && r > 190
+                && g > 100
+            {
+                texto_branco_visivel = true;
+            }
+            if x >= inativo.left() as u32
+                && g < 200
+                && r < 240
+            {
+                texto_terracota_visivel = true;
+            }
+        }
+    }
+    assert!(
+        texto_branco_visivel,
+        "texto do chip ativo deve aparecer claro sobre ACENTO_PRIMARIO"
+    );
+    assert!(
+        texto_terracota_visivel,
+        "texto do chip inativo deve aparecer escuro sobre ACENTO_FUNDO_SUAVE"
+    );
+
+    let _ = fs::remove_file(&caminho);
+}
+
+#[test]
+fn chrome_aplica_largura_de_busca_e_nao_sobrepoe_controles() {
+    let caminho_288 = PathBuf::from(".capturas").join("chrome-288.png");
+    let _ = fs::remove_file(&caminho_288);
+    captura::capturar_para_png(&caminho_288, 1440, 48, |ctx| {
+        chrome::desenhar_barra_superior(
+            ctx,
+            &chrome::ConfigChrome {
+                breadcrumb: &["Leitura Just-in-Time", "Biblioteca"],
+                mostrar_busca: true,
+                texto_busca: "Buscar livros ou conceitos",
+                acao_direita: None,
+                largura_busca: Some(288.0),
+            },
+        );
+    })
+    .expect("captura do chrome com busca de 288px deveria gerar o PNG");
+    let imagem_288 = image::open(&caminho_288)
+        .expect("PNG do chrome 288 deveria abrir")
+        .to_rgba8();
+    let (min_288, max_288) = intervalo_x_cor(&imagem_288, 20, (0xEC, 0xE8, 0xDF))
+        .expect("campo de busca de 288px deveria aparecer");
+    let largura_288 = max_288 - min_288 + 1;
+    assert!(
+        (largura_288 as i32 - 288).abs() <= 1,
+        "largura do campo de busca deveria ser 288px, medido {largura_288}"
+    );
+    let _ = fs::remove_file(&caminho_288);
+
+    let caminho_estreito = PathBuf::from(".capturas").join("chrome-estreito.png");
+    let _ = fs::remove_file(&caminho_estreito);
+    captura::capturar_para_png(&caminho_estreito, 400, 48, |ctx| {
+        chrome::desenhar_barra_superior(
+            ctx,
+            &chrome::ConfigChrome {
+                breadcrumb: &["Biblioteca"],
+                mostrar_busca: true,
+                texto_busca: "Buscar livros ou conceitos",
+                acao_direita: None,
+                largura_busca: Some(320.0),
+            },
+        );
+    })
+    .expect("captura do chrome estreito deveria gerar o PNG");
+    let imagem_estreita = image::open(&caminho_estreito)
+        .expect("PNG do chrome estreito deveria abrir")
+        .to_rgba8();
+    let (min_estreito, max_estreito) =
+        intervalo_x_cor(&imagem_estreita, 20, (0xEC, 0xE8, 0xDF))
+            .expect("campo de busca clampado deveria aparecer");
+    let largura_estreita = max_estreito - min_estreito + 1;
+    assert!(
+        min_estreito >= 118,
+        "campo de busca não pode invadir os controles à esquerda (x mínimo {min_estreito})"
+    );
+    assert!(
+        max_estreito <= 400 - 16 - 28 - 8,
+        "campo de busca deve terminar antes do botão de ajustes (x máximo {max_estreito})"
+    );
+    assert!(
+        largura_estreita < 320,
+        "largura do campo deve ser clampada em janela estreita ({largura_estreita}px)"
+    );
+    let _ = fs::remove_file(&caminho_estreito);
+}
+
+#[test]
+fn sidebar_estudio_usa_padding_vertical_menor() {
+    fn topo_conteudo(largura: f32) -> f32 {
+        let ctx = egui::Context::default();
+        let topo = Rc::new(Cell::new(-1.0_f32));
+        let topo_clone = Rc::clone(&topo);
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(raw_input, |ctx| {
+            chrome::desenhar_sidebar_base(ctx, largura, |ui| {
+                topo_clone.set(ui.cursor().top());
+            });
+        });
+        topo.get()
+    }
+
+    assert_eq!(topo_conteudo(tema::LARGURA_SIDEBAR_ESTUDIO), 12.0);
+    assert_eq!(topo_conteudo(tema::LARGURA_SIDEBAR_PRINCIPAL), 16.0);
+}
+
+#[test]
 fn captura_base_visual_1440x900_com_cores_do_tema() {
     let caminho = PathBuf::from(".capturas").join("base-visual.png");
     let _ = fs::remove_file(&caminho);
@@ -214,6 +479,7 @@ fn captura_base_visual_1440x900_com_cores_do_tema() {
                 mostrar_busca: true,
                 texto_busca: "Buscar livros ou conceitos",
                 acao_direita: None,
+                largura_busca: None,
             },
         );
 
@@ -296,6 +562,14 @@ fn captura_base_visual_1440x900_com_cores_do_tema() {
         .expect("PNG da base visual deveria abrir")
         .to_rgba8();
     assert_eq!(imagem.dimensions(), (1440, 900));
+
+    let (min_busca, max_busca) = intervalo_x_cor(&imagem, 20, (0xEC, 0xE8, 0xDF))
+        .expect("campo de busca padrão deveria aparecer no chrome");
+    let largura_padrao = max_busca - min_busca + 1;
+    assert!(
+        (largura_padrao as i32 - 320).abs() <= 1,
+        "largura padrão do campo de busca deveria ser 320px, medido {largura_padrao}"
+    );
 
     let mut pixels_chrome = 0usize;
     let mut pixels_papel = 0usize;

@@ -2,8 +2,8 @@ use egui::{Align2, Color32, Pos2, Rect, Stroke, StrokeKind};
 
 use crate::ui::tema::{
     ACENTO_PRIMARIO, ALTURA_CHROME, DIVISORIA, FUNDO_CHROME, FUNDO_FOLHA,
-    FUNDO_VIEWPORT_PDF, TEXTO_DISCRETO, TEXTO_PRIMARIO, TEXTO_SECUNDARIO, fonte_mono,
-    fonte_ui,
+    FUNDO_VIEWPORT_PDF, LARGURA_SIDEBAR_ESTUDIO, TEXTO_DISCRETO, TEXTO_PRIMARIO,
+    TEXTO_SECUNDARIO, fonte_mono, fonte_ui,
 };
 
 pub struct ConfigChrome<'a> {
@@ -11,6 +11,7 @@ pub struct ConfigChrome<'a> {
     pub mostrar_busca: bool,
     pub texto_busca: &'a str,
     pub acao_direita: Option<&'a str>,
+    pub largura_busca: Option<f32>,
 }
 
 fn largura_texto(painter: &egui::Painter, texto: &str, fonte: egui::FontId) -> f32 {
@@ -79,6 +80,11 @@ fn desenhar_campo_busca(
     rect: Rect,
     texto_busca: &str,
 ) {
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(rect));
+    let painter = &painter;
     painter.rect_filled(rect, 6.0, FUNDO_VIEWPORT_PDF);
     let centro_y = rect.center().y;
     desenhar_icone_busca(
@@ -92,38 +98,55 @@ fn desenhar_campo_busca(
     } else {
         texto_busca
     };
-    painter.text(
-        Pos2::new(rect.left() + 28.0, centro_y),
-        Align2::LEFT_CENTER,
-        texto,
-        fonte_texto,
-        TEXTO_SECUNDARIO,
-    );
 
     let fonte_atalho = fonte_mono(12.0);
-    let galeria = painter.layout_no_wrap(
+    let galeria_atalho = painter.layout_no_wrap(
         "Ctrl+K".to_owned(),
         fonte_atalho,
         TEXTO_DISCRETO,
     );
-    let largura_kbd = galeria.size().x + 12.0;
-    let altura_kbd = galeria.size().y + 4.0;
-    let kbd = Rect::from_min_size(
-        Pos2::new(
-            rect.right() - 8.0 - largura_kbd,
-            centro_y - altura_kbd / 2.0,
-        ),
-        egui::vec2(largura_kbd, altura_kbd),
+    let largura_kbd = galeria_atalho.size().x + 12.0;
+    let altura_kbd = galeria_atalho.size().y + 4.0;
+    let kbd = if rect.width() >= 28.0 + 24.0 + largura_kbd + 8.0 {
+        let kbd = Rect::from_min_size(
+            Pos2::new(
+                rect.right() - 8.0 - largura_kbd,
+                centro_y - altura_kbd / 2.0,
+            ),
+            egui::vec2(largura_kbd, altura_kbd),
+        );
+        painter.rect_filled(kbd, 4.0, FUNDO_FOLHA);
+        painter.rect_stroke(
+            kbd,
+            4.0,
+            Stroke::new(1.0_f32, DIVISORIA),
+            StrokeKind::Inside,
+        );
+        let posicao = kbd.center() - galeria_atalho.size() / 2.0;
+        painter.galley(posicao, galeria_atalho, TEXTO_DISCRETO);
+        Some(kbd)
+    } else {
+        None
+    };
+
+    let limite_texto = kbd
+        .map(|retangulo| retangulo.left() - 4.0)
+        .unwrap_or(rect.right() - 8.0);
+    let rect_texto = Rect::from_min_max(
+        Pos2::new(rect.left() + 28.0, rect.top()),
+        Pos2::new(limite_texto.max(rect.left() + 28.0), rect.bottom()),
     );
-    painter.rect_filled(kbd, 4.0, FUNDO_FOLHA);
-    painter.rect_stroke(
-        kbd,
-        4.0,
-        Stroke::new(1.0_f32, DIVISORIA),
-        StrokeKind::Inside,
-    );
-    let posicao = kbd.center() - galeria.size() / 2.0;
-    painter.galley(posicao, galeria, TEXTO_DISCRETO);
+    if rect_texto.width() > 0.0 {
+        let painter_texto =
+            painter.with_clip_rect(painter.clip_rect().intersect(rect_texto));
+        painter_texto.text(
+            Pos2::new(rect.left() + 28.0, centro_y),
+            Align2::LEFT_CENTER,
+            texto,
+            fonte_texto,
+            TEXTO_SECUNDARIO,
+        );
+    }
 }
 
 pub fn desenhar_barra_superior(ctx: &egui::Context, cfg: &ConfigChrome<'_>) {
@@ -189,21 +212,11 @@ pub fn desenhar_barra_superior(ctx: &egui::Context, cfg: &ConfigChrome<'_>) {
                 limite_direito_controles = rect_acao.left() - 8.0;
             }
 
-            if cfg.mostrar_busca {
-                let rect_busca = Rect::from_min_size(
-                    Pos2::new(
-                        limite_direito_controles - 320.0,
-                        centro_y - 14.0,
-                    ),
-                    egui::vec2(320.0, 28.0),
-                );
-                desenhar_campo_busca(painter, rect_busca, cfg.texto_busca);
-                limite_direito_controles = rect_busca.left() - 8.0;
-            }
-
             let fonte_nav = fonte_ui(13.0);
-            let mut x = base_x + 118.0;
             let total = cfg.breadcrumb.len();
+            let x_breadcrumb = base_x + 118.0;
+            let mut itens_breadcrumb = Vec::with_capacity(total);
+            let mut largura_breadcrumb = 0.0_f32;
             for (indice, item) in cfg.breadcrumb.iter().enumerate() {
                 let cor = if indice + 1 == total {
                     TEXTO_PRIMARIO
@@ -215,8 +228,40 @@ pub fn desenhar_barra_superior(ctx: &egui::Context, cfg: &ConfigChrome<'_>) {
                     fonte_nav.clone(),
                     cor,
                 );
+                largura_breadcrumb += galeria.size().x;
+                if indice + 1 < total {
+                    largura_breadcrumb += 20.0;
+                }
+                itens_breadcrumb.push((galeria, cor));
+            }
+            let fim_breadcrumb = x_breadcrumb + largura_breadcrumb;
+            let x_min_busca = fim_breadcrumb.max(x_breadcrumb) + 8.0;
+
+            let largura_busca_desejada =
+                cfg.largura_busca.unwrap_or(320.0).max(0.0);
+            let espaco_busca = (limite_direito_controles - x_min_busca).max(0.0);
+            let largura_busca = largura_busca_desejada.min(espaco_busca);
+            let rect_busca = if cfg.mostrar_busca && largura_busca > 0.0 {
+                let rect = Rect::from_min_size(
+                    Pos2::new(
+                        limite_direito_controles - largura_busca,
+                        centro_y - 14.0,
+                    ),
+                    egui::vec2(largura_busca, 28.0),
+                );
+                desenhar_campo_busca(painter, rect, cfg.texto_busca);
+                Some(rect)
+            } else {
+                None
+            };
+            let limite_breadcrumb = rect_busca
+                .map(|rect| rect.left() - 8.0)
+                .unwrap_or(limite_direito_controles - 8.0);
+
+            let mut x = x_breadcrumb;
+            for (indice, (galeria, cor)) in itens_breadcrumb.into_iter().enumerate() {
                 let largura = galeria.size().x;
-                if x + largura > limite_direito_controles - 8.0 {
+                if x + largura > limite_breadcrumb {
                     break;
                 }
                 let posicao = Pos2::new(
@@ -272,8 +317,13 @@ pub fn desenhar_sidebar_base(
             let rect = ui.max_rect();
             ui.painter().rect_filled(rect, 0.0, FUNDO_CHROME);
 
+            let padding_vertical: i8 = if largura <= LARGURA_SIDEBAR_ESTUDIO {
+                12
+            } else {
+                16
+            };
             egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(8, 16))
+                .inner_margin(egui::Margin::symmetric(8, padding_vertical))
                 .show(ui, |ui| {
                     ui.set_width((largura - 16.0).max(0.0));
                     add_contents(ui);
