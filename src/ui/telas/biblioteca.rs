@@ -6,6 +6,7 @@ use egui::{
 use crate::biblioteca::{
     buscar_rapido, filtrar_livros, FiltroBiblioteca, ResumoLivro, ResultadoBuscaRapida, StatusLivro,
 };
+use crate::estado::{EstadoLocal, UltimaLeitura};
 use crate::modelos::{FormatoLivro, Prioridade};
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
@@ -23,6 +24,8 @@ pub const LARGURA_CONTEUDO_MAX: f32 = 1152.0;
 pub const PADDING_CONTEUDO_X: f32 = 32.0;
 pub const PADDING_CONTEUDO_Y: f32 = 24.0;
 pub const LARGURA_BUSCA: f32 = 320.0;
+pub const ALTURA_RESULTADO_CONCEITO: f32 = 48.0;
+pub const GAP_RESULTADO_CONCEITO: f32 = 8.0;
 
 const LINHA_TITULO_CARD: f32 = 19.25;
 const LINHA_TEXTO_CARD: f32 = 18.0;
@@ -212,6 +215,33 @@ impl ResumoRetomar {
             acao: retomar.acao.to_string(),
         }
     }
+
+    fn da_ultima_leitura(ultima: &UltimaLeitura, resumos: &[ResumoLivro]) -> Option<Self> {
+        let slug = ultima.livro_slug.trim();
+        if slug.is_empty() || ultima.pagina_pdf == 0 {
+            return None;
+        }
+        let capitulo = if !ultima.capitulo_titulo.trim().is_empty() {
+            ultima.capitulo_titulo.trim().to_string()
+        } else if !ultima.capitulo_id.trim().is_empty() {
+            format!("Cap. {}", ultima.capitulo_id.trim())
+        } else {
+            return None;
+        };
+        let titulo = resumos
+            .iter()
+            .find(|resumo| resumo.slug == slug)
+            .map(|resumo| resumo.titulo.clone())
+            .unwrap_or_else(|| slug.to_string());
+        Some(Self {
+            slug: slug.to_string(),
+            rotulo: "Retomar leitura".to_string(),
+            titulo,
+            capitulo,
+            pill_pagina: format!("p. {} no PDF", ultima.pagina_pdf),
+            acao: "Abrir leitor".to_string(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +250,10 @@ pub enum AcaoBiblioteca {
     AbrirLeitor(String),
     AbrirMapa(String),
     CriarMapa(String),
+    AbrirConceito {
+        slug: String,
+        pagina_pdf: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -231,6 +265,8 @@ pub struct GeometriaBiblioteca {
     pub conteudo: Rect,
     pub cabecalho: Rect,
     pub retomar: Option<Rect>,
+    pub conceitos_cabecalho: Option<Rect>,
+    pub conceitos: Vec<Rect>,
     pub cabecalho_livros: Rect,
     pub faixa_erro: Option<Rect>,
     pub grade: Rect,
@@ -242,6 +278,22 @@ pub fn calcular_geometria(
     com_retomar: bool,
     com_erro: bool,
     quantidade_cards: usize,
+) -> GeometriaBiblioteca {
+    calcular_geometria_com_conceitos(
+        principal,
+        com_retomar,
+        com_erro,
+        quantidade_cards,
+        0,
+    )
+}
+
+fn calcular_geometria_com_conceitos(
+    principal: Rect,
+    com_retomar: bool,
+    com_erro: bool,
+    quantidade_cards: usize,
+    quantidade_conceitos: usize,
 ) -> GeometriaBiblioteca {
     let tela = Rect::from_min_max(
         Pos2::new(0.0, 0.0),
@@ -276,7 +328,27 @@ pub fn calcular_geometria(
         None
     };
 
-    y += 24.0;
+    let y_secao = y + 24.0;
+    let mut conceitos_cabecalho = None;
+    let mut conceitos = Vec::new();
+    let cabecalho_livros_y = if quantidade_conceitos > 0 {
+        conceitos_cabecalho = Some(Rect::from_min_size(
+            Pos2::new(content_left, y_secao),
+            Vec2::new(content_width, 16.0),
+        ));
+        let mut y_conceito = y_secao + 16.0 + 8.0;
+        for _ in 0..quantidade_conceitos {
+            conceitos.push(Rect::from_min_size(
+                Pos2::new(content_left, y_conceito),
+                Vec2::new(content_width, ALTURA_RESULTADO_CONCEITO),
+            ));
+            y_conceito += ALTURA_RESULTADO_CONCEITO + GAP_RESULTADO_CONCEITO;
+        }
+        y_conceito - GAP_RESULTADO_CONCEITO + 24.0
+    } else {
+        y_secao
+    };
+    y = cabecalho_livros_y;
     let cabecalho_livros =
         Rect::from_min_size(Pos2::new(content_left, y), Vec2::new(content_width, 16.0));
     y += 16.0 + 16.0;
@@ -322,6 +394,8 @@ pub fn calcular_geometria(
         conteudo,
         cabecalho,
         retomar,
+        conceitos_cabecalho,
+        conceitos,
         cabecalho_livros,
         faixa_erro,
         grade,
@@ -433,6 +507,17 @@ impl TelaBiblioteca {
     }
 
     pub fn de_resumos(resumos: Vec<ResumoLivro>) -> Self {
+        Self::de_resumos_com_ultima_leitura(resumos, None)
+    }
+
+    pub fn de_resumos_com_estado(resumos: Vec<ResumoLivro>, estado: &EstadoLocal) -> Self {
+        Self::de_resumos_com_ultima_leitura(resumos, estado.ultima_leitura.as_ref())
+    }
+
+    pub fn de_resumos_com_ultima_leitura(
+        resumos: Vec<ResumoLivro>,
+        ultima_leitura: Option<&UltimaLeitura>,
+    ) -> Self {
         let fixture = fixtures::biblioteca();
         let livros: Vec<ItemBiblioteca> = resumos
             .iter()
@@ -446,6 +531,8 @@ impl TelaBiblioteca {
             .take(3)
             .map(|(indice, _)| indice)
             .collect();
+        let retomar = ultima_leitura
+            .and_then(|ultima| ResumoRetomar::da_ultima_leitura(ultima, &resumos));
         let total_livros_locais = match resumos.len() {
             1 => "1 livro local".to_string(),
             quantidade => format!("{quantidade} livros locais"),
@@ -460,7 +547,7 @@ impl TelaBiblioteca {
             erro: None,
             destaque: None,
             ultima_acao: None,
-            retomar: None,
+            retomar,
             texto_busca_placeholder: fixture.texto_busca.to_string(),
             breadcrumb: fixture
                 .breadcrumb
@@ -537,6 +624,24 @@ impl TelaBiblioteca {
             .collect()
     }
 
+    pub fn conceitos_encontrados(&self) -> Vec<ResultadoBuscaRapida> {
+        if self.resumos.is_empty() || self.busca.trim().is_empty() {
+            return Vec::new();
+        }
+        buscar_rapido(&self.resumos, &self.busca)
+            .into_iter()
+            .filter(|resultado| matches!(resultado, ResultadoBuscaRapida::Conceito { .. }))
+            .collect()
+    }
+
+    fn conceitos_visiveis(&self) -> Vec<ResultadoBuscaRapida> {
+        if self.carregando {
+            Vec::new()
+        } else {
+            self.conceitos_encontrados()
+        }
+    }
+
     fn mostrar_retomar(&self) -> bool {
         self.retomar.is_some() && (self.carregando || !self.livros.is_empty())
     }
@@ -554,11 +659,12 @@ impl TelaBiblioteca {
         } else {
             self.livros_visiveis().len()
         };
-        calcular_geometria(
+        calcular_geometria_com_conceitos(
             principal,
             self.mostrar_retomar(),
             self.erro.is_some(),
             quantidade,
+            self.conceitos_visiveis().len(),
         )
     }
 
@@ -645,40 +751,45 @@ impl TelaBiblioteca {
             self.busca_focada = true;
         }
 
-        if self.busca_focada {
-            for evento in eventos {
-                match evento {
-                    Event::Text(texto) => {
-                        if !self.busca_focada {
-                            break;
-                        }
-                        self.busca.push_str(&texto);
-                    }
-                    Event::Key {
-                        key: Key::Backspace,
-                        pressed: true,
-                        ..
-                    } => {
-                        self.busca.pop();
-                    }
-                    Event::Key {
-                        key: Key::Escape,
-                        pressed: true,
-                        ..
-                    }
-                    | Event::Key {
-                        key: Key::Enter,
-                        pressed: true,
-                        ..
-                    } => {
+        for evento in eventos {
+            match evento {
+                Event::Key {
+                    key: Key::Escape,
+                    pressed: true,
+                    ..
+                } => {
+                    if self.busca_focada || !self.busca.is_empty() {
+                        self.busca.clear();
                         self.busca_focada = false;
                     }
-                    _ => {}
                 }
+                Event::Text(texto) => {
+                    if self.busca_focada {
+                        self.busca.push_str(&texto);
+                    }
+                }
+                Event::Key {
+                    key: Key::Backspace,
+                    pressed: true,
+                    ..
+                } => {
+                    if self.busca_focada {
+                        self.busca.pop();
+                    }
+                }
+                Event::Key {
+                    key: Key::Enter,
+                    pressed: true,
+                    ..
+                } => {
+                    if self.busca_focada {
+                        self.busca_focada = false;
+                    }
+                }
+                _ => {}
             }
         }
     }
-
     fn desenhar_sidebar(&mut self, ui: &mut Ui) {
         let area = ui.max_rect();
         let painter = ui.painter().clone();
@@ -769,6 +880,7 @@ impl TelaBiblioteca {
         );
         let itens_top = recentes_top + 8.0 + 16.0 + 4.0;
         let recentes = self.recentes.clone();
+        let carregando = self.carregando;
         let mut acao_recente = None;
         for (posicao, indice_livro) in recentes.iter().enumerate().take(3) {
             let Some(livro) = self.livros.get(*indice_livro) else {
@@ -817,7 +929,7 @@ impl TelaBiblioteca {
                 fonte_pct,
                 TEXTO_SECUNDARIO,
             );
-            if resp.clicked() {
+            if resp.clicked() && !carregando {
                 acao_recente = Some(AcaoBiblioteca::AbrirLeitor(livro.slug.clone()));
             }
         }
@@ -853,44 +965,139 @@ impl TelaBiblioteca {
 
     fn desenhar_principal(&mut self, ui: &mut Ui, area: Rect) {
         let ctx = ui.ctx().clone();
+        let conceitos = self.conceitos_visiveis();
         let quantidade = if self.carregando {
             1
         } else {
             self.livros_visiveis().len()
         };
-        let geo = calcular_geometria(
+        let geo = calcular_geometria_com_conceitos(
             area,
             self.mostrar_retomar(),
             self.erro.is_some(),
             quantidade,
+            conceitos.len(),
         );
         let mut nova_acao = None;
 
         desenhar_cabecalho(ui, &ctx, &geo, &mut nova_acao);
 
         if let (Some(rect), Some(retomar)) = (geo.retomar, &self.retomar) {
-            desenhar_retomar(ui, &ctx, rect, retomar, &mut nova_acao);
+            desenhar_retomar(ui, &ctx, rect, retomar, !self.carregando, &mut nova_acao);
         }
 
-        let vazio_global = self.livros.is_empty() && !self.carregando;
-        if !vazio_global {
+        if let Some(rect) = geo.conceitos_cabecalho {
             ui.painter().text(
-                Pos2::new(geo.cabecalho_livros.left(), geo.cabecalho_livros.center().y),
+                Pos2::new(rect.left(), rect.center().y),
                 Align2::LEFT_CENTER,
-                "Livros enviados",
+                "Conceitos",
                 tema::fonte_ui(12.0),
                 TEXTO_SECUNDARIO,
             );
         }
-
-        if let (Some(rect), Some(mensagem)) = (geo.faixa_erro, &self.erro) {
-            desenhar_faixa_erro(ui, rect, mensagem);
+        for (indice, (rect, resultado)) in geo.conceitos.iter().zip(conceitos.iter()).enumerate() {
+            desenhar_resultado_conceito(ui, *rect, resultado, indice, &mut nova_acao);
         }
 
-        if self.carregando {
-            if let Some(&card) = geo.cards.first() {
-                desenhar_skeleton(ui, card);
-            }
+        let carregando = self.carregando;
+        let vazio_global = self.livros.is_empty() && !carregando;
+        let filtro = self.filtro;
+        let busca = self.busca.clone();
+        let destaque = self.destaque;
+        let erro = self.erro.clone();
+        let visiveis: Vec<ItemBiblioteca> = if carregando {
+            Vec::new()
+        } else {
+            self.livros_visiveis().into_iter().cloned().collect()
+        };
+
+        let base_scroll = Pos2::new(geo.cabecalho_livros.left(), geo.cabecalho_livros.top());
+        let scroll_rect = Rect::from_min_max(
+            base_scroll,
+            Pos2::new(geo.conteudo.right(), geo.conteudo.bottom()),
+        );
+        let altura_conteudo =
+            (geo.grade.bottom() - geo.cabecalho_livros.top()).max(geo.cabecalho_livros.height());
+
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(scroll_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("biblioteca_livros_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let tamanho = Vec2::new(
+                            scroll_rect.width().max(0.0),
+                            altura_conteudo,
+                        );
+                        ui.set_min_size(tamanho);
+                        let (_, conteudo_rect) = ui.allocate_space(tamanho);
+                        let delta = conteudo_rect.min - base_scroll;
+                        let deslocar = |rect: Rect| rect.translate(delta);
+
+                        if !vazio_global {
+                            let cabecalho = deslocar(geo.cabecalho_livros);
+                            ui.painter().text(
+                                Pos2::new(cabecalho.left(), cabecalho.center().y),
+                                Align2::LEFT_CENTER,
+                                "Livros enviados",
+                                tema::fonte_ui(12.0),
+                                TEXTO_SECUNDARIO,
+                            );
+                        }
+
+                        if let (Some(rect), Some(mensagem)) =
+                            (geo.faixa_erro, erro.as_deref())
+                        {
+                            desenhar_faixa_erro(ui, deslocar(rect), mensagem);
+                        }
+
+                        if carregando {
+                            if let Some(&card) = geo.cards.first() {
+                                desenhar_skeleton(ui, deslocar(card));
+                            }
+                        } else if vazio_global {
+                            let origem = deslocar(geo.cabecalho_livros);
+                            desenhar_estado_vazio(
+                                &ui.painter().clone(),
+                                origem.left(),
+                                origem.top(),
+                                "Nenhum livro enviado ainda",
+                                "Adicione um PDF ou EPUB em livros/ ou relatorios/ para começar.",
+                            );
+                        } else if visiveis.is_empty() {
+                            let grade = deslocar(geo.grade);
+                            let (titulo, subtitulo) = mensagem_filtro_vazio(filtro, &busca);
+                            desenhar_estado_vazio(
+                                &ui.painter().clone(),
+                                grade.left(),
+                                grade.top(),
+                                &titulo,
+                                &subtitulo,
+                            );
+                        } else {
+                            for (posicao, item) in visiveis.iter().enumerate() {
+                                if let Some(&card) = geo.cards.get(posicao) {
+                                    let forcado = destaque == Some(posicao);
+                                    desenhar_card(
+                                        ui,
+                                        &ctx,
+                                        deslocar(card),
+                                        item,
+                                        forcado,
+                                        posicao,
+                                        &mut nova_acao,
+                                    );
+                                }
+                            }
+                        }
+                    });
+            },
+        );
+
+        if carregando {
             if let Some(acao) = nova_acao {
                 self.ultima_acao = Some(acao);
             }
@@ -898,45 +1105,119 @@ impl TelaBiblioteca {
         }
 
         if vazio_global {
-            desenhar_estado_vazio(
-                &ui.painter().clone(),
-                geo.cabecalho_livros.left(),
-                geo.cabecalho_livros.top(),
-                "Nenhum livro enviado ainda",
-                "Adicione um PDF ou EPUB em livros/ ou relatorios/ para começar.",
-            );
             if let Some(acao) = nova_acao {
                 self.ultima_acao = Some(acao);
             }
             return;
         }
 
-        let visiveis: Vec<ItemBiblioteca> = self
-            .livros_visiveis()
-            .into_iter()
-            .cloned()
-            .collect();
-        if visiveis.is_empty() {
-            let (titulo, subtitulo) = mensagem_filtro_vazio(self.filtro, &self.busca);
-            desenhar_estado_vazio(
-                &ui.painter().clone(),
-                geo.grade.left(),
-                geo.grade.top(),
-                &titulo,
-                &subtitulo,
-            );
-        } else {
-            for (posicao, item) in visiveis.iter().enumerate() {
-                if let Some(&card) = geo.cards.get(posicao) {
-                    let forcado = self.destaque == Some(posicao);
-                    desenhar_card(ui, &ctx, card, item, forcado, posicao, &mut nova_acao);
-                }
-            }
-        }
-
         if let Some(acao) = nova_acao {
             self.ultima_acao = Some(acao);
         }
+    }
+}
+
+fn pagina_pdf_do_conceito(pagina_pdf: Option<u32>, paginas: &str) -> Option<u32> {
+    if pagina_pdf.is_some() {
+        return pagina_pdf;
+    }
+    let mut digitos = String::new();
+    for caractere in paginas.chars() {
+        if caractere.is_ascii_digit() {
+            digitos.push(caractere);
+        } else if !digitos.is_empty() {
+            break;
+        }
+    }
+    digitos
+        .parse::<u32>()
+        .ok()
+        .filter(|pagina| *pagina > 0)
+}
+
+fn desenhar_resultado_conceito(
+    ui: &mut Ui,
+    rect: Rect,
+    resultado: &ResultadoBuscaRapida,
+    indice: usize,
+    acao: &mut Option<AcaoBiblioteca>,
+) {
+    let ResultadoBuscaRapida::Conceito {
+        slug_livro,
+        titulo_livro,
+        conceito,
+        paginas,
+        pagina_pdf,
+    } = resultado
+    else {
+        return;
+    };
+    let resp = ui.interact(
+        rect,
+        Id::new(("bib_conceito_resultado", indice)),
+        Sense::click(),
+    );
+    let painter = ui.painter().clone();
+    let fundo = if resp.hovered() {
+        FUNDO_VIEWPORT_PDF
+    } else {
+        FUNDO_FOLHA
+    };
+    let borda = if resp.hovered() {
+        ACENTO_PRIMARIO
+    } else {
+        DIVISORIA
+    };
+    painter.rect_filled(rect, RAIO_CARD, fundo);
+    painter.rect_stroke(
+        rect,
+        RAIO_CARD,
+        Stroke::new(1.0_f32, borda),
+        StrokeKind::Inside,
+    );
+    if resp.has_focus() {
+        desenhar_anel_foco(&painter, rect);
+    }
+    let x = rect.left() + 16.0;
+    painter.text(
+        Pos2::new(x, rect.top() + 16.0),
+        Align2::LEFT_CENTER,
+        conceito,
+        tema::fonte_ui(14.0),
+        TEXTO_PRIMARIO,
+    );
+    let meta = if paginas.trim().is_empty() {
+        titulo_livro.clone()
+    } else {
+        format!("{} · {}", titulo_livro, paginas.trim())
+    };
+    painter.text(
+        Pos2::new(x, rect.top() + 34.0),
+        Align2::LEFT_CENTER,
+        meta,
+        tema::fonte_ui(12.0),
+        TEXTO_SECUNDARIO,
+    );
+    let destino = pagina_pdf_do_conceito(*pagina_pdf, paginas);
+    let rotulo = destino
+        .map(|pagina| format!("Abrir p. {pagina} no PDF"))
+        .unwrap_or_else(|| "Abrir no livro".to_string());
+    painter.text(
+        Pos2::new(rect.right() - 16.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        rotulo,
+        tema::fonte_mono(12.0),
+        if resp.hovered() {
+            ACENTO_HOVER
+        } else {
+            ACENTO_PRIMARIO
+        },
+    );
+    if resp.clicked() {
+        *acao = Some(AcaoBiblioteca::AbrirConceito {
+            slug: slug_livro.clone(),
+            pagina_pdf: destino,
+        });
     }
 }
 
@@ -1090,6 +1371,7 @@ fn desenhar_retomar(
     ctx: &Context,
     rect: Rect,
     retomar: &ResumoRetomar,
+    permitir_acao: bool,
     acao: &mut Option<AcaoBiblioteca>,
 ) {
     let painter = ui.painter().clone();
@@ -1153,7 +1435,7 @@ fn desenhar_retomar(
         Vec2::new(largura_botao, 32.0),
     );
     let resp = ui.interact(botao, Id::new("bib_retomar_abrir"), Sense::click());
-    if resp.clicked() {
+    if resp.clicked() && permitir_acao {
         *acao = Some(AcaoBiblioteca::AbrirLeitor(retomar.slug.clone()));
     }
     let fundo = if resp.hovered() {

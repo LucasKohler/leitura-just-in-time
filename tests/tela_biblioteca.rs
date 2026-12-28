@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use leitura_just_in_time::biblioteca::{FiltroBiblioteca, ResumoLivro, StatusLivro};
 use leitura_just_in_time::captura;
+use leitura_just_in_time::estado::{EstadoLocal, UltimaLeitura};
 use leitura_just_in_time::modelos::{
-    ConceitoIndice, FormatoLivro, MapaLivro, Prioridade,
+    CitacaoPagina, ConceitoIndice, FormatoLivro, MapaLivro, Prioridade,
 };
 use leitura_just_in_time::ui::componentes;
 use leitura_just_in_time::ui::tema;
@@ -39,8 +40,18 @@ fn executar(
     ctx: &egui::Context,
     eventos: Vec<Event>,
 ) -> Vec<String> {
+    executar_com_tempo(tela, ctx, eventos, 0.0)
+}
+
+fn executar_com_tempo(
+    tela: &mut TelaBiblioteca,
+    ctx: &egui::Context,
+    eventos: Vec<Event>,
+    tempo: f64,
+) -> Vec<String> {
     let entrada = RawInput {
         screen_rect: Some(tela_input()),
+        time: Some(tempo),
         events: eventos,
         ..Default::default()
     };
@@ -104,7 +115,14 @@ fn resumo(
                 capitulos: vec!["1".to_string()],
                 onde: None,
                 paginas: "p. 91".to_string(),
-                citacoes: Vec::new(),
+                citacoes: vec![CitacaoPagina {
+                    texto_original: "p. 91".to_string(),
+                    pagina_impressa_inicio: Some(91),
+                    pagina_impressa_fim: Some(91),
+                    pagina_pdf_inicio: Some(91),
+                    pagina_pdf_fim: Some(91),
+                    explicita_pdf: false,
+                }],
             }],
             proximo_passo: None,
         })
@@ -326,6 +344,231 @@ fn ctrl_k_foca_busca_e_filtra_livros_e_conceitos() {
     let textos = executar(&mut tela_conceito, &ctx, Vec::new());
     let unido = textos.join(" ");
     assert!(unido.contains("Ana Silva"));
+}
+
+#[test]
+fn grade_com_nove_livros_permite_rolar_ate_a_terceira_fileira() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let resumos: Vec<ResumoLivro> = (0..9)
+        .map(|indice| {
+            let slug = format!("livro-{indice}");
+            let titulo = format!("Livro {indice}");
+            let autores = format!("Autor {indice}");
+            resumo(&slug, &titulo, &[autores.as_str()], 0, true, false)
+        })
+        .collect();
+    let mut tela = TelaBiblioteca::de_resumos(resumos);
+    let _ = aquecer(&mut tela, &ctx);
+    let geo = tela.geometria();
+    assert_eq!(geo.cards.len(), 9);
+    assert!(
+        geo.grade.bottom() > geo.conteudo.bottom(),
+        "a terceira fileira deve ficar além da área visível"
+    );
+
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![
+            Event::PointerMoved(Pos2::new(700.0, 500.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -2000.0),
+                modifiers: Modifiers::default(),
+            },
+        ],
+    );
+    for passo in 1..=5 {
+        let _ = executar_com_tempo(&mut tela, &ctx, Vec::new(), 0.1 * passo as f64);
+    }
+
+    let viewport_altura = geo.conteudo.bottom() - geo.cabecalho_livros.top();
+    let conteudo_altura = geo.grade.bottom() - geo.cabecalho_livros.top();
+    let max_scroll = (conteudo_altura - viewport_altura).max(0.0);
+    let card = geo.cards[8].translate(egui::vec2(0.0, -max_scroll));
+    assert!(
+        card.bottom() <= geo.conteudo.bottom() + 1.0,
+        "card da terceira fileira deveria caber na área visível após rolar"
+    );
+    tela.ultima_acao = None;
+    tela.destaque = Some(8);
+    let pos_acao = Pos2::new(card.left() + 40.0, card.bottom() - 28.0);
+    let _ = executar_com_tempo(
+        &mut tela,
+        &ctx,
+        vec![Event::PointerMoved(pos_acao)],
+        0.55,
+    );
+    for (indice, pressed) in [true, false].into_iter().enumerate() {
+        let entrada = RawInput {
+            screen_rect: Some(tela_input()),
+            time: Some(0.6 + indice as f64 * 0.016),
+            events: vec![
+                Event::PointerMoved(pos_acao),
+                Event::PointerButton {
+                    pos: pos_acao,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::default(),
+                },
+            ],
+            ..Default::default()
+        };
+        let _ = ctx.run(entrada, |ctx| tela.mostrar(ctx));
+    }
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoBiblioteca::AbrirLeitor("livro-8".to_string()))
+    );
+}
+
+#[test]
+fn busca_exibe_resultado_de_conceito_e_clique_abre_pagina_pdf() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaBiblioteca::de_resumos(vec![resumo(
+        "algo",
+        "Livro Alfa",
+        &["Ana Silva"],
+        40,
+        true,
+        true,
+    )]);
+    let _ = aquecer(&mut tela, &ctx);
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    let _ = executar(&mut tela, &ctx, vec![tecla(Key::K, ctrl)]);
+    let textos = executar(
+        &mut tela,
+        &ctx,
+        vec![Event::Text("fitness functions".to_string())],
+    );
+    let unido = textos.join(" ");
+    assert!(unido.contains("Conceitos"), "seção de conceitos deveria aparecer: {unido}");
+    assert!(unido.contains("Fitness Functions"));
+    assert!(unido.contains("Abrir p. 91 no PDF"));
+
+    let geo = tela.geometria();
+    assert_eq!(geo.conceitos.len(), 1);
+    assert!(
+        geo.cards[0].top() > geo.conceitos[0].bottom(),
+        "grade deve ficar abaixo dos resultados de conceito"
+    );
+    clicar(&mut tela, &ctx, geo.conceitos[0].center());
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoBiblioteca::AbrirConceito {
+            slug: "algo".to_string(),
+            pagina_pdf: Some(91),
+        })
+    );
+}
+
+#[test]
+fn de_resumos_com_estado_preenche_retomar_leitura() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let resumos = vec![resumo(
+        "algo",
+        "Livro Alfa",
+        &["Ana Silva"],
+        40,
+        true,
+        false,
+    )];
+    let estado = EstadoLocal {
+        ultima_leitura: Some(UltimaLeitura {
+            livro_slug: "algo".to_string(),
+            capitulo_id: "04".to_string(),
+            capitulo_titulo: "Cap. 4 — Teste".to_string(),
+            pagina_pdf: 61,
+        }),
+        ..Default::default()
+    };
+    let mut tela = TelaBiblioteca::de_resumos_com_estado(resumos.clone(), &estado);
+    let retomar = tela.retomar.as_ref().expect("faixa Retomar leitura preenchida");
+    assert_eq!(retomar.slug, "algo");
+    assert_eq!(retomar.titulo, "Livro Alfa");
+    assert_eq!(retomar.capitulo, "Cap. 4 — Teste");
+    assert_eq!(retomar.pill_pagina, "p. 61 no PDF");
+    let textos = aquecer(&mut tela, &ctx);
+    let unido = textos.join(" ");
+    assert!(unido.contains("Retomar leitura"));
+    assert!(unido.contains("Cap. 4 — Teste"));
+    assert!(unido.contains("p. 61 no PDF"));
+
+    let sem_pagina = EstadoLocal {
+        ultima_leitura: Some(UltimaLeitura {
+            livro_slug: "algo".to_string(),
+            capitulo_id: "04".to_string(),
+            capitulo_titulo: "Cap. 4 — Teste".to_string(),
+            pagina_pdf: 0,
+        }),
+        ..Default::default()
+    };
+    let tela_sem_pagina = TelaBiblioteca::de_resumos_com_estado(resumos, &sem_pagina);
+    assert!(tela_sem_pagina.retomar.is_none());
+}
+
+#[test]
+fn esc_limpa_a_consulta_mesmo_com_foco_ou_sem_foco() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaBiblioteca::da_fixture();
+    let _ = aquecer(&mut tela, &ctx);
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    let _ = executar(&mut tela, &ctx, vec![tecla(Key::K, ctrl)]);
+    let _ = executar(&mut tela, &ctx, vec![Event::Text("mom".to_string())]);
+    assert_eq!(tela.busca, "mom");
+    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Escape, Modifiers::default())]);
+    assert!(!tela.busca_focada);
+    assert!(tela.busca.is_empty(), "Esc deve limpar a consulta");
+    assert_eq!(tela.livros_visiveis().len(), 4);
+
+    let _ = executar(&mut tela, &ctx, vec![tecla(Key::K, ctrl)]);
+    let _ = executar(&mut tela, &ctx, vec![Event::Text("mom".to_string())]);
+    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    assert!(!tela.busca_focada);
+    assert_eq!(tela.busca, "mom");
+    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Escape, Modifiers::default())]);
+    assert!(tela.busca.is_empty(), "Esc sem foco também deve limpar a consulta");
+    assert_eq!(tela.livros_visiveis().len(), 4);
+}
+
+#[test]
+fn carregando_bloqueia_navegacao_em_recentes_e_retomar() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaBiblioteca::da_fixture();
+    let _ = aquecer(&mut tela, &ctx);
+    tela.carregando = true;
+    let _ = aquecer(&mut tela, &ctx);
+    tela.ultima_acao = None;
+
+    clicar(&mut tela, &ctx, Pos2::new(100.0, 269.0));
+    assert!(
+        tela.ultima_acao.is_none(),
+        "Recente não deve emitir navegação durante o carregamento"
+    );
+
+    let geo = tela.geometria();
+    let retomar = geo.retomar.expect("faixa Retomar visível durante carregamento");
+    clicar(
+        &mut tela,
+        &ctx,
+        Pos2::new(retomar.right() - 80.0, retomar.center().y),
+    );
+    assert!(
+        tela.ultima_acao.is_none(),
+        "Retomar leitura não deve emitir navegação durante o carregamento"
+    );
+    assert_eq!(geo.cards.len(), 1, "grade continua em skeleton");
 }
 
 #[test]
