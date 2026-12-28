@@ -1,3 +1,6 @@
 livros/*
 !livros/.gitkeep
 leitor.html
+.env
+.env.*
+.agents/tmp/
