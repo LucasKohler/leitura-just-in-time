@@ -1,0 +1,1015 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use egui::Key;
+
+use crate::biblioteca::{self, ResumoLivro};
+use crate::estado::{self, EstadoLocal, UltimaLeitura};
+use crate::modelos::{CapituloMapa, FormatoLivro, Prioridade, RelatorioCapitulo};
+use crate::parsers::relatorio::parse_relatorio;
+use crate::pdf::{self, MotorPdf};
+use crate::ui::telas::{
+    AcaoBiblioteca, AcaoEnvio, AcaoEstudio, AcaoFixacao, AcaoMapa, AbaEstudio, TelaBiblioteca,
+    TelaEnviar, TelaEstudio, TelaFixacao, TelaMapa,
+};
+use crate::ui::tema;
+use crate::ui::telas::estudio::CapituloEstudio;
+use crate::ui::telas::fixacao::CapituloSidebar;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TelaAtual {
+    Biblioteca,
+    Mapa,
+    Estudio,
+    Fixacao,
+    Enviar,
+}
+
+pub const TITULO_JANELA: &str = "Leitura Just-in-Time";
+pub const LARGURA_JANELA: f32 = 1440.0;
+pub const ALTURA_JANELA: f32 = 900.0;
+
+pub struct AppLeitor {
+    pub raiz: PathBuf,
+    pub estado: EstadoLocal,
+    pub resumos: Vec<ResumoLivro>,
+    pub tela_atual: TelaAtual,
+    pub biblioteca: TelaBiblioteca,
+    pub mapa: Option<TelaMapa>,
+    pub estudio: Option<TelaEstudio>,
+    pub fixacao: Option<TelaFixacao>,
+    pub enviar: Option<TelaEnviar>,
+    pub slug_estudio: Option<String>,
+    pub numero_estudio: Option<u32>,
+}
+
+impl std::fmt::Debug for AppLeitor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppLeitor")
+            .field("raiz", &self.raiz)
+            .field("tela_atual", &self.tela_atual)
+            .field("resumos", &self.resumos.len())
+            .field("slug_estudio", &self.slug_estudio)
+            .field("numero_estudio", &self.numero_estudio)
+            .finish()
+    }
+}
+
+pub fn resolver_raiz_aplicativo(cli_raiz: Option<&Path>) -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|caminho| caminho.parent().map(Path::to_path_buf));
+    let env_raiz = std::env::var("LEITURA_JIT_ROOT")
+        .ok()
+        .or_else(|| std::env::var("LEITURA_JIT_RAIZ").ok())
+        .or_else(|| std::env::var("LEITURA_RAIZ").ok())
+        .or_else(|| std::env::var("LEITURA_JUST_IN_TIME_RAIZ").ok());
+    biblioteca::resolver_raiz_biblioteca(cli_raiz, env_raiz.as_deref(), &cwd, exe_dir.as_deref())
+}
+
+impl Default for AppLeitor {
+    fn default() -> Self {
+        Self::nova(resolver_raiz_aplicativo(None))
+    }
+}
+
+impl AppLeitor {
+    pub fn nova(raiz: impl Into<PathBuf>) -> Self {
+        let raiz = raiz.into();
+        let estado = estado::carregar_estado(&raiz);
+        let resumos = biblioteca::descobrir_livros(&raiz, &estado);
+        let biblioteca = TelaBiblioteca::de_resumos_com_estado(resumos.clone(), &estado);
+        Self {
+            raiz,
+            estado,
+            resumos,
+            tela_atual: TelaAtual::Biblioteca,
+            biblioteca,
+            mapa: None,
+            estudio: None,
+            fixacao: None,
+            enviar: None,
+            slug_estudio: None,
+            numero_estudio: None,
+        }
+    }
+
+    pub fn com_raiz(raiz: impl Into<PathBuf>) -> Self {
+        Self::nova(raiz)
+    }
+
+    pub fn tela_atual(&self) -> TelaAtual {
+        self.tela_atual
+    }
+
+    pub fn recarregar_biblioteca(&mut self) {
+        self.estado = estado::carregar_estado(&self.raiz);
+        self.resumos = biblioteca::descobrir_livros(&self.raiz, &self.estado);
+        self.biblioteca = TelaBiblioteca::de_resumos_com_estado(self.resumos.clone(), &self.estado);
+    }
+
+    pub fn abrir_biblioteca(&mut self) {
+        self.recarregar_biblioteca();
+        self.tela_atual = TelaAtual::Biblioteca;
+    }
+
+    fn resumo_por_slug(&self, slug: &str) -> Option<&ResumoLivro> {
+        self.resumos.iter().find(|resumo| resumo.slug == slug)
+    }
+
+    fn resumo_atualizado(&mut self, slug: &str) -> Option<ResumoLivro> {
+        if let Some(resumo) = self.resumo_por_slug(slug) {
+            return Some(resumo.clone());
+        }
+        self.recarregar_biblioteca();
+        self.resumo_por_slug(slug).cloned()
+    }
+
+    pub fn abrir_mapa(&mut self, slug: &str) -> bool {
+        let Some(resumo) = self.resumo_atualizado(slug) else {
+            return false;
+        };
+        let relatorios = listar_relatorios(&self.raiz, slug);
+        let tela = TelaMapa::de_resumo_com_relatorios(&resumo, &relatorios);
+        self.mapa = Some(tela);
+        self.tela_atual = TelaAtual::Mapa;
+        true
+    }
+
+    pub fn abrir_estudio(
+        &mut self,
+        slug: &str,
+        numero: Option<u32>,
+        pagina: Option<u32>,
+    ) -> bool {
+        let Some(resumo) = self.resumo_atualizado(slug) else {
+            return false;
+        };
+        let disponiveis: Vec<u32> = listar_relatorios(&self.raiz, slug)
+            .iter()
+            .filter_map(|nome| numero_relatorio(nome))
+            .collect();
+        let ultima = self
+            .estado
+            .ultima_leitura
+            .as_ref()
+            .filter(|ultima| ultima.livro_slug == slug)
+            .cloned();
+
+        let numero_alvo = if let Some(numero) = numero {
+            numero
+        } else if let Some(pagina) = pagina {
+            capitulo_para_pagina(&resumo, pagina)
+                .filter(|numero| disponiveis.is_empty() || disponiveis.contains(numero))
+                .or_else(|| disponiveis.first().copied())
+                .or_else(|| {
+                    resumo
+                        .mapa
+                        .as_ref()
+                        .and_then(|mapa| mapa.capitulos.first().map(|capitulo| capitulo.numero))
+                })
+                .unwrap_or(1)
+        } else if let Some(ultima) = &ultima {
+            let numero = ultima
+                .capitulo_id
+                .trim()
+                .parse::<u32>()
+                .unwrap_or(1);
+            if disponiveis.is_empty() || disponiveis.contains(&numero) {
+                numero
+            } else {
+                disponiveis.first().copied().unwrap_or(numero)
+            }
+        } else {
+            disponiveis
+                .first()
+                .copied()
+                .or_else(|| {
+                    resumo
+                        .mapa
+                        .as_ref()
+                        .and_then(|mapa| mapa.capitulos.first().map(|capitulo| capitulo.numero))
+                })
+                .unwrap_or(1)
+        };
+
+        let pagina_alvo = pagina
+            .or_else(|| {
+                if numero.is_none() {
+                    ultima
+                        .as_ref()
+                        .map(|ultima| ultima.pagina_pdf)
+                        .filter(|pagina| *pagina > 0)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| pagina_inicio_capitulo(&resumo, numero_alvo));
+
+        let relatorio = carregar_relatorio(&self.raiz, slug, &resumo, Some(numero_alvo));
+        let mut tela = TelaEstudio::de_relatorio(resumo.titulo.clone(), &relatorio);
+        let capitulos = montar_capitulos_estudio(&self.raiz, slug, &resumo, numero_alvo);
+        let indice_ativo = capitulos
+            .iter()
+            .position(|capitulo| capitulo.numero == numero_alvo)
+            .unwrap_or(0);
+        tela.capitulos = capitulos;
+        tela.capitulo_ativo = indice_ativo;
+        if let Some(pagina) = pagina_alvo.filter(|pagina| *pagina > 0) {
+            tela.pagina_atual = pagina as usize;
+        }
+
+        match abrir_motor(&resumo, &self.raiz) {
+            Ok(motor) => {
+                tela = tela.com_motor(motor);
+            }
+            Err(mensagem) => {
+                let pagina_pretendida = tela.pagina_atual.max(1);
+                tela = tela.com_erro_pdf(mensagem);
+                if pagina_pretendida > tela.total_paginas {
+                    tela.total_paginas = pagina_pretendida;
+                    tela.rodape_sincronia =
+                        format!("Sincronizado com folha {pagina_pretendida} do PDF");
+                }
+            }
+        }
+
+        self.estudio = Some(tela);
+        self.slug_estudio = Some(slug.to_string());
+        self.numero_estudio = Some(numero_alvo);
+        self.tela_atual = TelaAtual::Estudio;
+        self.sincronizar_ultima_leitura_estudio();
+        true
+    }
+
+    pub fn abrir_fixacao(
+        &mut self,
+        slug: &str,
+        numero: Option<u32>,
+        pagina: Option<u32>,
+    ) -> bool {
+        let Some(resumo) = self.resumo_atualizado(slug) else {
+            return false;
+        };
+        let disponiveis: Vec<u32> = listar_relatorios(&self.raiz, slug)
+            .iter()
+            .filter_map(|nome| numero_relatorio(nome))
+            .collect();
+        let numero_alvo = if let Some(numero) = numero {
+            numero
+        } else if let Some(pagina) = pagina {
+            capitulo_para_pagina(&resumo, pagina)
+                .filter(|numero| disponiveis.is_empty() || disponiveis.contains(numero))
+                .or_else(|| disponiveis.first().copied())
+                .or_else(|| {
+                    resumo
+                        .mapa
+                        .as_ref()
+                        .and_then(|mapa| mapa.capitulos.first().map(|capitulo| capitulo.numero))
+                })
+                .unwrap_or(1)
+        } else if let Some(ultima) = self
+            .estado
+            .ultima_leitura
+            .as_ref()
+            .filter(|ultima| ultima.livro_slug == slug)
+        {
+            let numero = ultima.capitulo_id.trim().parse::<u32>().unwrap_or(1);
+            if disponiveis.is_empty() || disponiveis.contains(&numero) {
+                numero
+            } else {
+                disponiveis.first().copied().unwrap_or(numero)
+            }
+        } else {
+            disponiveis
+                .first()
+                .copied()
+                .or_else(|| {
+                    resumo
+                        .mapa
+                        .as_ref()
+                        .and_then(|mapa| mapa.capitulos.first().map(|capitulo| capitulo.numero))
+                })
+                .unwrap_or(1)
+        };
+
+        let relatorio = carregar_relatorio(&self.raiz, slug, &resumo, Some(numero_alvo));
+        let capitulo_id = format!("{numero_alvo:02}");
+        let mut tela = TelaFixacao::de_relatorio_com_contexto(
+            &relatorio,
+            &self.estado,
+            &resumo.titulo,
+            slug,
+            &capitulo_id,
+        );
+        tela.capitulos = montar_capitulos_fixacao(&self.raiz, slug, &resumo, numero_alvo);
+        tela.capitulo_selecionado = Some(numero_alvo);
+        tela.breadcrumb = vec![
+            resumo.titulo.clone(),
+            format!("{} — Fixação", tela.capitulo),
+        ];
+        if let Some(pagina) = pagina.filter(|pagina| *pagina > 0) {
+            tela.pdf.pagina_atual = pagina;
+        }
+        if let Ok(motor) = abrir_motor(&resumo, &self.raiz) {
+            let motor: Arc<dyn MotorPdf> = Arc::from(motor);
+            tela = tela.com_motor(motor);
+        }
+        self.fixacao = Some(tela);
+        self.tela_atual = TelaAtual::Fixacao;
+        true
+    }
+
+    pub fn abrir_enviar_novo(&mut self) {
+        let mut tela = TelaEnviar::nova(self.raiz.clone());
+        tela.definir_seletor_arquivo(selecionar_arquivo_nativo);
+        self.enviar = Some(tela);
+        self.tela_atual = TelaAtual::Enviar;
+    }
+
+    pub fn abrir_enviar_para_livro(&mut self, slug: &str) -> bool {
+        let Some(resumo) = self.resumo_atualizado(slug) else {
+            self.abrir_enviar_novo();
+            return false;
+        };
+        let mut tela = TelaEnviar::nova(self.raiz.clone());
+        tela.definir_seletor_arquivo(selecionar_arquivo_nativo);
+        if let Some(caminho) = resumo.arquivo_origem.as_ref().filter(|caminho| caminho.is_file()) {
+            tela.selecionar_arquivo(caminho.clone());
+        }
+        if !resumo.objetivo.trim().is_empty() {
+            tela.objetivo = resumo.objetivo.clone();
+        }
+        self.enviar = Some(tela);
+        self.tela_atual = TelaAtual::Enviar;
+        true
+    }
+
+    pub fn retomar_leitura(&mut self) -> bool {
+        let Some(ultima) = self.estado.ultima_leitura.clone() else {
+            return false;
+        };
+        if self.resumo_por_slug(&ultima.livro_slug).is_none() {
+            self.recarregar_biblioteca();
+        }
+        if self.resumo_por_slug(&ultima.livro_slug).is_none() {
+            return false;
+        }
+        let numero = ultima.capitulo_id.trim().parse::<u32>().ok();
+        let pagina = if ultima.pagina_pdf > 0 {
+            Some(ultima.pagina_pdf)
+        } else {
+            None
+        };
+        self.abrir_estudio(&ultima.livro_slug, numero, pagina)
+    }
+
+    fn processar_atalho_global(&mut self, ctx: &egui::Context) {
+        let ctrl_k = ctx.input(|entrada| {
+            let pelo_estado = entrada.modifiers.ctrl && entrada.key_pressed(Key::K);
+            let pelo_evento = entrada.events.iter().any(|evento| {
+                matches!(
+                    evento,
+                    egui::Event::Key {
+                        key: Key::K,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.ctrl
+                )
+            });
+            pelo_estado || pelo_evento
+        });
+        if ctrl_k && self.tela_atual != TelaAtual::Biblioteca {
+            self.abrir_biblioteca();
+            self.biblioteca.busca_focada = true;
+            self.biblioteca.busca.clear();
+        }
+    }
+
+    fn sincronizar_ultima_leitura_estudio(&mut self) {
+        let Some(estudio) = self.estudio.as_ref() else {
+            return;
+        };
+        let Some(slug) = self.slug_estudio.clone() else {
+            return;
+        };
+        let Some(numero) = self.numero_estudio else {
+            return;
+        };
+        let pagina = estudio.pagina_atual.max(1) as u32;
+        let capitulo_titulo = if !estudio.capitulo.trim().is_empty() {
+            estudio.capitulo.trim().to_string()
+        } else {
+            format!("Capítulo {numero}")
+        };
+        let nova = UltimaLeitura {
+            livro_slug: slug,
+            capitulo_id: format!("{numero:02}"),
+            capitulo_titulo,
+            pagina_pdf: pagina,
+        };
+        if self.estado.ultima_leitura.as_ref() != Some(&nova) {
+            self.estado.ultima_leitura = Some(nova);
+            let _ = estado::salvar_estado(&self.raiz, &self.estado);
+        }
+    }
+
+    fn sincronizar_estado_fixacao(&mut self) {
+        let Some(fixacao) = self.fixacao.as_ref() else {
+            return;
+        };
+        if fixacao.estado_local != self.estado {
+            self.estado = fixacao.estado_local.clone();
+            let _ = estado::salvar_estado(&self.raiz, &self.estado);
+        }
+    }
+
+    fn tratar_acao_biblioteca(&mut self, acao: AcaoBiblioteca) {
+        match acao {
+            AcaoBiblioteca::AdicionarLivro => self.abrir_enviar_novo(),
+            AcaoBiblioteca::AbrirMapa(slug) => {
+                self.abrir_mapa(&slug);
+            }
+            AcaoBiblioteca::CriarMapa(slug) => {
+                self.abrir_enviar_para_livro(&slug);
+            }
+            AcaoBiblioteca::AbrirLeitor(slug) => {
+                self.abrir_estudio(&slug, None, None);
+            }
+            AcaoBiblioteca::AbrirConceito { slug, pagina_pdf } => {
+                self.abrir_estudio(&slug, None, pagina_pdf);
+            }
+        }
+    }
+
+    fn tratar_acao_mapa(&mut self, acao: AcaoMapa, slug: &str) {
+        match acao {
+            AcaoMapa::AbrirLeitor(slug_mapa) => {
+                let alvo = if slug_mapa.trim().is_empty() {
+                    slug.to_string()
+                } else {
+                    slug_mapa
+                };
+                self.abrir_estudio(&alvo, None, None);
+            }
+            AcaoMapa::AbrirCapitulo {
+                numero,
+                pagina_pdf,
+                ..
+            } => {
+                self.abrir_estudio(slug, Some(numero), pagina_pdf);
+            }
+            AcaoMapa::AbrirConceito { pagina_pdf, .. } => {
+                self.abrir_estudio(slug, None, pagina_pdf);
+            }
+            AcaoMapa::VoltarBiblioteca => self.abrir_biblioteca(),
+            AcaoMapa::AbrirEstudio { numero, pagina_pdf } => {
+                self.abrir_estudio(slug, numero, pagina_pdf);
+            }
+            AcaoMapa::AbrirFixacao { numero, pagina_pdf } => {
+                self.abrir_fixacao(slug, numero, pagina_pdf);
+            }
+            AcaoMapa::GerarMapa => {
+                self.abrir_enviar_para_livro(slug);
+            }
+        }
+    }
+
+    fn tratar_acao_estudio(
+        &mut self,
+        acao: AcaoEstudio,
+        slug: &str,
+        numero: u32,
+        pagina: u32,
+    ) {
+        match acao {
+            AcaoEstudio::PraticarFixacao | AcaoEstudio::IrParaFixacao => {
+                self.abrir_fixacao(slug, Some(numero), Some(pagina));
+            }
+            AcaoEstudio::TrocarAba(aba) => match aba {
+                AbaEstudio::Mapa => {
+                    if !self.abrir_mapa(slug) {
+                        self.abrir_biblioteca();
+                    }
+                }
+                AbaEstudio::Leitura => {
+                    self.tela_atual = TelaAtual::Estudio;
+                }
+                AbaEstudio::Fixacao => {
+                    self.abrir_fixacao(slug, Some(numero), Some(pagina));
+                }
+            },
+            AcaoEstudio::SelecionarCapitulo(indice) => {
+                let Some(capitulo) = self
+                    .estudio
+                    .as_ref()
+                    .and_then(|estudio| estudio.capitulos.get(indice))
+                    .cloned()
+                else {
+                    return;
+                };
+                let pagina_capitulo = self
+                    .resumo_por_slug(slug)
+                    .and_then(|resumo| pagina_inicio_capitulo(resumo, capitulo.numero));
+                self.abrir_estudio(slug, Some(capitulo.numero), pagina_capitulo);
+            }
+            AcaoEstudio::SincronizarCitacao { pagina_pdf, .. } => {
+                if let Some(ultima) = self.estado.ultima_leitura.as_mut() {
+                    if ultima.livro_slug == slug && pagina_pdf > 0 {
+                        ultima.pagina_pdf = pagina_pdf;
+                        let _ = estado::salvar_estado(&self.raiz, &self.estado);
+                    }
+                }
+            }
+            AcaoEstudio::BuscarNoPdf(_) => {}
+            AcaoEstudio::AbrirLeitor => {
+                self.tela_atual = TelaAtual::Estudio;
+            }
+        }
+    }
+
+    fn tratar_acao_fixacao(
+        &mut self,
+        acao: AcaoFixacao,
+        slug: &str,
+        numero: u32,
+        pagina: u32,
+    ) {
+        match acao {
+            AcaoFixacao::IrParaAba(aba) => {
+                let minusculo = aba.to_lowercase();
+                if minusculo.contains("mapa") {
+                    if !self.abrir_mapa(slug) {
+                        self.abrir_biblioteca();
+                    }
+                } else if minusculo.contains("leitura") {
+                    self.abrir_estudio(slug, Some(numero), Some(pagina));
+                } else if minusculo.contains("fixa") {
+                    self.tela_atual = TelaAtual::Fixacao;
+                }
+            }
+            AcaoFixacao::VoltarParaLeitura => {
+                self.abrir_estudio(slug, Some(numero), Some(pagina));
+            }
+            AcaoFixacao::SelecionarCapitulo(numero_capitulo) => {
+                let pagina_capitulo = self
+                    .resumo_por_slug(slug)
+                    .and_then(|resumo| pagina_inicio_capitulo(resumo, numero_capitulo));
+                self.abrir_fixacao(slug, Some(numero_capitulo), pagina_capitulo);
+            }
+            AcaoFixacao::AprofundarConceito { pagina_pdf, .. } => {
+                self.abrir_estudio(slug, Some(numero), Some(pagina_pdf));
+            }
+            AcaoFixacao::SincronizarPdf { .. } | AcaoFixacao::ModoFocoPdf => {}
+        }
+    }
+
+    fn tratar_acao_envio(&mut self, acao: AcaoEnvio) {
+        match acao {
+            AcaoEnvio::VoltarBiblioteca => {
+                self.enviar = None;
+                self.abrir_biblioteca();
+            }
+            AcaoEnvio::MapaGerado(resultado) => {
+                self.enviar = None;
+                self.abrir_biblioteca();
+                if !self.abrir_mapa(&resultado.slug) {
+                    self.tela_atual = TelaAtual::Biblioteca;
+                }
+            }
+        }
+    }
+
+    fn atualizar_destaque_biblioteca(&mut self, ctx: &egui::Context) {
+        let pos = ctx.input(|entrada| entrada.pointer.hover_pos());
+        if let Some(pos) = pos {
+            let geo = self.biblioteca.geometria();
+            self.biblioteca.destaque = geo
+                .cards
+                .iter()
+                .position(|card| card.contains(pos));
+        }
+    }
+
+    pub fn mostrar(&mut self, ctx: &egui::Context) {
+        tema::aplicar_tema(ctx);
+        self.processar_atalho_global(ctx);
+
+        match self.tela_atual {
+            TelaAtual::Biblioteca => {
+                self.atualizar_destaque_biblioteca(ctx);
+                self.biblioteca.mostrar(ctx);
+                if let Some(acao) = self.biblioteca.ultima_acao.take() {
+                    self.tratar_acao_biblioteca(acao);
+                }
+            }
+            TelaAtual::Mapa => {
+                let Some(mapa) = self.mapa.as_mut() else {
+                    self.abrir_biblioteca();
+                    self.biblioteca.mostrar(ctx);
+                    return;
+                };
+                mapa.mostrar(ctx);
+                let slug = mapa.slug.clone();
+                let acao = mapa.ultima_acao.take();
+                if let Some(acao) = acao {
+                    self.tratar_acao_mapa(acao, &slug);
+                }
+            }
+            TelaAtual::Estudio => {
+                let Some(estudio) = self.estudio.as_mut() else {
+                    self.abrir_biblioteca();
+                    self.biblioteca.mostrar(ctx);
+                    return;
+                };
+                estudio.mostrar(ctx);
+                self.sincronizar_ultima_leitura_estudio();
+                let acao = self
+                    .estudio
+                    .as_mut()
+                    .and_then(|estudio| estudio.ultima_acao.take());
+                if let Some(acao) = acao {
+                    let slug = self.slug_estudio.clone().unwrap_or_default();
+                    let numero = self.numero_estudio.unwrap_or(1);
+                    let pagina = self
+                        .estudio
+                        .as_ref()
+                        .map(|estudio| estudio.pagina_atual.max(1) as u32)
+                        .unwrap_or(1);
+                    self.tratar_acao_estudio(acao, &slug, numero, pagina);
+                }
+            }
+            TelaAtual::Fixacao => {
+                let Some(fixacao) = self.fixacao.as_mut() else {
+                    self.abrir_biblioteca();
+                    self.biblioteca.mostrar(ctx);
+                    return;
+                };
+                fixacao.mostrar(ctx);
+                self.sincronizar_estado_fixacao();
+                let acao = self
+                    .fixacao
+                    .as_mut()
+                    .and_then(|fixacao| fixacao.ultima_acao.take());
+                if let Some(acao) = acao {
+                    let (slug, numero, pagina) = self
+                        .fixacao
+                        .as_ref()
+                        .map(|fixacao| {
+                            (
+                                fixacao.livro_slug.clone(),
+                                fixacao
+                                    .capitulo_selecionado
+                                    .unwrap_or(1),
+                                fixacao.pdf.pagina_atual.max(1),
+                            )
+                        })
+                        .unwrap_or_default();
+                    self.tratar_acao_fixacao(acao, &slug, numero, pagina);
+                }
+            }
+            TelaAtual::Enviar => {
+                let Some(enviar) = self.enviar.as_mut() else {
+                    self.abrir_biblioteca();
+                    self.biblioteca.mostrar(ctx);
+                    return;
+                };
+                enviar.mostrar(ctx);
+                let acao = enviar.ultima_acao.take();
+                if let Some(acao) = acao {
+                    self.tratar_acao_envio(acao);
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for AppLeitor {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.mostrar(ctx);
+    }
+}
+
+fn selecionar_arquivo_nativo() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Selecionar livro")
+        .add_filter("Livros (PDF ou EPUB)", &["pdf", "epub"])
+        .pick_file()
+}
+
+fn listar_relatorios(raiz: &Path, slug: &str) -> Vec<String> {
+    let dir = raiz.join("relatorios").join(slug);
+    let Ok(entradas) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut nomes: Vec<String> = entradas
+        .flatten()
+        .filter_map(|entrada| {
+            let caminho = entrada.path();
+            if !caminho.is_file() {
+                return None;
+            }
+            let nome = caminho.file_name()?.to_str()?.to_string();
+            if !nome.to_lowercase().ends_with(".md") {
+                return None;
+            }
+            let numero = numero_relatorio(&nome)?;
+            if numero == 0 {
+                return None;
+            }
+            Some(nome)
+        })
+        .collect();
+    nomes.sort();
+    nomes
+}
+
+fn numero_relatorio(nome: &str) -> Option<u32> {
+    let (prefixo, _) = nome.split_once('-')?;
+    if prefixo.len() != 2 || !prefixo.chars().all(|caractere| caractere.is_ascii_digit()) {
+        return None;
+    }
+    prefixo.parse::<u32>().ok()
+}
+
+fn titulo_capitulo(resumo: &ResumoLivro, numero: u32, raiz: &Path, slug: &str) -> String {
+    if let Some(capitulo) = resumo
+        .mapa
+        .as_ref()
+        .and_then(|mapa| mapa.capitulos.iter().find(|capitulo| capitulo.numero == numero))
+    {
+        if !capitulo.titulo.trim().is_empty() {
+            return capitulo.titulo.trim().to_string();
+        }
+    }
+    if let Some(nome) = listar_relatorios(raiz, slug)
+        .into_iter()
+        .find(|nome| numero_relatorio(nome) == Some(numero))
+    {
+        let caminho = raiz.join("relatorios").join(slug).join(nome);
+        if let Ok(conteudo) = fs::read_to_string(caminho) {
+            if let Some(linha) = conteudo
+                .lines()
+                .find(|linha| linha.trim_start().starts_with("# "))
+            {
+                let titulo = linha.trim_start().trim_start_matches("# ").trim();
+                if let Some((_, resto)) = titulo.split_once(" — ") {
+                    if !resto.trim().is_empty() {
+                        return resto.trim().to_string();
+                    }
+                }
+                if !titulo.is_empty() {
+                    return titulo.to_string();
+                }
+            }
+        }
+    }
+    format!("Capítulo {numero}")
+}
+
+fn prioridade_capitulo(resumo: &ResumoLivro, numero: u32) -> Prioridade {
+    resumo
+        .mapa
+        .as_ref()
+        .and_then(|mapa| {
+            mapa.capitulos
+                .iter()
+                .find(|capitulo| capitulo.numero == numero)
+                .map(|capitulo| capitulo.prioridade.clone())
+        })
+        .unwrap_or(Prioridade::SoRelatorio)
+}
+
+fn relatorio_minimo(resumo: &ResumoLivro, numero: u32) -> RelatorioCapitulo {
+    let titulo = titulo_capitulo(resumo, numero, Path::new(""), "");
+    let prioridade = prioridade_capitulo(resumo, numero);
+    RelatorioCapitulo {
+        titulo: format!("Cap. {numero} — {titulo}"),
+        numero: if numero > 0 { Some(numero) } else { None },
+        prioridade: Some(prioridade),
+        offset_pdf: resumo.mapa.as_ref().and_then(|mapa| mapa.offset_pdf),
+        blocos: Vec::new(),
+        perguntas: Vec::new(),
+    }
+}
+
+fn carregar_relatorio(
+    raiz: &Path,
+    slug: &str,
+    resumo: &ResumoLivro,
+    numero: Option<u32>,
+) -> RelatorioCapitulo {
+    let nomes = listar_relatorios(raiz, slug);
+    let nome_alvo = if let Some(numero) = numero {
+        nomes
+            .iter()
+            .find(|nome| numero_relatorio(nome) == Some(numero))
+            .cloned()
+    } else {
+        nomes.first().cloned()
+    };
+    let numero_arquivo = nome_alvo.as_deref().and_then(numero_relatorio);
+    if let Some(nome) = nome_alvo {
+        let caminho = raiz.join("relatorios").join(slug).join(nome);
+        if let Ok(markdown) = fs::read_to_string(&caminho) {
+            let offset = resumo.mapa.as_ref().and_then(|mapa| mapa.offset_pdf);
+            let mut relatorio = parse_relatorio(&markdown, offset);
+            let numero_efetivo = relatorio.numero.or(numero_arquivo).or(numero);
+            relatorio.numero = numero_efetivo;
+            if relatorio.titulo.trim().is_empty() {
+                let numero_texto = numero_efetivo.unwrap_or(0);
+                relatorio.titulo = format!(
+                    "Cap. {numero_texto} — {}",
+                    titulo_capitulo(resumo, numero_texto, raiz, slug)
+                );
+            }
+            if relatorio.prioridade.is_none() {
+                relatorio.prioridade = Some(prioridade_capitulo(
+                    resumo,
+                    numero_efetivo.unwrap_or(1),
+                ));
+            }
+            if relatorio.offset_pdf.is_none() {
+                relatorio.offset_pdf = offset;
+            }
+            return relatorio;
+        }
+    }
+    let numero_efetivo = numero
+        .or(numero_arquivo)
+        .or_else(|| {
+            resumo
+                .mapa
+                .as_ref()
+                .and_then(|mapa| mapa.capitulos.first().map(|capitulo| capitulo.numero))
+        })
+        .unwrap_or(1);
+    let mut minimo = relatorio_minimo(resumo, numero_efetivo);
+    if !slug.is_empty() && numero_efetivo > 0 {
+        let titulo = titulo_capitulo(resumo, numero_efetivo, raiz, slug);
+        minimo.titulo = format!("Cap. {numero_efetivo} — {titulo}");
+    }
+    minimo
+}
+
+fn montar_capitulos_estudio(
+    raiz: &Path,
+    slug: &str,
+    resumo: &ResumoLivro,
+    ativo: u32,
+) -> Vec<CapituloEstudio> {
+    let mut numeros: Vec<u32> = listar_relatorios(raiz, slug)
+        .iter()
+        .filter_map(|nome| numero_relatorio(nome))
+        .collect();
+    if let Some(mapa) = &resumo.mapa {
+        numeros.extend(mapa.capitulos.iter().map(|capitulo| capitulo.numero));
+    }
+    if ativo > 0 {
+        numeros.push(ativo);
+    }
+    numeros.sort_unstable();
+    numeros.dedup();
+    if numeros.is_empty() {
+        numeros.push(ativo.max(1));
+    }
+    let mapa_capitulos: Vec<CapituloMapa> = resumo
+        .mapa
+        .as_ref()
+        .map(|mapa| mapa.capitulos.clone())
+        .unwrap_or_default();
+    numeros
+        .into_iter()
+        .map(|numero| {
+            let titulo = titulo_capitulo(resumo, numero, raiz, slug);
+            let prioridade = mapa_capitulos
+                .iter()
+                .find(|capitulo| capitulo.numero == numero)
+                .map(|capitulo| capitulo.prioridade.clone())
+                .unwrap_or(Prioridade::SoRelatorio);
+            CapituloEstudio {
+                numero,
+                rotulo: format!("Cap. {numero} — {titulo}"),
+                prioridade,
+                ativo: numero == ativo,
+            }
+        })
+        .collect()
+}
+
+fn montar_capitulos_fixacao(
+    raiz: &Path,
+    slug: &str,
+    resumo: &ResumoLivro,
+    ativo: u32,
+) -> Vec<CapituloSidebar> {
+    let mut numeros: Vec<u32> = listar_relatorios(raiz, slug)
+        .iter()
+        .filter_map(|nome| numero_relatorio(nome))
+        .collect();
+    if let Some(mapa) = &resumo.mapa {
+        numeros.extend(mapa.capitulos.iter().map(|capitulo| capitulo.numero));
+    }
+    if ativo > 0 {
+        numeros.push(ativo);
+    }
+    numeros.sort_unstable();
+    numeros.dedup();
+    if numeros.is_empty() {
+        numeros.push(ativo.max(1));
+    }
+    let mapa_capitulos: Vec<CapituloMapa> = resumo
+        .mapa
+        .as_ref()
+        .map(|mapa| mapa.capitulos.clone())
+        .unwrap_or_default();
+    numeros
+        .into_iter()
+        .map(|numero| {
+            let titulo = titulo_capitulo(resumo, numero, raiz, slug);
+            let prioridade = mapa_capitulos
+                .iter()
+                .find(|capitulo| capitulo.numero == numero)
+                .map(|capitulo| capitulo.prioridade.clone())
+                .unwrap_or(Prioridade::SoRelatorio);
+            CapituloSidebar {
+                numero,
+                rotulo: format!("Cap. {numero} — {titulo}"),
+                prioridade,
+                selecionado: numero == ativo,
+            }
+        })
+        .collect()
+}
+
+fn capitulo_para_pagina(resumo: &ResumoLivro, pagina: u32) -> Option<u32> {
+    let mapa = resumo.mapa.as_ref()?;
+    let offset = mapa.offset_pdf.unwrap_or(0) as i64;
+    let pagina = pagina as i64;
+    let mut anterior: Option<(u32, i64)> = None;
+    for capitulo in &mapa.capitulos {
+        let inicio = capitulo
+            .pagina_pdf_inicio
+            .filter(|valor| *valor > 0)
+            .map(|valor| valor as i64)
+            .unwrap_or_else(|| (capitulo.paginas_inicio as i64 + offset).max(1));
+        let fim = capitulo
+            .pagina_pdf_fim
+            .filter(|valor| *valor > 0)
+            .map(|valor| valor as i64)
+            .unwrap_or_else(|| (capitulo.paginas_fim as i64 + offset).max(inicio));
+        if pagina >= inicio && pagina <= fim {
+            return Some(capitulo.numero);
+        }
+        if inicio <= pagina {
+            match anterior {
+                Some((_, inicio_anterior)) if inicio_anterior >= inicio => {}
+                _ => anterior = Some((capitulo.numero, inicio)),
+            }
+        }
+    }
+    anterior.map(|(numero, _)| numero)
+}
+
+fn pagina_inicio_capitulo(resumo: &ResumoLivro, numero: u32) -> Option<u32> {
+    let mapa = resumo.mapa.as_ref()?;
+    let capitulo = mapa
+        .capitulos
+        .iter()
+        .find(|capitulo| capitulo.numero == numero)?;
+    if let Some(pagina) = capitulo.pagina_pdf_inicio.filter(|pagina| *pagina > 0) {
+        return Some(pagina);
+    }
+    let offset = mapa.offset_pdf.unwrap_or(0) as i64;
+    Some((capitulo.paginas_inicio as i64 + offset).max(1) as u32)
+}
+
+fn abrir_motor(resumo: &ResumoLivro, raiz: &Path) -> Result<Box<dyn MotorPdf>, String> {
+    let Some(caminho) = resumo.arquivo_origem.as_ref() else {
+        return Err("Arquivo do livro não encontrado no disco.".to_string());
+    };
+    if !caminho.is_file() {
+        return Err(format!(
+            "Arquivo do livro não encontrado no disco: {}",
+            caminho.display()
+        ));
+    }
+    match resumo.formato {
+        FormatoLivro::Pdf => {
+            let txt = raiz.join("livros").join(format!("{}.txt", resumo.slug));
+            let txt_opcional = if txt.is_file() {
+                Some(txt.as_path())
+            } else {
+                None
+            };
+            pdf::abrir_pdf(caminho, txt_opcional)
+        }
+        FormatoLivro::Epub => {
+            let leitor = pdf::epub::LeitorEpub::abrir(caminho)?;
+            Ok(Box::new(leitor))
+        }
+    }
+}

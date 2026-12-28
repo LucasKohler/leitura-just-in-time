@@ -1,0 +1,606 @@
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
+use leitura_just_in_time::app::{AppLeitor, TelaAtual};
+use leitura_just_in_time::estado;
+use leitura_just_in_time::ui::telas::fixacao::EstadoPergunta;
+use tempfile::TempDir;
+
+use lopdf::content::{Content, Operation};
+use lopdf::{dictionary, Document, Object, Stream};
+
+fn escrever(caminho: &Path, conteudo: &str) {
+    if let Some(pai) = caminho.parent() {
+        fs::create_dir_all(pai).expect("criar pasta do arquivo de teste");
+    }
+    fs::write(caminho, conteudo).expect("escrever arquivo de teste");
+}
+
+fn criar_pdf(caminho: &Path, paginas: u32) {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let mut kids: Vec<Object> = Vec::new();
+    for numero in 1..=paginas {
+        let content = Content {
+            operations: vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 18.into()]),
+                Operation::new("Td", vec![72.into(), 720.into()]),
+                Operation::new("Tj", vec![Object::string_literal(format!("Pagina {numero}"))]),
+                Operation::new("ET", vec![]),
+            ],
+        };
+        let bytes = content.encode().expect("codificar página do PDF de teste");
+        let content_id = doc.add_object(Stream::new(dictionary! {}, bytes));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! {
+                "Font" => dictionary! {
+                    "F1" => font_id,
+                },
+            },
+            "Contents" => content_id,
+        });
+        kids.push(page_id.into());
+    }
+    let count = kids.len() as i64;
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => count,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    if let Some(pai) = caminho.parent() {
+        fs::create_dir_all(pai).expect("criar pasta do PDF de teste");
+    }
+    doc.save(caminho).expect("salvar PDF de teste");
+}
+
+fn objetivo_md(titulo: &str, arquivo: &str, objetivo: &str) -> String {
+    format!(
+        "# {titulo}\n\n- **Autores:** Autora Teste\n- **Editora / ano:** Editora Teste, 2024\n- **Arquivo:** `{arquivo}`\n- **Tipo:** Arquitetura\n- **Status:** teste\n\n## Objetivo de aprendizado\n\n{objetivo}\n"
+    )
+}
+
+fn mapa_md() -> &'static str {
+    r#"# Mapa do livro — Livro Teste
+
+A página do PDF é a página impressa + 14.
+
+## 1. Tese central
+
+Aprender integração ponta a ponta.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 1 | Base | 1–10 | 🔴 | 01-base.md |
+| 2 | Meio | 11–20 | 🟡 | 02-meio.md |
+| 3 | Fim | 21–30 | ⚪ | — |
+
+## 5. Índice de conceitos
+
+| Conceito | Cap. | Páginas |
+|---|---|---|
+| Conceito Base | 1 | 6 |
+| Conceito Meio | 2 | 15 |
+"#
+}
+
+fn relatorio_base_md() -> &'static str {
+    r#"# Capítulo 1 — Base
+
+## Ideia central
+
+Arquitetura é sobre trade-offs entre características (p. 6).
+
+## Perguntas de fixação
+
+1. O que é trade-off arquitetural? (p. 6)
+   - resposta: trade-offs escolhem qual característica priorizar
+2. Como citar páginas? (p. 7)
+   - resposta: pela página impressa mais o offset
+3. Qual o papel do relatório? (p. 8)
+   - resposta: guiar a leitura do original
+"#
+}
+
+fn relatorio_meio_md() -> &'static str {
+    r#"# Capítulo 2 — Meio
+
+## Ideia central
+
+Texto do capítulo dois (p. 15).
+
+## Perguntas de fixação
+
+1. Pergunta do capítulo dois? (p. 15)
+   - resposta: resposta do capítulo dois
+"#
+}
+
+fn criar_raiz_com_livro() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros").join("livro-teste.pdf"), 80);
+    escrever(
+        &raiz.join("relatorios/livro-teste/objetivo.md"),
+        &objetivo_md(
+            "Livro Teste",
+            "livros/livro-teste.pdf",
+            "Aprender integração ponta a ponta",
+        ),
+    );
+    escrever(&raiz.join("relatorios/livro-teste/00-mapa.md"), mapa_md());
+    escrever(
+        &raiz.join("relatorios/livro-teste/01-base.md"),
+        relatorio_base_md(),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-teste/02-meio.md"),
+        relatorio_meio_md(),
+    );
+    dir
+}
+
+fn tela_input() -> Rect {
+    Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0))
+}
+
+fn executar_app(app: &mut AppLeitor, ctx: &egui::Context, eventos: Vec<Event>) {
+    let entrada = RawInput {
+        screen_rect: Some(tela_input()),
+        time: Some(0.0),
+        events: eventos,
+        ..Default::default()
+    };
+    let _ = ctx.run(entrada, |ctx| app.mostrar(ctx));
+}
+
+fn aquecer_app(app: &mut AppLeitor, ctx: &egui::Context) {
+    executar_app(app, ctx, Vec::new());
+    executar_app(app, ctx, Vec::new());
+}
+
+fn clicar_app(app: &mut AppLeitor, ctx: &egui::Context, pos: Pos2) {
+    for pressed in [true, false] {
+        executar_app(
+            app,
+            ctx,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::default(),
+                },
+            ],
+        );
+    }
+}
+
+fn tecla(key: Key, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn clicar_acao_card(app: &mut AppLeitor, ctx: &egui::Context, indice: usize, mapa: bool) {
+    aquecer_app(app, ctx);
+    let card = app
+        .biblioteca
+        .geometria()
+        .cards
+        .get(indice)
+        .copied()
+        .expect("card da biblioteca deveria existir");
+    executar_app(app, ctx, vec![Event::PointerMoved(card.center())]);
+    let card_destacado = card.translate(egui::vec2(0.0, -4.0));
+    let pos = if mapa {
+        Pos2::new(card_destacado.right() - 36.0, card_destacado.bottom() - 24.0)
+    } else {
+        Pos2::new(card_destacado.left() + 40.0, card_destacado.bottom() - 24.0)
+    };
+    clicar_app(app, ctx, pos);
+}
+
+#[test]
+fn navegacao_completa_biblioteca_mapa_estudio_fixacao_mapa_enviar() {
+    let dir = criar_raiz_com_livro();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    aquecer_app(&mut app, &ctx);
+
+    assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
+    assert_eq!(app.resumos.len(), 1);
+    assert_eq!(app.resumos[0].slug, "livro-teste");
+
+    // Biblioteca -> Mapa pelo botão "Mapa" do card.
+    clicar_acao_card(&mut app, &ctx, 0, true);
+    assert_eq!(app.tela_atual, TelaAtual::Mapa);
+    let mapa = app.mapa.as_ref().expect("tela Mapa aberta");
+    assert_eq!(mapa.slug, "livro-teste");
+    assert_eq!(mapa.capitulos.len(), 3);
+    assert!(mapa.capitulos[0].relatorio_pronto);
+    assert!(mapa.capitulos[1].relatorio_pronto);
+    assert!(!mapa.capitulos[2].relatorio_pronto);
+
+    // Mapa -> Estúdio pelo capítulo 1, na página 15 (1 impressa + offset 14).
+    aquecer_app(&mut app, &ctx);
+    let geo_mapa = app.mapa.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo_mapa.linhas[0].center());
+    assert_eq!(app.tela_atual, TelaAtual::Estudio);
+    assert_eq!(app.slug_estudio.as_deref(), Some("livro-teste"));
+    assert_eq!(app.numero_estudio, Some(1));
+    let estudio = app.estudio.as_ref().expect("tela Estúdio aberta");
+    assert_eq!(estudio.pagina_atual, 15);
+    assert_eq!(estudio.total_paginas, 80);
+    assert!(estudio.erro_pdf.is_none(), "motor PDF deveria abrir: {:?}", estudio.erro_pdf);
+    assert!(estudio.capitulo.contains("Capítulo 1 — Base"));
+    assert_eq!(estudio.capitulos.len(), 3);
+
+    // Avança uma página do PDF no Estúdio e verifica persistência imediata.
+    aquecer_app(&mut app, &ctx);
+    let geo_estudio = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo_estudio.proxima.center());
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 16);
+    let estado_salvo = estado::carregar_estado(dir.path());
+    let ultima = estado_salvo.ultima_leitura.expect("ultima_leitura salva");
+    assert_eq!(ultima.livro_slug, "livro-teste");
+    assert_eq!(ultima.capitulo_id, "01");
+    assert_eq!(ultima.pagina_pdf, 16);
+
+    // Estúdio -> Fixação pela aba Fixação.
+    aquecer_app(&mut app, &ctx);
+    let geo_estudio = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo_estudio.abas[2].center());
+    assert_eq!(app.tela_atual, TelaAtual::Fixacao);
+    let fixacao = app.fixacao.as_ref().expect("tela Fixação aberta");
+    assert_eq!(fixacao.livro, "Livro Teste");
+    assert_eq!(fixacao.livro_slug, "livro-teste");
+    assert_eq!(fixacao.capitulo_selecionado, Some(1));
+    assert_eq!(fixacao.perguntas.len(), 3);
+
+    // Revela o gabarito da primeira pergunta e verifica persistência.
+    aquecer_app(&mut app, &ctx);
+    let geo_fix = app.fixacao.as_ref().unwrap().geometria();
+    let pergunta0 = &geo_fix.perguntas[0];
+    clicar_app(
+        &mut app,
+        &ctx,
+        pergunta0
+            .botao_revelar
+            .expect("botão revelar disponível")
+            .center(),
+    );
+    assert!(app
+        .fixacao
+        .as_ref()
+        .unwrap()
+        .estado_local
+        .respostas
+        .values()
+        .any(|resposta| resposta.gabarito_revelado));
+    let salvo = estado::carregar_estado(dir.path());
+    assert!(salvo.respostas.values().any(|resposta| resposta.gabarito_revelado));
+
+    // Responde à primeira pergunta pelo textarea e verifica pelo botão.
+    aquecer_app(&mut app, &ctx);
+    let geo_fix = app.fixacao.as_ref().unwrap().geometria();
+    clicar_app(
+        &mut app,
+        &ctx,
+        geo_fix.perguntas[0]
+            .textarea
+            .expect("textarea da pergunta ativa")
+            .center(),
+    );
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![Event::Text(
+            "Trade-offs escolhem qual característica priorizar.".to_string(),
+        )],
+    );
+    let geo_fix = app.fixacao.as_ref().unwrap().geometria();
+    clicar_app(
+        &mut app,
+        &ctx,
+        geo_fix.perguntas[0]
+            .botao_verificar
+            .expect("botão verificar disponível")
+            .center(),
+    );
+    let fixacao = app.fixacao.as_ref().unwrap();
+    assert!(fixacao.respondidas() >= 1);
+    assert_eq!(fixacao.perguntas[0].estado, EstadoPergunta::Respondida);
+    let salvo = estado::carregar_estado(dir.path());
+    assert!(salvo
+        .respostas
+        .values()
+        .any(|resposta| resposta.verificada && !resposta.texto_usuario.trim().is_empty()));
+
+    // Fixação -> Estúdio pela aba Leitura.
+    aquecer_app(&mut app, &ctx);
+    let geo_fix = app.fixacao.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo_fix.abas[1].center());
+    assert_eq!(app.tela_atual, TelaAtual::Estudio);
+    assert!(app.estudio.as_ref().unwrap().capitulo.contains("Capítulo 1 — Base"));
+
+    // Estúdio -> Mapa pela aba Mapa.
+    aquecer_app(&mut app, &ctx);
+    let geo_estudio = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo_estudio.abas[0].center());
+    assert_eq!(app.tela_atual, TelaAtual::Mapa);
+    assert_eq!(app.mapa.as_ref().unwrap().slug, "livro-teste");
+
+    // Mapa -> Biblioteca e Biblioteca -> Enviar pelo botão "+ Adicionar livro".
+    app.abrir_biblioteca();
+    aquecer_app(&mut app, &ctx);
+    let geo_bib = app.biblioteca.geometria();
+    clicar_app(
+        &mut app,
+        &ctx,
+        Pos2::new(geo_bib.cabecalho.right() - 80.0, geo_bib.cabecalho.center().y),
+    );
+    assert_eq!(app.tela_atual, TelaAtual::Enviar);
+    let enviar = app.enviar.as_ref().expect("tela Enviar aberta");
+    assert!(enviar.arquivo.is_none());
+}
+
+#[test]
+fn ctrl_k_global_volta_para_biblioteca_e_foca_busca_em_qualquer_tela() {
+    let dir = criar_raiz_com_livro();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    aquecer_app(&mut app, &ctx);
+
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+
+    for tela in [
+        TelaAtual::Mapa,
+        TelaAtual::Estudio,
+        TelaAtual::Fixacao,
+        TelaAtual::Enviar,
+    ] {
+        match tela {
+            TelaAtual::Mapa => {
+                assert!(app.abrir_mapa("livro-teste"));
+            }
+            TelaAtual::Estudio => {
+                assert!(app.abrir_estudio("livro-teste", Some(1), Some(15)));
+            }
+            TelaAtual::Fixacao => {
+                assert!(app.abrir_fixacao("livro-teste", Some(1), None));
+            }
+            TelaAtual::Enviar => {
+                app.abrir_enviar_novo();
+            }
+            TelaAtual::Biblioteca => {}
+        }
+        aquecer_app(&mut app, &ctx);
+        assert_eq!(app.tela_atual, tela);
+        executar_app(&mut app, &ctx, vec![tecla(Key::K, ctrl)]);
+        assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
+        assert!(app.biblioteca.busca_focada, "Ctrl+K deveria focar a busca");
+        executar_app(&mut app, &ctx, vec![Event::Text("Livro".to_string())]);
+        assert_eq!(app.biblioteca.busca, "Livro");
+        assert_eq!(app.biblioteca.livros_visiveis().len(), 1);
+        executar_app(
+            &mut app,
+            &ctx,
+            vec![tecla(Key::Escape, Modifiers::default())],
+        );
+        assert!(app.biblioteca.busca.is_empty());
+    }
+}
+
+#[test]
+fn estado_persiste_entre_duas_instancias_e_retomar_leitura_abre_pagina() {
+    let dir = criar_raiz_com_livro();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+
+    {
+        let mut app = AppLeitor::nova(dir.path());
+        assert!(app.abrir_estudio("livro-teste", Some(1), Some(15)));
+        aquecer_app(&mut app, &ctx);
+        let geo = app.estudio.as_ref().unwrap().geometria();
+        clicar_app(&mut app, &ctx, geo.proxima.center());
+        assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 16);
+
+        assert!(app.abrir_fixacao("livro-teste", Some(1), Some(16)));
+        aquecer_app(&mut app, &ctx);
+        let geo = app.fixacao.as_ref().unwrap().geometria();
+        clicar_app(
+            &mut app,
+            &ctx,
+            geo.perguntas[0]
+                .botao_revelar
+                .expect("botão revelar")
+                .center(),
+        );
+        aquecer_app(&mut app, &ctx);
+        let geo = app.fixacao.as_ref().unwrap().geometria();
+        clicar_app(
+            &mut app,
+            &ctx,
+            geo.perguntas[0].textarea.expect("textarea").center(),
+        );
+        executar_app(
+            &mut app,
+            &ctx,
+            vec![Event::Text("Trade-offs priorizam características.".to_string())],
+        );
+        let geo = app.fixacao.as_ref().unwrap().geometria();
+        clicar_app(
+            &mut app,
+            &ctx,
+            geo.perguntas[0]
+                .botao_verificar
+                .expect("botão verificar")
+                .center(),
+        );
+        assert_eq!(
+            app.fixacao.as_ref().unwrap().perguntas[0].estado,
+            EstadoPergunta::Respondida
+        );
+    }
+
+    let salvo = estado::carregar_estado(dir.path());
+    let ultima = salvo.ultima_leitura.clone().expect("ultima_leitura persistida");
+    assert_eq!(ultima.livro_slug, "livro-teste");
+    assert_eq!(ultima.capitulo_id, "01");
+    assert_eq!(ultima.pagina_pdf, 16);
+    assert!(salvo
+        .respostas
+        .values()
+        .any(|resposta| resposta.verificada && resposta.gabarito_revelado));
+
+    let ctx2 = egui::Context::default();
+    ctx2.set_pixels_per_point(1.0);
+    let mut app2 = AppLeitor::nova(dir.path());
+    aquecer_app(&mut app2, &ctx2);
+    assert_eq!(app2.estado.ultima_leitura.as_ref().map(|u| u.pagina_pdf), Some(16));
+    let retomar = app2
+        .biblioteca
+        .retomar
+        .as_ref()
+        .expect("faixa Retomar leitura preenchida");
+    assert_eq!(retomar.slug, "livro-teste");
+    assert_eq!(retomar.pill_pagina, "p. 16 no PDF");
+
+    let geo = app2.biblioteca.geometria();
+    let retomar_rect = geo.retomar.expect("faixa Retomar visível");
+    clicar_app(
+        &mut app2,
+        &ctx2,
+        Pos2::new(retomar_rect.right() - 80.0, retomar_rect.center().y),
+    );
+    assert_eq!(app2.tela_atual, TelaAtual::Estudio);
+    assert_eq!(app2.slug_estudio.as_deref(), Some("livro-teste"));
+    assert_eq!(app2.numero_estudio, Some(1));
+    assert_eq!(app2.estudio.as_ref().unwrap().pagina_atual, 16);
+
+    assert!(app2.abrir_fixacao("livro-teste", Some(1), None));
+    aquecer_app(&mut app2, &ctx2);
+    let fixacao = app2.fixacao.as_ref().unwrap();
+    assert_eq!(fixacao.perguntas[0].estado, EstadoPergunta::Respondida);
+    assert!(fixacao.perguntas[0].gabarito_revelado);
+    assert!(fixacao
+        .perguntas[0]
+        .resposta
+        .contains("Trade-offs priorizam"));
+}
+
+#[test]
+fn card_sem_mapa_abre_enviar_precarregado_com_arquivo_existente() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros/sem-mapa.pdf"), 5);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+    aquecer_app(&mut app, &ctx);
+    assert_eq!(app.resumos.len(), 1);
+    assert_eq!(app.resumos[0].slug, "sem-mapa");
+    assert!(app.resumos[0].mapa.is_none());
+
+    clicar_acao_card(&mut app, &ctx, 0, true);
+    assert_eq!(app.tela_atual, TelaAtual::Enviar);
+    let enviar = app.enviar.as_ref().expect("tela Enviar aberta");
+    let arquivo = enviar.arquivo.as_ref().expect("arquivo pré-carregado");
+    assert_eq!(arquivo.nome, "sem-mapa.pdf");
+    assert_eq!(
+        arquivo.caminho.as_deref(),
+        Some(raiz.join("livros/sem-mapa.pdf").as_path())
+    );
+    assert!(enviar.modo_preexistente());
+}
+
+#[test]
+fn ingestao_pela_tela_enviar_recarrega_biblioteca_e_abre_mapa_do_livro_criado() {
+    let dir = criar_raiz_com_livro();
+    let raiz = dir.path();
+    let origem = raiz.join("entrada/novo-livro.pdf");
+    criar_pdf(&origem, 6);
+
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+    aquecer_app(&mut app, &ctx);
+    app.abrir_enviar_novo();
+    aquecer_app(&mut app, &ctx);
+
+    // Usa o seletor injetado pela tela Enviar, como o diálogo nativo faria.
+    {
+        let caminho = origem.clone();
+        let enviar = app.enviar.as_mut().expect("tela Enviar");
+        enviar.definir_seletor_arquivo(move || Some(caminho.clone()));
+    }
+    let geo = app.enviar.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.botao_arquivo.center());
+    assert!(app.enviar.as_ref().unwrap().arquivo.is_some());
+    assert_eq!(
+        app.enviar
+            .as_ref()
+            .unwrap()
+            .arquivo
+            .as_ref()
+            .unwrap()
+            .nome,
+        "novo-livro.pdf"
+    );
+
+    app.enviar.as_mut().unwrap().objetivo =
+        "Dominar integração ponta a ponta".to_string();
+    aquecer_app(&mut app, &ctx);
+    let geo = app.enviar.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.botao_gerar.center());
+
+    let inicio = Instant::now();
+    while app.tela_atual == TelaAtual::Enviar && inicio.elapsed() < Duration::from_secs(15) {
+        executar_app(&mut app, &ctx, Vec::new());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        app.tela_atual,
+        TelaAtual::Mapa,
+        "após ingestão o app deveria abrir o mapa do livro criado"
+    );
+    assert!(raiz.join("livros/novo-livro.pdf").is_file());
+    assert!(raiz.join("relatorios/novo-livro/00-mapa.md").is_file());
+    assert!(raiz.join("relatorios/novo-livro/objetivo.md").is_file());
+    assert!(app.resumos.iter().any(|resumo| resumo.slug == "novo-livro"));
+    assert!(app.biblioteca.livros_visiveis().iter().any(|livro| livro.slug == "novo-livro"));
+    let mapa = app.mapa.as_ref().expect("tela Mapa do livro criado");
+    assert_eq!(mapa.slug, "novo-livro");
+    assert!(app.estado.ultima_leitura.is_none());
+}
