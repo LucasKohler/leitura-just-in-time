@@ -1,1 +1,7 @@
 cargo test
+cargo test --test captura_telas
+cargo test --test tela_biblioteca
+cargo test --test tela_mapa
+cargo test --test tela_estudio
+cargo test --test tela_fixacao
+cargo test --test tela_enviar
