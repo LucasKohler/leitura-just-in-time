@@ -1424,6 +1424,45 @@ fn cliques_no_card_e_nos_botoes_abrem_tela_do_livro_certo_em_tres_tamanhos() {
 }
 
 #[test]
+fn clique_no_topo_do_icone_mapa_do_card_destacado_abre_mapa_em_tres_tamanhos() {
+    let tamanhos = [(1440.0, 900.0), (1920.0, 1057.0), (960.0, 640.0)];
+    for (largura, altura) in tamanhos {
+        let dir = criar_raiz_com_dois_livros();
+        let screen = quadro_de_tamanho(largura, altura);
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        let mut app = AppLeitor::nova(dir.path());
+        aquecer_app_em(&mut app, &ctx, screen);
+        let cards = app.biblioteca.geometria().cards;
+        assert_eq!(
+            cards.len(),
+            2,
+            "{largura}x{altura}: deveria ter dois cards na biblioteca"
+        );
+        let slug_esperado = app.resumos[1].slug.clone();
+        assert_ne!(app.resumos[0].slug, slug_esperado);
+        let card = cards[1];
+        let pos = Pos2::new(card.right() - 36.0, card.bottom() - 35.0);
+        let mut tempo = 0.032;
+        clicar_com_quadros(&mut app, &ctx, screen, pos, &mut tempo);
+        assert_eq!(
+            app.tela_atual,
+            TelaAtual::Mapa,
+            "{largura}x{altura}: clique no topo do ícone de Mapa do card destacado deveria abrir o Mapa"
+        );
+        let mapa = app.mapa.as_ref().expect("tela Mapa aberta");
+        assert_eq!(
+            mapa.slug, slug_esperado,
+            "{largura}x{altura}: Mapa deveria ser do livro clicado"
+        );
+        assert!(
+            app.estudio.is_none(),
+            "{largura}x{altura}: clique no ícone de Mapa não deveria abrir o Estúdio"
+        );
+    }
+}
+
+#[test]
 fn ponteiro_fora_dos_cards_nao_destaca_nenhum_em_tres_tamanhos() {
     let tamanhos = [(1440.0, 900.0), (1920.0, 1057.0), (960.0, 640.0)];
     let dir = criar_raiz_com_dois_livros();

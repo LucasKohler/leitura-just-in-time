@@ -1824,8 +1824,8 @@ fn desenhar_acoes_card(
     let rotulo_abrir = "Abrir leitor";
     let largura_abrir = 16.0 + 4.0 + largura_texto(painter, rotulo_abrir, fonte.clone());
     let area_abrir = Rect::from_min_size(
-        Pos2::new(px - 2.0, centro_y_base - 10.0),
-        Vec2::new(largura_abrir + 8.0, 20.0),
+        Pos2::new(px - 2.0, centro_y_base - 14.0),
+        Vec2::new(largura_abrir + 8.0, 24.0),
     );
     let resp_abrir = ui.interact(area_abrir, Id::new(("bib_acao_abrir", indice)), Sense::click());
     if resp_abrir.contains_pointer() {
@@ -1856,8 +1856,8 @@ fn desenhar_acoes_card(
     let largura_mapa = 16.0 + 4.0 + largura_texto(painter, rotulo_mapa, fonte.clone());
     let mapa_x = px + largura - largura_mapa;
     let area_mapa = Rect::from_min_size(
-        Pos2::new(mapa_x - 4.0, centro_y_base - 10.0),
-        Vec2::new(largura_mapa + 8.0, 20.0),
+        Pos2::new(mapa_x - 4.0, centro_y_base - 14.0),
+        Vec2::new(largura_mapa + 8.0, 24.0),
     );
     let resp_mapa = ui.interact(area_mapa, Id::new(("bib_acao_mapa", indice)), Sense::click());
     if resp_mapa.contains_pointer() {

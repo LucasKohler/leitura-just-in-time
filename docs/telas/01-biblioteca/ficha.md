@@ -32,7 +32,7 @@ Dados da captura: 4 livros locais (Fundamentals of Software Architecture 2ª ed.
 - Em janela com menos de 1224px de largura a grade usa menos colunas, com card de no mínimo 220px e capa de até 171px de altura | os botões se sobreporiam na janela mínima (960x640).
 
 ## Comparação
-2026-12-28 | Claude | abertas: alta 0, média 0, baixa 3 (correção dos cards; captura em 1440x900 e biblioteca real conferida em 1920x1057 e 960x640)
+2026-12-28 | Claude | abertas: alta 0, média 0, baixa 3 (correção dos cards; captura em 1440x900 e biblioteca real conferida em 1920x1057 e 960x640; revalidado após a R1 do Codex, que só mudou a área de clique: captura idêntica)
 2026-12-28 | agy | abertas: alta 0, média 0, baixa 3 (revalidado após correções R1 Codex; captura idêntica ao commit anterior)
 - baixa | Peso tipográfico mais leve nos títulos e botões (base visual 2.3 embute apenas variantes Regular de Newsreader, Inter e JetBrains Mono em `assets/fonts/`).
 - baixa | Pontos de prioridade em 8px conforme ficha/tokens (`DIAMETRO_PONTO_PRIORIDADE = 8.0`), ligeiramente maiores que os 6px do HTML do mockup.
