@@ -28,4 +28,8 @@ Dados da captura: livro `Fundamentals of Software Architecture`, aba `Fixação`
 - Sem chamada de LLM em nuvem nesta versão, o bloco de feedback mostra os pontos-chave do relatório para autoavaliação assistida e link `Aprofundar conceito →` que salta direto para a seção/página correspondente no relatório e no PDF | escopo offline-first do app nativo.
 
 ## Comparação
-(pendente — preencher no gate visual após a fatia da tela)
+2026-12-28 | agy (gemini-4-neon, medium) | abertas: alta 0, média 0, baixa 4 (revalidado após R1; app.png conferido em 1440x900)
+- baixa | travessão en-dash da fixture no título versus em-dash do HTML do protótipo.
+- baixa | peso Regular das fontes locais (Newsreader/Inter da base 2.3) com reforço sintético versus 500/600 do protótipo.
+- baixa | altura do textarea da pergunta ativa em 88px conforme a ficha versus ~84px no HTML.
+- baixa | aproximação vetorial dos ícones da barra do PDF e seta de expandir.
