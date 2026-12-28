@@ -56,6 +56,10 @@ pub struct CapituloMapa {
     pub titulo: String,
     pub paginas_inicio: u32,
     pub paginas_fim: u32,
+    #[serde(default)]
+    pub pagina_pdf_inicio: Option<u32>,
+    #[serde(default)]
+    pub pagina_pdf_fim: Option<u32>,
     pub prioridade: Prioridade,
     pub justificativa: String,
     pub arquivo: Option<String>,
