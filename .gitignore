@@ -4,3 +4,6 @@ leitor.html
 .env
 .env.*
 .agents/tmp/
+target/
+.capturas/
+.leitura-estado.json
