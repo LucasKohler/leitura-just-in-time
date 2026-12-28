@@ -1579,50 +1579,9 @@ impl TelaFixacao {
         let painel_left = painel_pdf.left();
         let painel_right = painel_pdf.right();
         let toolbar_centro_y = barra_pdf.center().y;
-        let left_x = painel_left + 16.0;
-        let botao_pagina_anterior = Rect::from_min_size(
-            Pos2::new(left_x, toolbar_centro_y - 14.0),
-            Vec2::splat(28.0),
-        );
         let pagina_label = format!("{} / {}", self.pdf.pagina_atual, self.pdf.total_paginas);
         let fonte_mono = tema::fonte_mono(12.0);
         let largura_pagina_label = largura_texto(painter, &pagina_label, fonte_mono.clone()) + 8.0;
-        let rotulo_pagina = Rect::from_min_size(
-            Pos2::new(
-                botao_pagina_anterior.right() + 4.0,
-                toolbar_centro_y - 14.0,
-            ),
-            Vec2::new(largura_pagina_label, 28.0),
-        );
-        let botao_proxima_pagina = Rect::from_min_size(
-            Pos2::new(rotulo_pagina.right() + 4.0, toolbar_centro_y - 14.0),
-            Vec2::splat(28.0),
-        );
-
-        let botao_modo_foco_largura = 8.0
-            + 15.0
-            + 4.0
-            + largura_texto(painter, "Modo foco PDF", tema::fonte_ui(12.0))
-            + 8.0;
-        let botao_modo_foco = Rect::from_min_size(
-            Pos2::new(
-                painel_right - 16.0 - botao_modo_foco_largura,
-                toolbar_centro_y - 14.0,
-            ),
-            Vec2::new(botao_modo_foco_largura, 28.0),
-        );
-        let botao_ajustar_largura = Rect::from_min_size(
-            Pos2::new(botao_modo_foco.left() - 4.0 - 28.0, toolbar_centro_y - 14.0),
-            Vec2::splat(28.0),
-        );
-        let botao_buscar_pdf = Rect::from_min_size(
-            Pos2::new(
-                botao_ajustar_largura.left() - 4.0 - 28.0,
-                toolbar_centro_y - 14.0,
-            ),
-            Vec2::splat(28.0),
-        );
-
         let largura_disponivel = (viewport_pdf.width() - 48.0).max(120.0);
         let zoom_exibido = if self.pdf.ajustar_largura {
             (((largura_disponivel / LARGURA_FOLHA_PDF) * 110.0).round() as i32)
@@ -1631,21 +1590,126 @@ impl TelaFixacao {
             self.pdf.zoom_pct
         };
         let zoom_label = format!("{}%", zoom_exibido);
-        let largura_zoom_label = largura_texto(painter, &zoom_label, tema::fonte_mono(12.0)) + 8.0;
-        let largura_grupo_zoom = 28.0 + 4.0 + largura_zoom_label + 4.0 + 28.0;
+        let largura_zoom_texto = largura_texto(painter, &zoom_label, fonte_mono);
+        let largura_texto_foco =
+            largura_texto(painter, "Modo foco PDF", tema::fonte_ui(12.0));
+
+        let niveis_barra = [
+            (16.0_f32, 4.0_f32, 28.0_f32, true, true),
+            (8.0_f32, 2.0_f32, 26.0_f32, false, true),
+            (4.0_f32, 1.0_f32, 22.0_f32, false, false),
+        ];
+        let mut nivel_barra = niveis_barra[2];
+        for nivel in niveis_barra {
+            let (margem, espaco, botao, mostrar_texto_foco, mostrar_rotulo_zoom) = nivel;
+            let foco_largura = if mostrar_texto_foco {
+                8.0 + 15.0 + 4.0 + largura_texto_foco + 8.0
+            } else {
+                botao
+            };
+            let zoom_largura = if mostrar_rotulo_zoom {
+                largura_zoom_texto + 8.0
+            } else {
+                0.0
+            };
+            let espacos_zoom = if mostrar_rotulo_zoom {
+                2.0 * espaco
+            } else {
+                espaco
+            };
+            let largura_necessaria = 2.0 * margem
+                + 6.0 * botao
+                + foco_largura
+                + largura_pagina_label
+                + zoom_largura
+                + espacos_zoom
+                + 6.0 * espaco;
+            if largura_necessaria <= barra_pdf.width() {
+                nivel_barra = nivel;
+                break;
+            }
+        }
+        let (margem_barra, espaco_barra, botao_barra, mostrar_texto_foco, mostrar_rotulo_zoom) =
+            nivel_barra;
+        let metade_botao = botao_barra / 2.0;
+        let botao_y = toolbar_centro_y - metade_botao;
+        let botao_pagina_anterior = Rect::from_min_size(
+            Pos2::new(painel_left + margem_barra, botao_y),
+            Vec2::splat(botao_barra),
+        );
+        let rotulo_pagina = Rect::from_min_size(
+            Pos2::new(botao_pagina_anterior.right() + espaco_barra, botao_y),
+            Vec2::new(largura_pagina_label, botao_barra),
+        );
+        let botao_proxima_pagina = Rect::from_min_size(
+            Pos2::new(rotulo_pagina.right() + espaco_barra, botao_y),
+            Vec2::splat(botao_barra),
+        );
+
+        let botao_modo_foco_largura = if mostrar_texto_foco {
+            8.0 + 15.0 + 4.0 + largura_texto_foco + 8.0
+        } else {
+            botao_barra
+        };
+        let botao_modo_foco = Rect::from_min_size(
+            Pos2::new(
+                painel_right - margem_barra - botao_modo_foco_largura,
+                botao_y,
+            ),
+            Vec2::new(botao_modo_foco_largura, botao_barra),
+        );
+        let botao_ajustar_largura = Rect::from_min_size(
+            Pos2::new(
+                botao_modo_foco.left() - espaco_barra - botao_barra,
+                botao_y,
+            ),
+            Vec2::splat(botao_barra),
+        );
+        let botao_buscar_pdf = Rect::from_min_size(
+            Pos2::new(
+                botao_ajustar_largura.left() - espaco_barra - botao_barra,
+                botao_y,
+            ),
+            Vec2::splat(botao_barra),
+        );
+
+        let largura_zoom_label = if mostrar_rotulo_zoom {
+            largura_zoom_texto + 8.0
+        } else {
+            0.0
+        };
+        let largura_grupo_zoom = if mostrar_rotulo_zoom {
+            botao_barra + espaco_barra + largura_zoom_label + espaco_barra + botao_barra
+        } else {
+            botao_barra + espaco_barra + botao_barra
+        };
         let centro_grupo = (botao_proxima_pagina.right() + botao_buscar_pdf.left()) / 2.0;
         let zoom_inicio_x = centro_grupo - largura_grupo_zoom / 2.0;
         let botao_zoom_menos = Rect::from_min_size(
-            Pos2::new(zoom_inicio_x, toolbar_centro_y - 14.0),
-            Vec2::splat(28.0),
+            Pos2::new(zoom_inicio_x, botao_y),
+            Vec2::splat(botao_barra),
         );
-        let rotulo_zoom = Rect::from_min_size(
-            Pos2::new(botao_zoom_menos.right() + 4.0, toolbar_centro_y - 14.0),
-            Vec2::new(largura_zoom_label, 28.0),
-        );
+        let rotulo_zoom = if mostrar_rotulo_zoom {
+            Rect::from_min_size(
+                Pos2::new(botao_zoom_menos.right() + espaco_barra, botao_y),
+                Vec2::new(largura_zoom_label, botao_barra),
+            )
+        } else {
+            Rect::from_min_size(
+                Pos2::new(botao_zoom_menos.right() + espaco_barra / 2.0, botao_y),
+                Vec2::new(0.0, botao_barra),
+            )
+        };
         let botao_zoom_mais = Rect::from_min_size(
-            Pos2::new(rotulo_zoom.right() + 4.0, toolbar_centro_y - 14.0),
-            Vec2::splat(28.0),
+            Pos2::new(
+                if mostrar_rotulo_zoom {
+                    rotulo_zoom.right() + espaco_barra
+                } else {
+                    botao_zoom_menos.right() + espaco_barra
+                },
+                botao_y,
+            ),
+            Vec2::splat(botao_barra),
         );
 
         let largura_folha = if self.pdf.ajustar_largura {
@@ -3192,13 +3256,15 @@ impl TelaFixacao {
         } else {
             self.pdf.zoom_pct
         };
-        painter.text(
-            geo.rotulo_zoom.center(),
-            Align2::CENTER_CENTER,
-            format!("{zoom_exibido}%"),
-            tema::fonte_mono(12.0),
-            TEXTO_SECUNDARIO,
-        );
+        if geo.rotulo_zoom.width() > 0.0 {
+            painter.text(
+                geo.rotulo_zoom.center(),
+                Align2::CENTER_CENTER,
+                format!("{zoom_exibido}%"),
+                tema::fonte_mono(12.0),
+                TEXTO_SECUNDARIO,
+            );
+        }
         desenhar_botao_icone_pdf(
             painter,
             geo.botao_zoom_mais,
@@ -3234,24 +3300,38 @@ impl TelaFixacao {
             Stroke::new(1.0_f32, DIVISORIA),
             StrokeKind::Inside,
         );
-        let icone_foco = Rect::from_min_size(
-            Pos2::new(
-                geo.botao_modo_foco.left() + 8.0,
-                geo.botao_modo_foco.center().y - 7.5,
-            ),
-            Vec2::splat(15.0),
-        );
+        let mostrar_texto_foco =
+            geo.botao_modo_foco.width() > geo.botao_modo_foco.height() + 1.0;
+        let icone_foco = if mostrar_texto_foco {
+            Rect::from_min_size(
+                Pos2::new(
+                    geo.botao_modo_foco.left() + 8.0,
+                    geo.botao_modo_foco.center().y - 7.5,
+                ),
+                Vec2::splat(15.0),
+            )
+        } else {
+            Rect::from_min_size(
+                Pos2::new(
+                    geo.botao_modo_foco.center().x - 7.5,
+                    geo.botao_modo_foco.center().y - 7.5,
+                ),
+                Vec2::splat(15.0),
+            )
+        };
         desenhar_icone_fullscreen(painter, icone_foco, TEXTO_SECUNDARIO);
-        painter.text(
-            Pos2::new(
-                icone_foco.right() + 4.0,
-                geo.botao_modo_foco.center().y,
-            ),
-            Align2::LEFT_CENTER,
-            "Modo foco PDF",
-            tema::fonte_ui(12.0),
-            TEXTO_SECUNDARIO,
-        );
+        if mostrar_texto_foco {
+            painter.text(
+                Pos2::new(
+                    icone_foco.right() + 4.0,
+                    geo.botao_modo_foco.center().y,
+                ),
+                Align2::LEFT_CENTER,
+                "Modo foco PDF",
+                tema::fonte_ui(12.0),
+                TEXTO_SECUNDARIO,
+            );
+        }
 
         let clip_viewport = painter.clip_rect().intersect(geo.viewport_pdf);
         let painter_viewport = painter.with_clip_rect(clip_viewport);
