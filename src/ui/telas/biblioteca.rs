@@ -1,6 +1,6 @@
 use egui::{
-    Align2, Color32, Context, CornerRadius, Event, FontId, Id, Key, Painter, PointerButton, Pos2,
-    Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    Align2, Color32, Context, CornerRadius, CursorIcon, Event, FontId, Id, Key, Painter,
+    PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
 
 use crate::biblioteca::{
@@ -20,6 +20,8 @@ use crate::ui::tema::{
 pub const COLUNAS_GRADE: usize = 4;
 pub const GAP_GRADE: f32 = 16.0;
 pub const ALTURA_CARD: f32 = 410.0;
+const LARGURA_CARD_MIN: f32 = 220.0;
+const ALTURA_CAPA_MAX: f32 = 171.0;
 pub const LARGURA_CONTEUDO_MAX: f32 = 1152.0;
 pub const PADDING_CONTEUDO_X: f32 = 32.0;
 pub const PADDING_CONTEUDO_Y: f32 = 24.0;
@@ -362,12 +364,15 @@ fn calcular_geometria_com_conceitos(
     };
 
     let grade_top = y;
+    let colunas = (((content_width + GAP_GRADE) / (LARGURA_CARD_MIN + GAP_GRADE)).floor()
+        as usize)
+        .clamp(1, COLUNAS_GRADE);
     let largura_card =
-        ((content_width - GAP_GRADE * (COLUNAS_GRADE - 1) as f32) / COLUNAS_GRADE as f32).max(0.0);
+        ((content_width - GAP_GRADE * (colunas - 1) as f32) / colunas as f32).max(0.0);
     let mut cards = Vec::with_capacity(quantidade_cards);
     for indice in 0..quantidade_cards {
-        let coluna = indice % COLUNAS_GRADE;
-        let linha = indice / COLUNAS_GRADE;
+        let coluna = indice % colunas;
+        let linha = indice / colunas;
         let x = content_left + coluna as f32 * (largura_card + GAP_GRADE);
         let card_y = grade_top + linha as f32 * (ALTURA_CARD + GAP_GRADE);
         cards.push(Rect::from_min_size(
@@ -375,7 +380,7 @@ fn calcular_geometria_com_conceitos(
             Vec2::new(largura_card, ALTURA_CARD),
         ));
     }
-    let linhas = quantidade_cards.div_ceil(COLUNAS_GRADE);
+    let linhas = quantidade_cards.div_ceil(colunas);
     let altura_grade = if linhas == 0 {
         0.0
     } else {
@@ -414,6 +419,16 @@ pub fn geometria_1440() -> GeometriaBiblioteca {
     calcular_geometria(principal, true, false, 4)
 }
 
+fn area_principal_padrao() -> Rect {
+    Rect::from_min_size(
+        Pos2::new(tema::LARGURA_SIDEBAR_PRINCIPAL, tema::ALTURA_CHROME),
+        Vec2::new(
+            1440.0 - tema::LARGURA_SIDEBAR_PRINCIPAL,
+            900.0 - tema::ALTURA_CHROME,
+        ),
+    )
+}
+
 pub struct TelaBiblioteca {
     pub livros: Vec<ItemBiblioteca>,
     resumos: Vec<ResumoLivro>,
@@ -430,6 +445,7 @@ pub struct TelaBiblioteca {
     pub total_livros_locais: String,
     pub versao: String,
     pub recentes: Vec<usize>,
+    area_principal: Rect,
 }
 
 impl std::fmt::Debug for TelaBiblioteca {
@@ -465,6 +481,7 @@ impl Clone for TelaBiblioteca {
             total_livros_locais: self.total_livros_locais.clone(),
             versao: self.versao.clone(),
             recentes: self.recentes.clone(),
+            area_principal: self.area_principal,
         }
     }
 }
@@ -503,6 +520,7 @@ impl TelaBiblioteca {
             total_livros_locais: fixture.total_livros_locais.to_string(),
             versao: fixture.versao.to_string(),
             recentes,
+            area_principal: area_principal_padrao(),
         }
     }
 
@@ -557,6 +575,7 @@ impl TelaBiblioteca {
             total_livros_locais,
             versao: fixture.versao.to_string(),
             recentes,
+            area_principal: area_principal_padrao(),
         }
     }
 
@@ -647,13 +666,7 @@ impl TelaBiblioteca {
     }
 
     pub fn geometria(&self) -> GeometriaBiblioteca {
-        let principal = Rect::from_min_size(
-            Pos2::new(tema::LARGURA_SIDEBAR_PRINCIPAL, tema::ALTURA_CHROME),
-            Vec2::new(
-                1440.0 - tema::LARGURA_SIDEBAR_PRINCIPAL,
-                900.0 - tema::ALTURA_CHROME,
-            ),
-        );
+        let principal = self.area_principal;
         let quantidade = if self.carregando {
             1
         } else {
@@ -964,6 +977,7 @@ impl TelaBiblioteca {
     }
 
     fn desenhar_principal(&mut self, ui: &mut Ui, area: Rect) {
+        self.area_principal = area;
         let ctx = ui.ctx().clone();
         let conceitos = self.conceitos_visiveis();
         let quantidade = if self.carregando {
@@ -1496,7 +1510,7 @@ fn desenhar_skeleton(ui: &mut Ui, card: Rect) {
     let largura = card.width() - 32.0;
     let capa = Rect::from_min_size(
         Pos2::new(px, card.top() + 16.0),
-        Vec2::new(largura, largura * 0.75),
+        Vec2::new(largura, (largura * 0.75).min(ALTURA_CAPA_MAX)),
     );
     painter.rect_filled(capa, 4.0, FUNDO_VIEWPORT_PDF);
     let barra1 = Rect::from_min_size(
@@ -1547,7 +1561,10 @@ fn desenhar_card(
     acao: &mut Option<AcaoBiblioteca>,
 ) {
     let resp = ui.interact(base, Id::new(("bib_card", indice)), Sense::click());
-    let destacado = forcado || resp.hovered() || resp.has_focus();
+    if resp.contains_pointer() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let destacado = forcado || resp.contains_pointer() || resp.has_focus();
     let rect = if destacado {
         base.translate(Vec2::new(0.0, -4.0))
     } else {
@@ -1588,7 +1605,7 @@ fn desenhar_card(
     let largura = rect.width() - 32.0;
     let capa = Rect::from_min_size(
         Pos2::new(px, rect.top() + 16.0),
-        Vec2::new(largura, largura * 0.75),
+        Vec2::new(largura, (largura * 0.75).min(ALTURA_CAPA_MAX)),
     );
     painter.rect_filled(capa, 4.0, item.capa_cor);
     painter.rect_filled(
@@ -1724,8 +1741,22 @@ fn desenhar_card(
 
     desenhar_prioridades(&painter, px, largura, prioridades_top, &item.prioridades);
 
-    if destacado {
-        desenhar_acoes_card(ui, &painter, px, largura, actions_top, item, indice, acao);
+    let mut acao_acoes = None;
+    desenhar_acoes_card(
+        ui,
+        &painter,
+        px,
+        largura,
+        actions_top,
+        base,
+        item,
+        indice,
+        &mut acao_acoes,
+    );
+    if let Some(acao_das_acoes) = acao_acoes {
+        *acao = Some(acao_das_acoes);
+    } else if resp.clicked() {
+        *acao = Some(AcaoBiblioteca::AbrirLeitor(item.slug.clone()));
     }
 }
 
@@ -1781,20 +1812,25 @@ fn desenhar_acoes_card(
     px: f32,
     largura: f32,
     actions_top: f32,
+    base: Rect,
     item: &ItemBiblioteca,
     indice: usize,
     acao: &mut Option<AcaoBiblioteca>,
 ) {
     let centro_y = actions_top + 4.0 + 8.0;
+    let centro_y_base = base.bottom() - 16.0 - 20.0 + 4.0 + 8.0;
     let fonte = tema::fonte_ui(12.0);
 
     let rotulo_abrir = "Abrir leitor";
     let largura_abrir = 16.0 + 4.0 + largura_texto(painter, rotulo_abrir, fonte.clone());
     let area_abrir = Rect::from_min_size(
-        Pos2::new(px - 2.0, centro_y - 10.0),
+        Pos2::new(px - 2.0, centro_y_base - 10.0),
         Vec2::new(largura_abrir + 8.0, 20.0),
     );
     let resp_abrir = ui.interact(area_abrir, Id::new(("bib_acao_abrir", indice)), Sense::click());
+    if resp_abrir.contains_pointer() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
     if resp_abrir.clicked() {
         *acao = Some(AcaoBiblioteca::AbrirLeitor(item.slug.clone()));
     }
@@ -1820,10 +1856,13 @@ fn desenhar_acoes_card(
     let largura_mapa = 16.0 + 4.0 + largura_texto(painter, rotulo_mapa, fonte.clone());
     let mapa_x = px + largura - largura_mapa;
     let area_mapa = Rect::from_min_size(
-        Pos2::new(mapa_x - 4.0, centro_y - 10.0),
+        Pos2::new(mapa_x - 4.0, centro_y_base - 10.0),
         Vec2::new(largura_mapa + 8.0, 20.0),
     );
     let resp_mapa = ui.interact(area_mapa, Id::new(("bib_acao_mapa", indice)), Sense::click());
+    if resp_mapa.contains_pointer() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
     if resp_mapa.clicked() {
         *acao = Some(if item.tem_mapa {
             AcaoBiblioteca::AbrirMapa(item.slug.clone())

@@ -28,8 +28,11 @@ Dados da captura: 4 livros locais (Fundamentals of Software Architecture 2ª ed.
 
 ## Diferenças aceitas
 - Controles de janela nativos do Windows (minimizar/maximizar/fechar à direita) substituem os 3 círculos estilo macOS do mockup no modo janela nativa; na captura headless mantém-se o chrome do protótipo | adaptação de sistema operacional (Windows).
+- `Abrir leitor` e `Mapa` aparecem em todos os cards, não só no destacado, e o card inteiro abre o leitor | escondidos até o hover, os botões piscavam e não recebiam o clique fora de 1440x900 (correção pedida pelo Lucas em 2026-12-28).
+- Em janela com menos de 1224px de largura a grade usa menos colunas, com card de no mínimo 220px e capa de até 171px de altura | os botões se sobreporiam na janela mínima (960x640).
 
 ## Comparação
+2026-12-28 | Claude | abertas: alta 0, média 0, baixa 3 (correção dos cards; captura em 1440x900 e biblioteca real conferida em 1920x1057 e 960x640)
 2026-12-28 | agy | abertas: alta 0, média 0, baixa 3 (revalidado após correções R1 Codex; captura idêntica ao commit anterior)
 - baixa | Peso tipográfico mais leve nos títulos e botões (base visual 2.3 embute apenas variantes Regular de Newsreader, Inter e JetBrains Mono em `assets/fonts/`).
 - baixa | Pontos de prioridade em 8px conforme ficha/tokens (`DIAMETRO_PONTO_PRIORIDADE = 8.0`), ligeiramente maiores que os 6px do HTML do mockup.

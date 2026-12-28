@@ -63,6 +63,36 @@ fn executar_com_tempo(
     textos
 }
 
+fn executar_em_tela(
+    tela: &mut TelaBiblioteca,
+    ctx: &egui::Context,
+    screen: Rect,
+    eventos: Vec<Event>,
+) -> egui::FullOutput {
+    let entrada = RawInput {
+        screen_rect: Some(screen),
+        time: Some(0.0),
+        events: eventos,
+        ..Default::default()
+    };
+    ctx.run(entrada, |ctx| tela.mostrar(ctx))
+}
+
+fn coletar_textos_com_rect(shape: &egui::Shape, textos: &mut Vec<(String, Rect)>) {
+    match shape {
+        egui::Shape::Text(texto) => {
+            let rect = Rect::from_min_size(texto.pos, texto.galley.size());
+            textos.push((texto.galley.text().to_string(), rect));
+        }
+        egui::Shape::Vec(formas) => {
+            for forma in formas {
+                coletar_textos_com_rect(forma, textos);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn aquecer(tela: &mut TelaBiblioteca, ctx: &egui::Context) -> Vec<String> {
     let _ = executar(tela, ctx, Vec::new());
     executar(tela, ctx, Vec::new())
@@ -392,8 +422,7 @@ fn grade_com_nove_livros_permite_rolar_ate_a_terceira_fileira() {
         "card da terceira fileira deveria caber na área visível após rolar"
     );
     tela.ultima_acao = None;
-    tela.destaque = Some(8);
-    let pos_acao = Pos2::new(card.left() + 40.0, card.bottom() - 28.0);
+    let pos_acao = Pos2::new(card.left() + 40.0, card.bottom() - 24.0);
     let _ = executar_com_tempo(
         &mut tela,
         &ctx,
@@ -583,7 +612,6 @@ fn pdf_ausente_e_livro_sem_mapa_continuam_legiveis() {
         false,
         false,
     )]);
-    tela.destaque = Some(0);
     let textos = aquecer(&mut tela, &ctx);
     let unido = textos.join(" ");
     assert!(
@@ -597,7 +625,7 @@ fn pdf_ausente_e_livro_sem_mapa_continuam_legiveis() {
     assert!(unido.contains("Abrir leitor"));
 
     let geo = tela.geometria();
-    let card = geo.cards[0].translate(egui::vec2(0.0, -4.0));
+    let card = geo.cards[0];
     clicar(
         &mut tela,
         &ctx,
@@ -742,4 +770,134 @@ fn captura_01_biblioteca_1440x900_com_dados_da_fixture() {
         pixels_borda_ativa > 50,
         "primeiro card deveria ter borda destacada #B84A27 ({pixels_borda_ativa})"
     );
+}
+
+#[test]
+fn geometria_usa_tamanho_real_desenhado_com_padrao_1440x900() {
+    let tela_inicial = TelaBiblioteca::da_fixture();
+    let inicial = tela_inicial.geometria();
+    assert_eq!(inicial.tela.width(), 1440.0);
+    assert_eq!(inicial.tela.height(), 900.0);
+    assert_eq!(inicial.cards.len(), 4);
+    for card in &inicial.cards {
+        assert!(
+            (card.width() - 260.0).abs() < 0.01,
+            "antes do primeiro quadro o card deveria ter 260px, veio {}",
+            card.width()
+        );
+    }
+
+    for (largura, altura) in [(1440.0, 900.0), (1920.0, 1057.0)] {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        let mut tela = TelaBiblioteca::da_fixture();
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(largura, altura));
+        let _ = executar_em_tela(&mut tela, &ctx, screen, Vec::new());
+        let _ = executar_em_tela(&mut tela, &ctx, screen, Vec::new());
+        let geo = tela.geometria();
+        assert_eq!(geo.tela.width(), largura, "largura da tela em {largura}x{altura}");
+        assert_eq!(geo.tela.height(), altura, "altura da tela em {largura}x{altura}");
+        assert_eq!(geo.cards.len(), 4);
+        let topo_primeira_linha = geo.cards[0].top();
+        for card in &geo.cards {
+            assert_eq!(
+                card.top(),
+                topo_primeira_linha,
+                "{largura}x{altura} deveria manter 4 colunas"
+            );
+            assert!(
+                (card.width() - 260.0).abs() < 0.01,
+                "{largura}x{altura}: card deveria ter 260px, veio {}",
+                card.width()
+            );
+        }
+        for par in geo.cards.windows(2) {
+            assert!(
+                (par[1].left() - par[0].right() - biblioteca::GAP_GRADE).abs() < 0.01,
+                "{largura}x{altura}: gap entre cards deveria ser {}",
+                biblioteca::GAP_GRADE
+            );
+        }
+    }
+}
+
+#[test]
+fn geometria_em_960_reduz_colunas_e_mantem_card_com_no_minimo_220() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaBiblioteca::da_fixture();
+    let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 640.0));
+    let _ = executar_em_tela(&mut tela, &ctx, screen, Vec::new());
+    let _ = executar_em_tela(&mut tela, &ctx, screen, Vec::new());
+    let geo = tela.geometria();
+    assert_eq!(geo.cards.len(), 4);
+    let topo = geo.cards[0].top();
+    let colunas = geo
+        .cards
+        .iter()
+        .filter(|card| (card.top() - topo).abs() < 0.01)
+        .count();
+    assert!(
+        colunas < biblioteca::COLUNAS_GRADE,
+        "em 960x640 o número de colunas deveria diminuir, veio {colunas}"
+    );
+    assert_eq!(colunas, 2, "em 960x640 deveriam caber 2 colunas");
+    for card in &geo.cards {
+        assert!(
+            card.width() >= 220.0 - 0.01,
+            "em 960x640 o card deveria ter mínimo 220px, veio {}",
+            card.width()
+        );
+        assert_eq!(card.height(), biblioteca::ALTURA_CARD);
+    }
+    assert_eq!(geo.cards[2].left(), geo.cards[0].left());
+}
+
+#[test]
+fn rotulos_das_acoes_do_card_nao_se_sobrepoem_em_960() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let resumos = vec![
+        resumo("alfa", "Livro Alfa", &["Ana Silva"], 0, true, true),
+        resumo("beta", "Livro Beta", &["Bruno Souza"], 0, true, true),
+    ];
+    let mut tela = TelaBiblioteca::de_resumos(resumos);
+    let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 640.0));
+    let _ = executar_em_tela(&mut tela, &ctx, screen, Vec::new());
+    let saida = executar_em_tela(&mut tela, &ctx, screen, Vec::new());
+    let mut textos = Vec::new();
+    for clipped in &saida.shapes {
+        coletar_textos_com_rect(&clipped.shape, &mut textos);
+    }
+    let geo = tela.geometria();
+    assert_eq!(geo.cards.len(), 2);
+    for (indice, card) in geo.cards.iter().enumerate() {
+        let area = card.expand(4.0);
+        let abrir: Vec<Rect> = textos
+            .iter()
+            .filter(|(texto, rect)| texto == "Abrir leitor" && area.contains(rect.center()))
+            .map(|(_, rect)| *rect)
+            .collect();
+        let mapa: Vec<Rect> = textos
+            .iter()
+            .filter(|(texto, rect)| {
+                (texto == "Mapa" || texto == "Criar mapa") && area.contains(rect.center())
+            })
+            .map(|(_, rect)| *rect)
+            .collect();
+        assert_eq!(abrir.len(), 1, "card {indice} deveria ter um rótulo Abrir leitor");
+        assert_eq!(mapa.len(), 1, "card {indice} deveria ter um rótulo de mapa");
+        assert!(
+            !abrir[0].intersects(mapa[0]),
+            "card {indice}: rótulos sobrepostos: {:?} e {:?}",
+            abrir[0],
+            mapa[0]
+        );
+        assert!(
+            abrir[0].right() <= mapa[0].left(),
+            "card {indice}: Abrir leitor deveria ficar à esquerda do Mapa: {:?} e {:?}",
+            abrir[0],
+            mapa[0]
+        );
+    }
 }

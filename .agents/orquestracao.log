@@ -34,3 +34,4 @@
 2026-12-28 | revisão 5.1 R1: 10 achados, 10 corrigidos, 0 justificados | revisão | ok (cargo test) | - | 1 | codex ctx_456a6f0612ae | agy
 2026-12-28 | revisão 5.1 R2: 7 achados, 0 corrigidos, 7 justificados | revisão | ok (cargo test) | - | 2 | codex ctx_bdf3803aed72 | agy
 2026-12-28 | 1.2 | aceita | ok (cargo test) | - | 1 | pi ctx_2b70f3ed22fb | agy
+2026-12-28 | corrigir-cards-biblioteca | aceita | ok (cargo test) | - | 1 | pi -p | claude

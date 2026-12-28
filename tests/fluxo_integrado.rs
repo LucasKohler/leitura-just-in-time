@@ -8,6 +8,7 @@ use leitura_just_in_time::app::{AppLeitor, TelaAtual};
 use leitura_just_in_time::biblioteca::FiltroBiblioteca;
 use leitura_just_in_time::estado;
 use leitura_just_in_time::ui::telas::fixacao::EstadoPergunta;
+use leitura_just_in_time::ui::tema;
 use tempfile::TempDir;
 
 use lopdf::content::{Content, Operation};
@@ -229,6 +230,37 @@ fn criar_raiz_com_livro() -> TempDir {
     dir
 }
 
+fn criar_raiz_com_dois_livros() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    for (slug, titulo, objetivo) in [
+        ("alfa", "Livro Alfa", "Aprender o livro alfa"),
+        ("beta", "Livro Beta", "Aprender o livro beta"),
+    ] {
+        criar_pdf(&raiz.join("livros").join(format!("{slug}.pdf")), 80);
+        escrever(
+            &raiz
+                .join("relatorios")
+                .join(slug)
+                .join("objetivo.md"),
+            &objetivo_md(titulo, &format!("livros/{slug}.pdf"), objetivo),
+        );
+        escrever(
+            &raiz.join("relatorios").join(slug).join("00-mapa.md"),
+            mapa_md(),
+        );
+        escrever(
+            &raiz.join("relatorios").join(slug).join("01-base.md"),
+            relatorio_base_md(),
+        );
+        escrever(
+            &raiz.join("relatorios").join(slug).join("02-meio.md"),
+            relatorio_meio_md(),
+        );
+    }
+    dir
+}
+
 fn criar_raiz_com_epub() -> TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     let raiz = dir.path();
@@ -310,24 +342,142 @@ fn coletar_shape(shape: &egui::Shape, textos: &mut Vec<String>) {
     }
 }
 
-fn executar_app(app: &mut AppLeitor, ctx: &egui::Context, eventos: Vec<Event>) -> String {
+fn executar_app_em_tempo(
+    app: &mut AppLeitor,
+    ctx: &egui::Context,
+    screen: Rect,
+    time: f64,
+    eventos: Vec<Event>,
+) -> egui::FullOutput {
     let entrada = RawInput {
-        screen_rect: Some(tela_input()),
-        time: Some(0.0),
+        screen_rect: Some(screen),
+        time: Some(time),
         events: eventos,
         ..Default::default()
     };
-    let saida = ctx.run(entrada, |ctx| app.mostrar(ctx));
+    ctx.run(entrada, |ctx| app.mostrar(ctx))
+}
+
+fn textos_lista_da_saida(saida: &egui::FullOutput) -> Vec<String> {
     let mut textos = Vec::new();
     for clipped in &saida.shapes {
         coletar_shape(&clipped.shape, &mut textos);
     }
-    textos.join(" ")
+    textos
+}
+
+fn textos_da_saida(saida: &egui::FullOutput) -> String {
+    textos_lista_da_saida(saida).join(" ")
+}
+
+fn executar_app_em(
+    app: &mut AppLeitor,
+    ctx: &egui::Context,
+    screen: Rect,
+    eventos: Vec<Event>,
+) -> egui::FullOutput {
+    executar_app_em_tempo(app, ctx, screen, 0.0, eventos)
+}
+
+fn executar_app(app: &mut AppLeitor, ctx: &egui::Context, eventos: Vec<Event>) -> String {
+    let saida = executar_app_em(app, ctx, tela_input(), eventos);
+    textos_da_saida(&saida)
 }
 
 fn aquecer_app(app: &mut AppLeitor, ctx: &egui::Context) {
     executar_app(app, ctx, Vec::new());
     executar_app(app, ctx, Vec::new());
+}
+
+fn aquecer_app_em(app: &mut AppLeitor, ctx: &egui::Context, screen: Rect) {
+    let _ = executar_app_em_tempo(app, ctx, screen, 0.0, Vec::new());
+    let _ = executar_app_em_tempo(app, ctx, screen, 0.016, Vec::new());
+}
+
+fn coletar_bordas_acento(shape: &egui::Shape, bordas: &mut Vec<Rect>) {
+    match shape {
+        egui::Shape::Rect(retangulo)
+            if retangulo.stroke.color == tema::ACENTO_PRIMARIO
+                && retangulo.stroke.width >= 1.0 =>
+        {
+            bordas.push(retangulo.rect);
+        }
+        egui::Shape::Vec(formas) => {
+            for forma in formas {
+                coletar_bordas_acento(forma, bordas);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn bordas_acento_da_saida(saida: &egui::FullOutput) -> Vec<Rect> {
+    let mut bordas = Vec::new();
+    for clipped in &saida.shapes {
+        coletar_bordas_acento(&clipped.shape, &mut bordas);
+    }
+    bordas
+}
+
+fn card_da_borda(borda: Rect, cards: &[Rect]) -> Option<usize> {
+    cards
+        .iter()
+        .position(|card| card.expand(2.0).contains(borda.center()))
+}
+
+fn quadro_de_tamanho(largura: f32, altura: f32) -> Rect {
+    Rect::from_min_size(Pos2::ZERO, egui::vec2(largura, altura))
+}
+
+fn clicar_com_quadros(
+    app: &mut AppLeitor,
+    ctx: &egui::Context,
+    screen: Rect,
+    pos: Pos2,
+    tempo: &mut f64,
+) {
+    *tempo += 0.016;
+    let _ = executar_app_em_tempo(
+        app,
+        ctx,
+        screen,
+        *tempo,
+        vec![Event::PointerMoved(pos)],
+    );
+    for _ in 0..2 {
+        *tempo += 0.016;
+        let _ = executar_app_em_tempo(app, ctx, screen, *tempo, Vec::new());
+    }
+    *tempo += 0.016;
+    let _ = executar_app_em_tempo(
+        app,
+        ctx,
+        screen,
+        *tempo,
+        vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::default(),
+        }],
+    );
+    for _ in 0..2 {
+        *tempo += 0.016;
+        let _ = executar_app_em_tempo(app, ctx, screen, *tempo, Vec::new());
+    }
+    *tempo += 0.016;
+    let _ = executar_app_em_tempo(
+        app,
+        ctx,
+        screen,
+        *tempo,
+        vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::default(),
+        }],
+    );
 }
 
 fn clicar_app(app: &mut AppLeitor, ctx: &egui::Context, pos: Pos2) {
@@ -1112,4 +1262,202 @@ fn ctrl_k_e_ignorado_enquanto_enviar_esta_carregando() {
     executar_app(&mut app, &ctx, vec![tecla(Key::K, ctrl)]);
     assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
     assert!(app.biblioteca.busca_focada);
+}
+
+#[test]
+fn destaque_por_ponteiro_fica_so_no_card_sob_ponteiro_em_tres_tamanhos() {
+    let tamanhos = [(1440.0, 900.0), (1920.0, 1057.0), (960.0, 640.0)];
+    let dir = criar_raiz_com_dois_livros();
+    for (largura, altura) in tamanhos {
+        let screen = quadro_de_tamanho(largura, altura);
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        let mut app = AppLeitor::nova(dir.path());
+        aquecer_app_em(&mut app, &ctx, screen);
+        let cards = app.biblioteca.geometria().cards;
+        assert_eq!(
+            cards.len(),
+            2,
+            "{largura}x{altura} deveria ter dois cards na biblioteca"
+        );
+        let mut tempo = 0.032;
+        for (indice, card) in cards.iter().enumerate() {
+            for fracao in [0.1_f32, 0.5, 0.9] {
+                let pos = Pos2::new(card.left() + card.width() * fracao, card.center().y);
+                tempo += 0.016;
+                let saida = executar_app_em_tempo(
+                    &mut app,
+                    &ctx,
+                    screen,
+                    tempo,
+                    vec![Event::PointerMoved(pos)],
+                );
+                let bordas = bordas_acento_da_saida(&saida);
+                assert_eq!(
+                    bordas.len(),
+                    1,
+                    "{largura}x{altura} card {indice} em {:.0}%: só um card deveria ficar destacado, bordas={bordas:?}",
+                    fracao * 100.0
+                );
+                assert_eq!(
+                    card_da_borda(bordas[0], &cards),
+                    Some(indice),
+                    "{largura}x{altura} card {indice} em {:.0}%: borda {bordas:?} apontou para outro card",
+                    fracao * 100.0
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rotulos_abrir_leitor_e_mapa_ficam_visiveis_sobre_botao_por_oito_quadros() {
+    let tamanhos = [(1440.0, 900.0), (1920.0, 1057.0), (960.0, 640.0)];
+    let dir = criar_raiz_com_dois_livros();
+    for (largura, altura) in tamanhos {
+        for alvo in ["Abrir leitor", "Mapa"] {
+            let screen = quadro_de_tamanho(largura, altura);
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(1.0);
+            let mut app = AppLeitor::nova(dir.path());
+            aquecer_app_em(&mut app, &ctx, screen);
+            let cards = app.biblioteca.geometria().cards;
+            assert_eq!(cards.len(), 2);
+            let card = cards[0];
+            let pos = if alvo == "Abrir leitor" {
+                Pos2::new(card.left() + 40.0, card.bottom() - 24.0)
+            } else {
+                Pos2::new(card.right() - 36.0, card.bottom() - 24.0)
+            };
+            let mut tempo = 0.032;
+            tempo += 0.016;
+            let _ = executar_app_em_tempo(
+                &mut app,
+                &ctx,
+                screen,
+                tempo,
+                vec![Event::PointerMoved(pos)],
+            );
+            for quadro in 0..8 {
+                tempo += 0.016;
+                let saida = executar_app_em_tempo(&mut app, &ctx, screen, tempo, Vec::new());
+                let textos = textos_lista_da_saida(&saida);
+                let abrir = textos
+                    .iter()
+                    .filter(|texto| texto.as_str() == "Abrir leitor")
+                    .count();
+                let mapa = textos
+                    .iter()
+                    .filter(|texto| texto.as_str() == "Mapa")
+                    .count();
+                assert_eq!(
+                    abrir,
+                    cards.len(),
+                    "{largura}x{altura} alvo {alvo} quadro {quadro}: Abrir leitor deveria aparecer em todos os cards: {textos:?}"
+                );
+                assert_eq!(
+                    mapa,
+                    cards.len(),
+                    "{largura}x{altura} alvo {alvo} quadro {quadro}: Mapa deveria aparecer em todos os cards: {textos:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn cliques_no_card_e_nos_botoes_abrem_tela_do_livro_certo_em_tres_tamanhos() {
+    let tamanhos = [(1440.0, 900.0), (1920.0, 1057.0), (960.0, 640.0)];
+    for (largura, altura) in tamanhos {
+        for alvo in ["Abrir leitor", "Mapa", "corpo"] {
+            let dir = criar_raiz_com_dois_livros();
+            let screen = quadro_de_tamanho(largura, altura);
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(1.0);
+            let mut app = AppLeitor::nova(dir.path());
+            aquecer_app_em(&mut app, &ctx, screen);
+            let cards = app.biblioteca.geometria().cards;
+            assert_eq!(cards.len(), 2);
+            let slug_esperado = app.resumos[1].slug.clone();
+            assert_ne!(app.resumos[0].slug, slug_esperado);
+            let card = cards[1];
+            let pos = match alvo {
+                "Abrir leitor" => Pos2::new(card.left() + 40.0, card.bottom() - 24.0),
+                "Mapa" => Pos2::new(card.right() - 36.0, card.bottom() - 24.0),
+                _ => card.center(),
+            };
+            let mut tempo = 0.032;
+            clicar_com_quadros(&mut app, &ctx, screen, pos, &mut tempo);
+            match alvo {
+                "Mapa" => {
+                    assert_eq!(
+                        app.tela_atual,
+                        TelaAtual::Mapa,
+                        "{largura}x{altura}: clique em Mapa deveria abrir o Mapa"
+                    );
+                    let mapa = app.mapa.as_ref().expect("tela Mapa aberta");
+                    assert_eq!(
+                        mapa.slug, slug_esperado,
+                        "{largura}x{altura}: Mapa deveria ser do livro clicado"
+                    );
+                    assert!(
+                        app.estudio.is_none(),
+                        "{largura}x{altura}: clique em Mapa não deveria abrir o Estúdio"
+                    );
+                }
+                _ => {
+                    assert_eq!(
+                        app.tela_atual,
+                        TelaAtual::Estudio,
+                        "{largura}x{altura}: clique em {alvo} deveria abrir o Estúdio"
+                    );
+                    assert_eq!(
+                        app.slug_estudio.as_deref(),
+                        Some(slug_esperado.as_str()),
+                        "{largura}x{altura}: Estúdio deveria ser do livro clicado"
+                    );
+                    assert!(app.estudio.is_some());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ponteiro_fora_dos_cards_nao_destaca_nenhum_em_tres_tamanhos() {
+    let tamanhos = [(1440.0, 900.0), (1920.0, 1057.0), (960.0, 640.0)];
+    let dir = criar_raiz_com_dois_livros();
+    for (largura, altura) in tamanhos {
+        let screen = quadro_de_tamanho(largura, altura);
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        let mut app = AppLeitor::nova(dir.path());
+        aquecer_app_em(&mut app, &ctx, screen);
+        let cards = app.biblioteca.geometria().cards;
+        assert_eq!(cards.len(), 2);
+        let mut tempo = 0.032;
+        tempo += 0.016;
+        let _ = executar_app_em_tempo(
+            &mut app,
+            &ctx,
+            screen,
+            tempo,
+            vec![Event::PointerMoved(cards[0].center())],
+        );
+        tempo += 0.016;
+        let _ = executar_app_em_tempo(
+            &mut app,
+            &ctx,
+            screen,
+            tempo,
+            vec![Event::PointerMoved(Pos2::new(100.0, 300.0))],
+        );
+        tempo += 0.016;
+        let saida = executar_app_em_tempo(&mut app, &ctx, screen, tempo, Vec::new());
+        let bordas = bordas_acento_da_saida(&saida);
+        assert!(
+            bordas.is_empty(),
+            "{largura}x{altura}: ponteiro fora dos cards não deveria destacar nenhum: {bordas:?}"
+        );
+    }
 }
