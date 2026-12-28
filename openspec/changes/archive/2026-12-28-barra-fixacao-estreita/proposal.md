@@ -16,3 +16,4 @@ Aprovação: pedido do Lucas ("Corrigir a barra") com autonomia ("seja autonomo"
 ## Notas técnicas
 Três níveis com os mesmos tamanhos do Estúdio; vale o primeiro cuja largura, medida com os textos reais, cabe na barra.
 Se nem o menor nível couber (interface ampliada com Ctrl+=), os botões encolhem até caber. Conferido em 800x533, que equivale a 960x640 em 120%.
+Limite aceito pelo Lucas em 2026-12-28 (achado médio da R2): com 960x640 e a interface em 150%, as áreas de clique não se sobrepõem, mas os ícones sim, porque têm tamanho fixo. O Estúdio tem o mesmo problema; fica como pendência para tratar nas duas telas juntas.
