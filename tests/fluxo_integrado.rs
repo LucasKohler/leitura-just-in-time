@@ -1,15 +1,18 @@
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use leitura_just_in_time::app::{AppLeitor, TelaAtual};
+use leitura_just_in_time::biblioteca::FiltroBiblioteca;
 use leitura_just_in_time::estado;
 use leitura_just_in_time::ui::telas::fixacao::EstadoPergunta;
 use tempfile::TempDir;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, Document, Object, Stream};
+use zip::write::SimpleFileOptions;
 
 fn escrever(caminho: &Path, conteudo: &str) {
     if let Some(pai) = caminho.parent() {
@@ -136,6 +139,72 @@ Texto do capítulo dois (p. 15).
 "#
 }
 
+fn criar_epub_minimo(caminho: &Path) {
+    if let Some(pai) = caminho.parent() {
+        fs::create_dir_all(pai).expect("criar pasta do EPUB de teste");
+    }
+    let arquivo = fs::File::create(caminho).expect("criar arquivo EPUB de teste");
+    let mut zip = zip::ZipWriter::new(arquivo);
+    let opcoes = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored);
+    let arquivos: [(&str, &str); 4] = [
+        (
+            "META-INF/container.xml",
+            r#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>"#,
+        ),
+        (
+            "OEBPS/content.opf",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata>
+    <dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">Livro Epub</dc:title>
+  </metadata>
+  <manifest>
+    <item id="cap1" href="cap1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="cap2" href="cap2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="cap1"/>
+    <itemref idref="cap2"/>
+  </spine>
+</package>"#,
+        ),
+        (
+            "OEBPS/cap1.xhtml",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <head><title>Capítulo Um</title></head>
+  <body>
+    <h1>Capítulo Um</h1>
+    <p>A arquitetura de software exige trade-offs.</p>
+  </body>
+</html>"#,
+        ),
+        (
+            "OEBPS/cap2.xhtml",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <head><title>Capítulo Dois</title></head>
+  <body>
+    <h1>Capítulo Dois</h1>
+    <p>Padrões e arquitetura evoluem.</p>
+  </body>
+</html>"#,
+        ),
+    ];
+    for (nome, conteudo) in arquivos {
+        zip.start_file(nome, opcoes).expect("iniciar arquivo do EPUB");
+        zip.write_all(conteudo.as_bytes())
+            .expect("escrever arquivo do EPUB");
+    }
+    zip.finish().expect("finalizar EPUB");
+}
+
 fn criar_raiz_com_livro() -> TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     let raiz = dir.path();
@@ -160,18 +229,100 @@ fn criar_raiz_com_livro() -> TempDir {
     dir
 }
 
+fn criar_raiz_com_epub() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_epub_minimo(&raiz.join("livros/epub-teste.epub"));
+    escrever(
+        &raiz.join("relatorios/epub-teste/objetivo.md"),
+        &objetivo_md(
+            "Livro Epub",
+            "livros/epub-teste.epub",
+            "Ler o texto editorial do EPUB",
+        ),
+    );
+    escrever(
+        &raiz.join("relatorios/epub-teste/00-mapa.md"),
+        r#"# Mapa do livro — Livro Epub
+
+## 1. Tese central
+
+Ler o texto editorial do EPUB.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 1 | Um | 1–1 | 🔴 | 01-um.md |
+| 2 | Dois | 2–2 | 🟡 | 02-dois.md |
+
+## 5. Índice de conceitos
+
+| Conceito | Cap. | Páginas |
+|---|---|---|
+| Trade-offs | 1 | 1 |
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/epub-teste/01-um.md"),
+        r#"# Capítulo 1 — Um
+
+## Ideia central
+
+A arquitetura de software exige trade-offs (p. 1).
+
+## Perguntas de fixação
+
+1. O que a arquitetura exige? (p. 1)
+   - resposta: trade-offs entre características
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/epub-teste/02-dois.md"),
+        r#"# Capítulo 2 — Dois
+
+## Ideia central
+
+Padrões evoluem (p. 2).
+
+## Perguntas de fixação
+
+1. Como os padrões evoluem? (p. 2)
+   - resposta: com trade-offs
+"#,
+    );
+    dir
+}
+
 fn tela_input() -> Rect {
     Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0))
 }
 
-fn executar_app(app: &mut AppLeitor, ctx: &egui::Context, eventos: Vec<Event>) {
+fn coletar_shape(shape: &egui::Shape, textos: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(texto) => textos.push(texto.galley.text().to_string()),
+        egui::Shape::Vec(formas) => {
+            for forma in formas {
+                coletar_shape(forma, textos);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn executar_app(app: &mut AppLeitor, ctx: &egui::Context, eventos: Vec<Event>) -> String {
     let entrada = RawInput {
         screen_rect: Some(tela_input()),
         time: Some(0.0),
         events: eventos,
         ..Default::default()
     };
-    let _ = ctx.run(entrada, |ctx| app.mostrar(ctx));
+    let saida = ctx.run(entrada, |ctx| app.mostrar(ctx));
+    let mut textos = Vec::new();
+    for clipped in &saida.shapes {
+        coletar_shape(&clipped.shape, &mut textos);
+    }
+    textos.join(" ")
 }
 
 fn aquecer_app(app: &mut AppLeitor, ctx: &egui::Context) {
@@ -603,4 +754,362 @@ fn ingestao_pela_tela_enviar_recarrega_biblioteca_e_abre_mapa_do_livro_criado() 
     let mapa = app.mapa.as_ref().expect("tela Mapa do livro criado");
     assert_eq!(mapa.slug, "novo-livro");
     assert!(app.estado.ultima_leitura.is_none());
+}
+
+#[test]
+fn epub_no_estudio_e_na_fixacao_usa_modo_fallback_textual() {
+    let dir = criar_raiz_com_epub();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    aquecer_app(&mut app, &ctx);
+
+    assert!(app.abrir_estudio("epub-teste", Some(1), Some(1)));
+    aquecer_app(&mut app, &ctx);
+    let estudio = app.estudio.as_ref().expect("Estúdio aberto para EPUB");
+    assert_eq!(estudio.total_paginas, 2);
+    assert!(
+        estudio.modo_fallback,
+        "EPUB deveria usar modo fallback textual no Estúdio"
+    );
+    assert!(estudio.erro_pdf.is_none(), "EPUB deveria abrir sem erro: {:?}", estudio.erro_pdf);
+    let textos = executar_app(&mut app, &ctx, Vec::new());
+    assert!(
+        textos.contains("trade-offs"),
+        "texto editorial do EPUB deveria aparecer no Estúdio: {textos}"
+    );
+
+    assert!(app.abrir_fixacao("epub-teste", Some(1), None));
+    aquecer_app(&mut app, &ctx);
+    let fixacao = app.fixacao.as_ref().expect("Fixação aberta para EPUB");
+    assert_eq!(fixacao.pdf.total_paginas, 2);
+    assert!(
+        fixacao.modo_fallback_pdf,
+        "EPUB deveria usar modo fallback textual na Fixação"
+    );
+    let texto_pagina = fixacao.texto_pagina_pdf.as_deref().unwrap_or("");
+    assert!(
+        texto_pagina.contains("trade-offs"),
+        "texto do capítulo EPUB deveria estar disponível na Fixação: {texto_pagina}"
+    );
+    let textos = executar_app(&mut app, &ctx, Vec::new());
+    assert!(
+        textos.contains("trade-offs"),
+        "texto editorial do EPUB deveria aparecer na Fixação: {textos}"
+    );
+}
+
+#[test]
+fn merge_na_fixacao_preserva_respostas_e_progresso_de_outra_instancia() {
+    let dir = criar_raiz_com_livro();
+    let raiz = dir.path();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+    assert!(app.abrir_fixacao("livro-teste", Some(1), None));
+
+    // Outra instância gravou respostas, progresso e última leitura depois que
+    // esta instância carregou o estado do disco.
+    let mut disco = estado::carregar_estado(raiz);
+    disco.ultima_leitura = Some(estado::UltimaLeitura {
+        livro_slug: "livro-teste".to_string(),
+        capitulo_id: "01".to_string(),
+        capitulo_titulo: "Capítulo 1 — Base".to_string(),
+        pagina_pdf: 50,
+    });
+    disco.progresso_livros.insert("livro-teste".to_string(), 70);
+    disco.progresso_livros.insert("outro-livro".to_string(), 40);
+    disco
+        .progresso_capitulos
+        .entry("livro-teste".to_string())
+        .or_default()
+        .insert("01".to_string(), 80);
+    disco.respostas.insert(
+        "outra-instancia::01::hash".to_string(),
+        estado::RespostaSalva {
+            texto_usuario: "Resposta de outra instância".to_string(),
+            verificada: true,
+            gabarito_revelado: true,
+        },
+    );
+    estado::salvar_estado(raiz, &disco).expect("gravar estado da outra instância");
+
+    // Esta instância só altera localmente a própria resposta e um progresso menor.
+    let fixacao = app.fixacao.as_mut().expect("Fixação aberta");
+    fixacao
+        .estado_local
+        .progresso_livros
+        .insert("livro-teste".to_string(), 30);
+    fixacao
+        .estado_local
+        .progresso_livros
+        .insert("novo-livro".to_string(), 10);
+    fixacao
+        .estado_local
+        .progresso_capitulos
+        .entry("livro-teste".to_string())
+        .or_default()
+        .insert("01".to_string(), 20);
+    fixacao.estado_local.respostas.insert(
+        "esta-instancia::01::hash".to_string(),
+        estado::RespostaSalva {
+            texto_usuario: "Resposta desta instância".to_string(),
+            verificada: true,
+            gabarito_revelado: false,
+        },
+    );
+
+    aquecer_app(&mut app, &ctx);
+    // Um frame extra garante que o estado mesclado não é regravado como se
+    // tivesse removido as chaves da outra instância.
+    executar_app(&mut app, &ctx, Vec::new());
+
+    let salvo = estado::carregar_estado(raiz);
+    assert_eq!(salvo.progresso_livros.get("livro-teste"), Some(&70));
+    assert_eq!(salvo.progresso_livros.get("outro-livro"), Some(&40));
+    assert_eq!(salvo.progresso_livros.get("novo-livro"), Some(&10));
+    assert_eq!(
+        salvo
+            .progresso_capitulos
+            .get("livro-teste")
+            .and_then(|capitulos| capitulos.get("01")),
+        Some(&80)
+    );
+    assert!(salvo.respostas.contains_key("outra-instancia::01::hash"));
+    assert!(salvo.respostas.contains_key("esta-instancia::01::hash"));
+    assert_eq!(
+        salvo.ultima_leitura.as_ref().map(|ultima| ultima.pagina_pdf),
+        Some(50),
+        "Fixação sem alteração local de última leitura deveria preservar a do disco"
+    );
+    assert_eq!(app.estado.progresso_livros.get("livro-teste"), Some(&70));
+    assert!(app.estado.respostas.contains_key("outra-instancia::01::hash"));
+}
+
+#[test]
+fn merge_no_estudio_preserva_respostas_e_progresso_do_disco() {
+    let dir = criar_raiz_com_livro();
+    let raiz = dir.path();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+    app.estado
+        .progresso_livros
+        .insert("livro-teste".to_string(), 20);
+
+    let mut disco = estado::carregar_estado(raiz);
+    disco.ultima_leitura = Some(estado::UltimaLeitura {
+        livro_slug: "livro-teste".to_string(),
+        capitulo_id: "02".to_string(),
+        capitulo_titulo: "Capítulo 2 — Meio".to_string(),
+        pagina_pdf: 50,
+    });
+    disco.progresso_livros.insert("livro-teste".to_string(), 70);
+    disco.progresso_livros.insert("outro-livro".to_string(), 40);
+    disco.respostas.insert(
+        "outra-instancia::02::hash".to_string(),
+        estado::RespostaSalva {
+            texto_usuario: "Resposta preservada".to_string(),
+            verificada: true,
+            gabarito_revelado: true,
+        },
+    );
+    estado::salvar_estado(raiz, &disco).expect("gravar estado do disco");
+
+    assert!(app.abrir_estudio("livro-teste", Some(1), Some(16)));
+    aquecer_app(&mut app, &ctx);
+
+    let salvo = estado::carregar_estado(raiz);
+    assert_eq!(salvo.progresso_livros.get("livro-teste"), Some(&70));
+    assert_eq!(salvo.progresso_livros.get("outro-livro"), Some(&40));
+    assert!(salvo.respostas.contains_key("outra-instancia::02::hash"));
+    assert_eq!(salvo.respostas["outra-instancia::02::hash"].texto_usuario, "Resposta preservada");
+    let ultima = salvo.ultima_leitura.expect("última leitura atualizada");
+    assert_eq!(ultima.livro_slug, "livro-teste");
+    assert_eq!(ultima.pagina_pdf, 16);
+}
+
+#[test]
+fn fixacao_com_pdf_ausente_mostra_estado_de_arquivo_ausente() {
+    let dir = criar_raiz_com_livro();
+    let raiz = dir.path();
+    fs::remove_file(raiz.join("livros/livro-teste.pdf")).expect("remover PDF do livro");
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+
+    assert!(app.abrir_fixacao("livro-teste", Some(1), None));
+    let fixacao = app.fixacao.as_ref().expect("Fixação aberta sem PDF");
+    assert_eq!(fixacao.pdf.total_paginas, 0);
+    assert_eq!(fixacao.pdf.pagina_atual, 0);
+    assert!(!fixacao.pdf.mostrar_destaque);
+    assert_eq!(fixacao.pdf.pagina_destaque_pdf, None);
+    assert_eq!(fixacao.pdf.titulo_pagina, "Arquivo do livro ausente");
+    assert_eq!(fixacao.pdf.folha_rodape, "PDF indisponivel");
+    assert_eq!(fixacao.pdf.paragrafos.len(), 1);
+    assert!(
+        fixacao.pdf.paragrafos[0].contains("Arquivo do livro não encontrado"),
+        "mensagem de erro do motor deveria aparecer: {:?}",
+        fixacao.pdf.paragrafos
+    );
+    assert!(fixacao.pdf.paragrafos_secundarios.is_empty());
+
+    aquecer_app(&mut app, &ctx);
+    let fixacao = app.fixacao.as_ref().expect("Fixação continua aberta");
+    assert_eq!(fixacao.pdf.total_paginas, 0);
+    assert_eq!(fixacao.pdf.pagina_atual, 0);
+    assert_eq!(fixacao.pdf.titulo_pagina, "Arquivo do livro ausente");
+}
+
+#[test]
+fn fixacao_abre_na_pagina_da_pergunta_ativa_e_limpa_destaque_para_pagina_explicita() {
+    let dir = criar_raiz_com_livro();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+
+    assert!(app.abrir_estudio("livro-teste", Some(1), Some(40)));
+    aquecer_app(&mut app, &ctx);
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 40);
+
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.abas[2].center());
+    assert_eq!(app.tela_atual, TelaAtual::Fixacao);
+    let fixacao = app.fixacao.as_ref().expect("Fixação aberta");
+    assert_eq!(
+        fixacao.pdf.pagina_atual, 20,
+        "Fixação deveria abrir na página da pergunta ativa (6 + offset 14)"
+    );
+    assert!(fixacao.pdf.mostrar_destaque);
+    assert_eq!(fixacao.pdf.pagina_destaque_pdf, Some(20));
+
+    assert!(app.abrir_fixacao("livro-teste", Some(1), Some(30)));
+    let fixacao = app.fixacao.as_ref().unwrap();
+    assert_eq!(fixacao.pdf.pagina_atual, 30);
+    assert!(
+        !fixacao.pdf.mostrar_destaque,
+        "página explícita diferente deveria limpar o destaque herdado"
+    );
+    assert_eq!(fixacao.pdf.pagina_destaque_pdf, None);
+
+    assert!(app.abrir_fixacao("livro-teste", Some(1), Some(20)));
+    let fixacao = app.fixacao.as_ref().unwrap();
+    assert_eq!(fixacao.pdf.pagina_atual, 20);
+    assert!(fixacao.pdf.mostrar_destaque);
+    assert_eq!(fixacao.pdf.pagina_destaque_pdf, Some(20));
+}
+
+#[test]
+fn faixa_retomar_escondida_quando_slug_da_ultima_leitura_nao_existe() {
+    let dir = criar_raiz_com_livro();
+    let raiz = dir.path();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut estado_salvo = estado::carregar_estado(raiz);
+    estado_salvo.ultima_leitura = Some(estado::UltimaLeitura {
+        livro_slug: "livro-excluido".to_string(),
+        capitulo_id: "01".to_string(),
+        capitulo_titulo: "Capítulo 1 — Excluído".to_string(),
+        pagina_pdf: 12,
+    });
+    estado::salvar_estado(raiz, &estado_salvo).expect("gravar última leitura inválida");
+
+    let mut app = AppLeitor::nova(raiz);
+    assert!(
+        app.biblioteca.retomar.is_none(),
+        "faixa Retomar não deveria existir para slug fora de resumos"
+    );
+    aquecer_app(&mut app, &ctx);
+    assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
+    assert!(app.biblioteca.retomar.is_none());
+
+    // Também não deve reaparecer após recarregar a biblioteca.
+    estado_salvo.ultima_leitura = Some(estado::UltimaLeitura {
+        livro_slug: "outro-excluido".to_string(),
+        capitulo_id: "02".to_string(),
+        capitulo_titulo: "Capítulo 2 — Outro".to_string(),
+        pagina_pdf: 30,
+    });
+    estado::salvar_estado(raiz, &estado_salvo).expect("gravar outra última leitura inválida");
+    app.recarregar_biblioteca();
+    assert!(app.biblioteca.retomar.is_none());
+
+    // Com um slug existente a faixa volta a aparecer.
+    estado_salvo.ultima_leitura = Some(estado::UltimaLeitura {
+        livro_slug: "livro-teste".to_string(),
+        capitulo_id: "01".to_string(),
+        capitulo_titulo: "Capítulo 1 — Base".to_string(),
+        pagina_pdf: 15,
+    });
+    estado::salvar_estado(raiz, &estado_salvo).expect("gravar última leitura válida");
+    app.recarregar_biblioteca();
+    assert!(app.biblioteca.retomar.is_some());
+}
+
+#[test]
+fn progresso_livros_atualiza_no_estudio_e_aparece_em_leitura() {
+    let dir = criar_raiz_com_livro();
+    let raiz = dir.path();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+
+    assert!(app.abrir_estudio("livro-teste", Some(1), Some(15)));
+    let salvo = estado::carregar_estado(raiz);
+    assert_eq!(
+        salvo.progresso_livros.get("livro-teste"),
+        Some(&18),
+        "15 de 80 páginas deveria gravar 18%"
+    );
+
+    aquecer_app(&mut app, &ctx);
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.proxima.center());
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 16);
+    let salvo = estado::carregar_estado(raiz);
+    assert_eq!(
+        salvo.progresso_livros.get("livro-teste"),
+        Some(&20),
+        "16 de 80 páginas deveria gravar 20%"
+    );
+
+    app.abrir_biblioteca();
+    assert_eq!(app.resumos.len(), 1);
+    assert_eq!(app.resumos[0].progresso_pct, 20);
+    app.biblioteca.filtro = FiltroBiblioteca::EmLeitura;
+    let visiveis = app.biblioteca.livros_visiveis();
+    assert_eq!(visiveis.len(), 1);
+    assert_eq!(visiveis[0].slug, "livro-teste");
+}
+
+#[test]
+fn ctrl_k_e_ignorado_enquanto_enviar_esta_carregando() {
+    let dir = criar_raiz_com_livro();
+    let raiz = dir.path();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+    app.abrir_enviar_novo();
+    app.enviar.as_mut().expect("tela Enviar").carregando = true;
+    aquecer_app(&mut app, &ctx);
+    assert_eq!(app.tela_atual, TelaAtual::Enviar);
+    assert!(app.enviar.as_ref().unwrap().carregando);
+
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    executar_app(&mut app, &ctx, vec![tecla(Key::K, ctrl)]);
+    assert_eq!(
+        app.tela_atual,
+        TelaAtual::Enviar,
+        "Ctrl+K não deveria abandonar a ingestão em andamento"
+    );
+    assert!(app.enviar.as_ref().unwrap().carregando);
+    assert!(!app.biblioteca.busca_focada);
+
+    app.enviar.as_mut().unwrap().carregando = false;
+    executar_app(&mut app, &ctx, vec![tecla(Key::K, ctrl)]);
+    assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
+    assert!(app.biblioteca.busca_focada);
 }

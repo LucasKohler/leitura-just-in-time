@@ -8,7 +8,7 @@ use crate::biblioteca::{self, ResumoLivro};
 use crate::estado::{self, EstadoLocal, UltimaLeitura};
 use crate::modelos::{CapituloMapa, FormatoLivro, Prioridade, RelatorioCapitulo};
 use crate::parsers::relatorio::parse_relatorio;
-use crate::pdf::{self, MotorPdf};
+use crate::pdf::{self, MotorPdf, OcorrenciaBusca, PaginaRenderizada};
 use crate::ui::telas::{
     AcaoBiblioteca, AcaoEnvio, AcaoEstudio, AcaoFixacao, AcaoMapa, AbaEstudio, TelaBiblioteca,
     TelaEnviar, TelaEstudio, TelaFixacao, TelaMapa,
@@ -61,11 +61,7 @@ pub fn resolver_raiz_aplicativo(cli_raiz: Option<&Path>) -> PathBuf {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|caminho| caminho.parent().map(Path::to_path_buf));
-    let env_raiz = std::env::var("LEITURA_JIT_ROOT")
-        .ok()
-        .or_else(|| std::env::var("LEITURA_JIT_RAIZ").ok())
-        .or_else(|| std::env::var("LEITURA_RAIZ").ok())
-        .or_else(|| std::env::var("LEITURA_JUST_IN_TIME_RAIZ").ok());
+    let env_raiz = std::env::var("LEITURA_JIT_ROOT").ok();
     biblioteca::resolver_raiz_biblioteca(cli_raiz, env_raiz.as_deref(), &cwd, exe_dir.as_deref())
 }
 
@@ -80,7 +76,9 @@ impl AppLeitor {
         let raiz = raiz.into();
         let estado = estado::carregar_estado(&raiz);
         let resumos = biblioteca::descobrir_livros(&raiz, &estado);
-        let biblioteca = TelaBiblioteca::de_resumos_com_estado(resumos.clone(), &estado);
+        let estado_biblioteca = estado_para_biblioteca(&estado, &resumos);
+        let biblioteca =
+            TelaBiblioteca::de_resumos_com_estado(resumos.clone(), &estado_biblioteca);
         Self {
             raiz,
             estado,
@@ -107,7 +105,9 @@ impl AppLeitor {
     pub fn recarregar_biblioteca(&mut self) {
         self.estado = estado::carregar_estado(&self.raiz);
         self.resumos = biblioteca::descobrir_livros(&self.raiz, &self.estado);
-        self.biblioteca = TelaBiblioteca::de_resumos_com_estado(self.resumos.clone(), &self.estado);
+        let estado_biblioteca = estado_para_biblioteca(&self.estado, &self.resumos);
+        self.biblioteca =
+            TelaBiblioteca::de_resumos_com_estado(self.resumos.clone(), &estado_biblioteca);
     }
 
     pub fn abrir_biblioteca(&mut self) {
@@ -311,11 +311,27 @@ impl AppLeitor {
             format!("{} — Fixação", tela.capitulo),
         ];
         if let Some(pagina) = pagina.filter(|pagina| *pagina > 0) {
+            if tela.pdf.pagina_destaque_pdf != Some(pagina) {
+                tela.pdf.mostrar_destaque = false;
+                tela.pdf.pagina_destaque_pdf = None;
+            }
             tela.pdf.pagina_atual = pagina;
         }
-        if let Ok(motor) = abrir_motor(&resumo, &self.raiz) {
-            let motor: Arc<dyn MotorPdf> = Arc::from(motor);
-            tela = tela.com_motor(motor);
+        match abrir_motor(&resumo, &self.raiz) {
+            Ok(motor) => {
+                let motor: Arc<dyn MotorPdf> = Arc::from(motor);
+                tela = tela.com_motor(motor);
+            }
+            Err(mensagem) => {
+                tela.pdf.total_paginas = 0;
+                tela.pdf.pagina_atual = 0;
+                tela.pdf.mostrar_destaque = false;
+                tela.pdf.pagina_destaque_pdf = None;
+                tela.pdf.titulo_pagina = "Arquivo do livro ausente".to_string();
+                tela.pdf.paragrafos = vec![mensagem];
+                tela.pdf.paragrafos_secundarios = Vec::new();
+                tela.pdf.folha_rodape = "PDF indisponivel".to_string();
+            }
         }
         self.fixacao = Some(tela);
         self.tela_atual = TelaAtual::Fixacao;
@@ -382,48 +398,109 @@ impl AppLeitor {
             });
             pelo_estado || pelo_evento
         });
-        if ctrl_k && self.tela_atual != TelaAtual::Biblioteca {
+        if !ctrl_k {
+            return;
+        }
+        if self.tela_atual == TelaAtual::Enviar
+            && self
+                .enviar
+                .as_ref()
+                .is_some_and(|enviar| enviar.carregando)
+        {
+            return;
+        }
+        if self.tela_atual != TelaAtual::Biblioteca {
             self.abrir_biblioteca();
             self.biblioteca.busca_focada = true;
             self.biblioteca.busca.clear();
         }
     }
 
+    fn persistir_ultima_leitura(&mut self, nova: UltimaLeitura) {
+        self.persistir_ultima_leitura_e_progresso(nova, None);
+    }
+
+    fn persistir_ultima_leitura_e_progresso(
+        &mut self,
+        nova: UltimaLeitura,
+        progresso: Option<(String, u8)>,
+    ) {
+        let mudou_ultima = self.estado.ultima_leitura.as_ref() != Some(&nova);
+        let precisa_progresso = progresso.as_ref().is_some_and(|(slug, valor)| {
+            *valor > self.estado.progresso_livros.get(slug).copied().unwrap_or(0)
+        });
+        if !mudou_ultima && !precisa_progresso {
+            return;
+        }
+        let base = self.estado.clone();
+        let mut local = base.clone();
+        if mudou_ultima {
+            local.ultima_leitura = Some(nova);
+        }
+        if let Some((slug, valor)) = progresso {
+            let atual = local.progresso_livros.get(&slug).copied().unwrap_or(0);
+            local.progresso_livros.insert(slug, atual.max(valor));
+        }
+        let disco = estado::carregar_estado(&self.raiz);
+        let mesclado = mesclar_estado_local(&base, &local, disco);
+        if estado::salvar_estado(&self.raiz, &mesclado).is_ok() {
+            self.estado = mesclado;
+        }
+    }
+
     fn sincronizar_ultima_leitura_estudio(&mut self) {
-        let Some(estudio) = self.estudio.as_ref() else {
-            return;
+        let (slug, numero, pagina, capitulo_titulo, progresso) = {
+            let Some(estudio) = self.estudio.as_ref() else {
+                return;
+            };
+            let Some(slug) = self.slug_estudio.clone() else {
+                return;
+            };
+            let Some(numero) = self.numero_estudio else {
+                return;
+            };
+            let pagina = estudio.pagina_atual.max(1) as u32;
+            let total = estudio.total_paginas.max(1) as u64;
+            let progresso = (((pagina as u64) * 100) / total).clamp(1, 100) as u8;
+            let capitulo_titulo = if !estudio.capitulo.trim().is_empty() {
+                estudio.capitulo.trim().to_string()
+            } else {
+                format!("Capítulo {numero}")
+            };
+            (slug, numero, pagina, capitulo_titulo, progresso)
         };
-        let Some(slug) = self.slug_estudio.clone() else {
-            return;
-        };
-        let Some(numero) = self.numero_estudio else {
-            return;
-        };
-        let pagina = estudio.pagina_atual.max(1) as u32;
-        let capitulo_titulo = if !estudio.capitulo.trim().is_empty() {
-            estudio.capitulo.trim().to_string()
-        } else {
-            format!("Capítulo {numero}")
-        };
+        let slug_progresso = slug.clone();
         let nova = UltimaLeitura {
             livro_slug: slug,
             capitulo_id: format!("{numero:02}"),
             capitulo_titulo,
             pagina_pdf: pagina,
         };
-        if self.estado.ultima_leitura.as_ref() != Some(&nova) {
-            self.estado.ultima_leitura = Some(nova);
-            let _ = estado::salvar_estado(&self.raiz, &self.estado);
-        }
+        self.persistir_ultima_leitura_e_progresso(
+            nova,
+            Some((slug_progresso, progresso)),
+        );
     }
 
     fn sincronizar_estado_fixacao(&mut self) {
-        let Some(fixacao) = self.fixacao.as_ref() else {
+        let Some(local) = self
+            .fixacao
+            .as_ref()
+            .map(|fixacao| fixacao.estado_local.clone())
+        else {
             return;
         };
-        if fixacao.estado_local != self.estado {
-            self.estado = fixacao.estado_local.clone();
-            let _ = estado::salvar_estado(&self.raiz, &self.estado);
+        if local == self.estado {
+            return;
+        }
+        let base = self.estado.clone();
+        let disco = estado::carregar_estado(&self.raiz);
+        let mesclado = mesclar_estado_local(&base, &local, disco);
+        if estado::salvar_estado(&self.raiz, &mesclado).is_ok() {
+            self.estado = mesclado.clone();
+            if let Some(fixacao) = self.fixacao.as_mut() {
+                fixacao.estado_local = mesclado;
+            }
         }
     }
 
@@ -483,11 +560,11 @@ impl AppLeitor {
         acao: AcaoEstudio,
         slug: &str,
         numero: u32,
-        pagina: u32,
+        _pagina: u32,
     ) {
         match acao {
             AcaoEstudio::PraticarFixacao | AcaoEstudio::IrParaFixacao => {
-                self.abrir_fixacao(slug, Some(numero), Some(pagina));
+                self.abrir_fixacao(slug, Some(numero), None);
             }
             AcaoEstudio::TrocarAba(aba) => match aba {
                 AbaEstudio::Mapa => {
@@ -499,7 +576,7 @@ impl AppLeitor {
                     self.tela_atual = TelaAtual::Estudio;
                 }
                 AbaEstudio::Fixacao => {
-                    self.abrir_fixacao(slug, Some(numero), Some(pagina));
+                    self.abrir_fixacao(slug, Some(numero), None);
                 }
             },
             AcaoEstudio::SelecionarCapitulo(indice) => {
@@ -517,10 +594,10 @@ impl AppLeitor {
                 self.abrir_estudio(slug, Some(capitulo.numero), pagina_capitulo);
             }
             AcaoEstudio::SincronizarCitacao { pagina_pdf, .. } => {
-                if let Some(ultima) = self.estado.ultima_leitura.as_mut() {
-                    if ultima.livro_slug == slug && pagina_pdf > 0 {
-                        ultima.pagina_pdf = pagina_pdf;
-                        let _ = estado::salvar_estado(&self.raiz, &self.estado);
+                if let Some(mut nova) = self.estado.ultima_leitura.clone() {
+                    if nova.livro_slug == slug && pagina_pdf > 0 {
+                        nova.pagina_pdf = pagina_pdf;
+                        self.persistir_ultima_leitura(nova);
                     }
                 }
             }
@@ -987,6 +1064,92 @@ fn pagina_inicio_capitulo(resumo: &ResumoLivro, numero: u32) -> Option<u32> {
     Some((capitulo.paginas_inicio as i64 + offset).max(1) as u32)
 }
 
+fn estado_para_biblioteca(estado: &EstadoLocal, resumos: &[ResumoLivro]) -> EstadoLocal {
+    let mut sanitizado = estado.clone();
+    let existe = sanitizado.ultima_leitura.as_ref().is_some_and(|ultima| {
+        resumos
+            .iter()
+            .any(|resumo| resumo.slug == ultima.livro_slug)
+    });
+    if !existe {
+        sanitizado.ultima_leitura = None;
+    }
+    sanitizado
+}
+
+fn mesclar_estado_local(
+    base: &EstadoLocal,
+    local: &EstadoLocal,
+    mut disco: EstadoLocal,
+) -> EstadoLocal {
+    if local.ultima_leitura != base.ultima_leitura {
+        disco.ultima_leitura = local.ultima_leitura.clone();
+    }
+    for (slug, valor) in &local.progresso_livros {
+        match disco.progresso_livros.get_mut(slug) {
+            Some(atual) => *atual = (*atual).max(*valor),
+            None => {
+                disco.progresso_livros.insert(slug.clone(), *valor);
+            }
+        }
+    }
+    for (livro, capitulos) in &local.progresso_capitulos {
+        let destino = disco.progresso_capitulos.entry(livro.clone()).or_default();
+        for (capitulo, valor) in capitulos {
+            match destino.get_mut(capitulo) {
+                Some(atual) => *atual = (*atual).max(*valor),
+                None => {
+                    destino.insert(capitulo.clone(), *valor);
+                }
+            }
+        }
+    }
+    for (chave, valor_base) in &base.respostas {
+        match local.respostas.get(chave) {
+            Some(valor_local) if valor_local != valor_base => {
+                disco.respostas.insert(chave.clone(), valor_local.clone());
+            }
+            None => {
+                disco.respostas.remove(chave);
+            }
+            _ => {}
+        }
+    }
+    for (chave, valor_local) in &local.respostas {
+        if !base.respostas.contains_key(chave) {
+            disco.respostas.insert(chave.clone(), valor_local.clone());
+        }
+    }
+    disco
+}
+
+struct MotorEpubTexto(pdf::epub::LeitorEpub);
+
+impl MotorPdf for MotorEpubTexto {
+    fn total_paginas(&self) -> usize {
+        self.0.total_paginas()
+    }
+
+    fn modo_fallback(&self) -> bool {
+        true
+    }
+
+    fn renderizar_pagina(
+        &self,
+        pagina_1based: usize,
+        escala: f32,
+        termo_destaque: Option<&str>,
+    ) -> Result<PaginaRenderizada, String> {
+        let mut pagina = self.0.renderizar_pagina(pagina_1based, escala, termo_destaque)?;
+        pagina.modo_fallback = true;
+        Ok(pagina)
+    }
+
+    fn buscar_texto(&self, consulta: &str) -> Vec<OcorrenciaBusca> {
+        self.0.buscar_texto(consulta)
+    }
+}
+
 fn abrir_motor(resumo: &ResumoLivro, raiz: &Path) -> Result<Box<dyn MotorPdf>, String> {
     let Some(caminho) = resumo.arquivo_origem.as_ref() else {
         return Err("Arquivo do livro não encontrado no disco.".to_string());
@@ -1009,7 +1172,7 @@ fn abrir_motor(resumo: &ResumoLivro, raiz: &Path) -> Result<Box<dyn MotorPdf>, S
         }
         FormatoLivro::Epub => {
             let leitor = pdf::epub::LeitorEpub::abrir(caminho)?;
-            Ok(Box::new(leitor))
+            Ok(Box::new(MotorEpubTexto(leitor)))
         }
     }
 }

@@ -50,45 +50,51 @@ fn validar_captura_1440x900(caminho: &Path) {
     );
 }
 
+fn capturar_e_publicar(
+    dir: &Path,
+    nome: &str,
+    mut desenhar: impl FnMut(&egui::Context),
+) {
+    let temporario = dir.join(format!(
+        ".tmp-consolidado-{}-{}",
+        std::process::id(),
+        nome
+    ));
+    let destino = dir.join(nome);
+    let _ = fs::remove_file(&temporario);
+    captura::capturar_1440x900(&temporario, |ctx| desenhar(ctx))
+        .unwrap_or_else(|erro| panic!("captura {nome}: {erro}"));
+    validar_captura_1440x900(&temporario);
+    if fs::rename(&temporario, &destino).is_err() {
+        if destino.exists() {
+            let _ = fs::remove_file(&destino);
+        }
+        fs::copy(&temporario, &destino)
+            .unwrap_or_else(|erro| panic!("publicar captura {nome}: {erro}"));
+        fs::remove_file(&temporario)
+            .unwrap_or_else(|erro| panic!("remover temporário {nome}: {erro}"));
+    }
+}
+
 #[test]
 fn capturas_das_cinco_telas_1440x900_sao_geradas_e_validas() {
     let dir = PathBuf::from(".capturas");
     fs::create_dir_all(&dir).expect("criar pasta de capturas");
 
     let mut biblioteca = TelaBiblioteca::da_fixture();
-    let caminho = dir.join("01-biblioteca.png");
-    let _ = fs::remove_file(&caminho);
-    captura::capturar_1440x900(&caminho, |ctx| biblioteca.mostrar(ctx))
-        .expect("captura 01-biblioteca");
-    validar_captura_1440x900(&caminho);
+    capturar_e_publicar(&dir, "01-biblioteca.png", |ctx| biblioteca.mostrar(ctx));
 
     let mut mapa = TelaMapa::da_fixture();
-    let caminho = dir.join("02-mapa-livro.png");
-    let _ = fs::remove_file(&caminho);
-    captura::capturar_1440x900(&caminho, |ctx| mapa.mostrar(ctx))
-        .expect("captura 02-mapa-livro");
-    validar_captura_1440x900(&caminho);
+    capturar_e_publicar(&dir, "02-mapa-livro.png", |ctx| mapa.mostrar(ctx));
 
     let mut estudio = TelaEstudio::da_fixture();
-    let caminho = dir.join("03-estudio-pdf.png");
-    let _ = fs::remove_file(&caminho);
-    captura::capturar_1440x900(&caminho, |ctx| estudio.mostrar(ctx))
-        .expect("captura 03-estudio-pdf");
-    validar_captura_1440x900(&caminho);
+    capturar_e_publicar(&dir, "03-estudio-pdf.png", |ctx| estudio.mostrar(ctx));
 
     let mut fixacao = TelaFixacao::da_fixture();
-    let caminho = dir.join("04-fixacao-pdf.png");
-    let _ = fs::remove_file(&caminho);
-    captura::capturar_1440x900(&caminho, |ctx| fixacao.mostrar(ctx))
-        .expect("captura 04-fixacao-pdf");
-    validar_captura_1440x900(&caminho);
+    capturar_e_publicar(&dir, "04-fixacao-pdf.png", |ctx| fixacao.mostrar(ctx));
 
     let mut enviar = TelaEnviar::da_fixture();
-    let caminho = dir.join("05-enviar-livro.png");
-    let _ = fs::remove_file(&caminho);
-    captura::capturar_1440x900(&caminho, |ctx| enviar.mostrar(ctx))
-        .expect("captura 05-enviar-livro");
-    validar_captura_1440x900(&caminho);
+    capturar_e_publicar(&dir, "05-enviar-livro.png", |ctx| enviar.mostrar(ctx));
 }
 
 #[test]
