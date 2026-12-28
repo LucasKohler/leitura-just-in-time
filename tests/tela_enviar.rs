@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use egui::{Color32, Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use leitura_just_in_time::captura;
+use leitura_just_in_time::ingestao::ResultadoIngestao;
 use leitura_just_in_time::modelos::PerfilCompressao;
 use leitura_just_in_time::ui::fixtures;
 use leitura_just_in_time::ui::telas::enviar::{self, CampoFormulario, FormatoEnvio, TelaEnviar};
@@ -77,6 +78,27 @@ fn clicar(tela: &mut TelaEnviar, ctx: &egui::Context, pos: Pos2) {
             ],
         );
     }
+}
+
+fn aguardar_ingestao(
+    tela: &mut TelaEnviar,
+    ctx: &egui::Context,
+) -> Result<ResultadoIngestao, String> {
+    let inicio = std::time::Instant::now();
+    while tela.carregando {
+        if inicio.elapsed() > std::time::Duration::from_secs(10) {
+            panic!("ingestão assíncrona não concluiu a tempo");
+        }
+        let _ = executar(tela, ctx, Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    if let Some(resultado) = tela.ultima_ingestao.clone() {
+        return Ok(resultado);
+    }
+    if let Some(erro) = tela.erro_ingestao.clone() {
+        return Err(erro);
+    }
+    panic!("ingestão assíncrona terminou sem resultado nem erro");
 }
 
 fn criar_pdf(caminho: &Path, paginas: &[&str]) -> Vec<u8> {
@@ -273,7 +295,7 @@ fn selecao_e_drop_de_arquivo_pdf_e_epub() {
     let pdf = dir.path().join("manual.pdf");
     let epub = dir.path().join("guia.epub");
     criar_pdf(&pdf, &["Página única"]);
-    fs::write(&epub, b"epub de teste").unwrap();
+    criar_epub(&epub);
 
     let ctx = egui::Context::default();
     ctx.set_pixels_per_point(1.0);
@@ -321,7 +343,7 @@ fn selecao_e_drop_de_arquivo_pdf_e_epub() {
 fn epub_desabilita_offset_e_mostra_aviso_claro() {
     let dir = tempfile::tempdir().expect("tempdir");
     let epub = dir.path().join("guia.epub");
-    fs::write(&epub, b"epub de teste").unwrap();
+    criar_epub(&epub);
 
     let ctx = egui::Context::default();
     ctx.set_pixels_per_point(1.0);
@@ -349,6 +371,11 @@ fn epub_desabilita_offset_e_mostra_aviso_claro() {
     );
     let _ = executar(&mut tela, &ctx, vec![Event::Text("99".to_string())]);
     assert_eq!(tela.offset, "14", "offset não deve mudar com EPUB selecionado");
+    let _ = executar(&mut tela, &ctx, vec![Event::Paste("77".to_string())]);
+    assert_eq!(
+        tela.offset, "14",
+        "colar no offset não deve mudar com EPUB selecionado"
+    );
 }
 
 #[test]
@@ -466,8 +493,9 @@ fn livro_preexistente_em_livros_sem_mapa_preserva_original_e_gera_relatorios() {
         "modo pré-existente deveria explicar que o arquivo será preservado"
     );
 
-    let resultado = tela
-        .submeter()
+    tela.submeter()
+        .expect("iniciar ingestão sobre livro pré-existente sem mapa");
+    let resultado = aguardar_ingestao(&mut tela, &ctx)
         .expect("ingestão sobre livro pré-existente sem mapa");
     assert_eq!(resultado.slug, "guia-existente");
     assert_eq!(resultado.caminho_livro, caminho);
@@ -533,6 +561,8 @@ fn submissao_pela_ui_aciona_ingestao_atomica_e_cria_objetivo_e_mapa() {
 
     let geo = tela.geometria();
     clicar(&mut tela, &ctx, geo.botao_gerar.center());
+    let resultado_aguardado = aguardar_ingestao(&mut tela, &ctx)
+        .expect("ingestão assíncrona disparada pelo clique");
 
     let objetivo = dir
         .path()
@@ -562,6 +592,7 @@ fn submissao_pela_ui_aciona_ingestao_atomica_e_cria_objetivo_e_mapa() {
         .as_ref()
         .expect("resultado da ingestão registrado");
     assert_eq!(resultado.slug, "arquitetura-moderna");
+    assert_eq!(resultado_aguardado.slug, "arquitetura-moderna");
     assert!(resultado.caminho_objetivo.is_file());
     assert!(resultado.caminho_mapa.is_file());
 }
@@ -571,13 +602,16 @@ fn submissao_de_epub_ignora_offset_desabilitado() {
     let dir = tempfile::tempdir().expect("tempdir");
     let origem = dir.path().join("entrada").join("guia-epub.epub");
     criar_epub(&origem);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
     let mut tela = TelaEnviar::nova(dir.path());
     tela.selecionar_arquivo(&origem);
     tela.objetivo = "Estudar capítulos do EPUB.".to_string();
     tela.offset = "999".to_string();
     assert!(tela.offset_desabilitado());
 
-    let resultado = tela.submeter().expect("ingestão de EPUB");
+    tela.submeter().expect("iniciar ingestão de EPUB");
+    let resultado = aguardar_ingestao(&mut tela, &ctx).expect("ingestão de EPUB");
     assert_eq!(resultado.slug, "guia-epub");
     assert!(resultado.caminho_mapa.is_file());
     let md_mapa = fs::read_to_string(&resultado.caminho_mapa).unwrap();
@@ -608,7 +642,8 @@ fn falha_de_ingestao_exibe_erro_inline_e_preserva_arquivos_existentes() {
     let mut tela = TelaEnviar::nova(dir.path());
     tela.selecionar_arquivo(&origem);
     tela.objetivo = "Tentar duplicar.".to_string();
-    let erro = tela.submeter().expect_err("slug duplicado deve falhar");
+    tela.submeter().expect("iniciar ingestão duplicada");
+    let erro = aguardar_ingestao(&mut tela, &ctx).expect_err("slug duplicado deve falhar");
     assert!(erro.contains("já existe um livro com o slug"), "{erro}");
     assert!(tela.erro_ingestao.is_some());
     assert!(!tela.tentou_submeter || tela.erro_ingestao.is_some());
@@ -621,6 +656,256 @@ fn falha_de_ingestao_exibe_erro_inline_e_preserva_arquivos_existentes() {
     assert_eq!(fs::read_to_string(&marcador).unwrap(), "original");
     assert!(!dir.path().join("livros").join("duplicado.pdf").exists());
     assert!(tela.ultima_ingestao.is_none());
+}
+
+#[test]
+fn livro_preexistente_com_maiusculas_normaliza_slug_e_nao_autocolide() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let caminho = dir.path().join("livros").join("Guia.PDF");
+    let bytes_originais = criar_pdf(&caminho, &["Conteúdo original"]);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+
+    let mut tela = TelaEnviar::nova(dir.path());
+    tela.selecionar_arquivo(&caminho);
+    let arquivo = tela.arquivo.as_ref().expect("arquivo selecionado");
+    assert_eq!(arquivo.formato, Some(FormatoEnvio::Pdf));
+    assert_eq!(arquivo.slug_existente.as_deref(), Some("guia"));
+    assert!(tela.modo_preexistente());
+    assert!(
+        tela.erro_arquivo.is_none(),
+        "o próprio arquivo existente não pode ser tratado como colisão: {:?}",
+        tela.erro_arquivo
+    );
+    tela.objetivo = "Estudar o guia existente.".to_string();
+
+    let textos = aquecer(&mut tela, &ctx);
+    assert!(textos.join(" ").contains("preservado"));
+
+    tela.submeter().expect("iniciar ingestão do pré-existente");
+    let resultado = aguardar_ingestao(&mut tela, &ctx).expect("ingestão do pré-existente");
+    assert_eq!(resultado.slug, "guia");
+    assert_eq!(
+        fs::read(&caminho).unwrap(),
+        bytes_originais,
+        "o arquivo original em livros/ deve permanecer intacto"
+    );
+    assert!(dir
+        .path()
+        .join("relatorios")
+        .join("guia")
+        .join("objetivo.md")
+        .is_file());
+    assert!(dir
+        .path()
+        .join("relatorios")
+        .join("guia")
+        .join("00-mapa.md")
+        .is_file());
+}
+
+#[test]
+fn colisao_de_slug_com_outra_extensao_em_livros_bloqueia_envio() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let origem = dir.path().join("entrada").join("guia.epub");
+    criar_epub(&origem);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEnviar::nova(dir.path());
+
+    tela.selecionar_arquivo(&origem);
+    assert!(tela.erro_arquivo.is_none());
+
+    let existente = dir.path().join("livros").join("GuiA.pdf");
+    let bytes_existente = criar_pdf(&existente, &["Livro existente em PDF"]);
+    tela.objetivo = "Ler o guia em EPUB.".to_string();
+    assert!(
+        !tela.pode_gerar_mapa(),
+        "a colisão com outra extensão deve bloquear a submissão"
+    );
+
+    let erro = tela
+        .submeter()
+        .expect_err("colisão de slug com extensão diferente deve falhar");
+    assert!(
+        erro.contains("mesmo slug") && erro.contains("extensão diferente"),
+        "{erro}"
+    );
+    assert!(tela
+        .erro_arquivo
+        .as_deref()
+        .unwrap_or_default()
+        .contains("extensão diferente"));
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    assert!(textos.join(" ").contains("extensão diferente"));
+
+    tela.selecionar_arquivo(&origem);
+    assert!(
+        tela.erro_arquivo
+            .as_deref()
+            .unwrap_or_default()
+            .contains("extensão diferente"),
+        "a seleção também deve exibir a colisão inline"
+    );
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    assert!(
+        textos.join(" ").contains("extensão diferente"),
+        "a colisão deve aparecer inline já na seleção"
+    );
+    assert_eq!(fs::read(&existente).unwrap(), bytes_existente);
+    assert!(!dir.path().join("livros").join("guia.epub").exists());
+    assert!(!dir.path().join("relatorios").join("guia").exists());
+}
+
+#[test]
+fn rejeita_pdf_e_epub_invalidos_com_erro_inline() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let falso_pdf = dir.path().join("falso.pdf");
+    fs::write(&falso_pdf, b"isto nao e um pdf").unwrap();
+    let pdf_corrompido = dir.path().join("corrompido.pdf");
+    fs::write(&pdf_corrompido, b"%PDF-1.4\nlixo sem xref").unwrap();
+    let falso_epub = dir.path().join("falso.epub");
+    fs::write(&falso_epub, b"isto nao e um epub").unwrap();
+    let zip_sem_container = dir.path().join("vazio.epub");
+    {
+        let arquivo = fs::File::create(&zip_sem_container).unwrap();
+        let mut zip = zip::ZipWriter::new(arquivo);
+        let opcoes = zip::write::SimpleFileOptions::default();
+        zip.start_file("outro.txt", opcoes).unwrap();
+        zip.write_all(b"conteudo").unwrap();
+        zip.finish().unwrap();
+    }
+
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEnviar::nova(dir.path());
+    tela.objetivo = "Ler algo.".to_string();
+
+    for caminho in [&falso_pdf, &pdf_corrompido] {
+        tela.selecionar_arquivo(caminho);
+        assert!(
+            tela.erro_arquivo
+                .as_deref()
+                .unwrap_or_default()
+                .contains("PDF inválido"),
+            "PDF inválido deveria falhar na seleção: {:?}",
+            tela.erro_arquivo
+        );
+        assert!(!tela.pode_gerar_mapa());
+        let textos = executar(&mut tela, &ctx, Vec::new());
+        assert!(
+            textos.join(" ").contains("PDF inválido"),
+            "PDF inválido deveria aparecer inline na seleção"
+        );
+        let erro = tela.submeter().expect_err("PDF inválido deve falhar");
+        assert!(erro.contains("PDF inválido"), "{erro}");
+        let textos = executar(&mut tela, &ctx, Vec::new());
+        assert!(textos.join(" ").contains("PDF inválido"));
+    }
+
+    for caminho in [&falso_epub, &zip_sem_container] {
+        tela.selecionar_arquivo(caminho);
+        assert!(
+            tela.erro_arquivo
+                .as_deref()
+                .unwrap_or_default()
+                .contains("EPUB inválido"),
+            "EPUB inválido deveria falhar na seleção: {:?}",
+            tela.erro_arquivo
+        );
+        assert!(!tela.pode_gerar_mapa());
+        let textos = executar(&mut tela, &ctx, Vec::new());
+        assert!(
+            textos.join(" ").contains("EPUB inválido"),
+            "EPUB inválido deveria aparecer inline na seleção"
+        );
+        let erro = tela.submeter().expect_err("EPUB inválido deve falhar");
+        assert!(erro.contains("EPUB inválido"), "{erro}");
+        let textos = executar(&mut tela, &ctx, Vec::new());
+        assert!(textos.join(" ").contains("EPUB inválido"));
+    }
+    assert!(!dir.path().join("livros").exists());
+    assert!(!dir.path().join("relatorios").exists());
+}
+
+#[test]
+fn submissao_assincrona_mostra_preparando_e_coleta_resultado() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let origem = dir.path().join("entrada").join("assincrono.pdf");
+    criar_pdf(&origem, &["Página assíncrona"]);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEnviar::nova(dir.path());
+    tela.selecionar_arquivo(&origem);
+    tela.objetivo = "Aguardar a ingestão assíncrona.".to_string();
+    let _ = aquecer(&mut tela, &ctx);
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.botao_gerar.center());
+    assert!(
+        tela.carregando,
+        "o clique deve deixar a ingestão pendente em background"
+    );
+    assert!(!tela.pode_gerar_mapa());
+    assert!(tela.ultima_ingestao.is_none());
+
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    let unido = textos.join(" ");
+    assert!(
+        unido.contains(fixtures::envio_livro().estado_carregando),
+        "o botão deveria exibir o estado de carregamento: {unido}"
+    );
+
+    let resultado = aguardar_ingestao(&mut tela, &ctx).expect("resultado assíncrono");
+    assert_eq!(resultado.slug, "assincrono");
+    assert!(resultado.caminho_objetivo.is_file());
+    assert!(resultado.caminho_mapa.is_file());
+    assert_eq!(
+        tela.ultima_ingestao.as_ref().map(|resultado| resultado.slug.as_str()),
+        Some("assincrono")
+    );
+    assert!(tela.pode_gerar_mapa());
+}
+
+#[test]
+fn paste_nos_campos_e_offset_i32_min_rejeitado() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let origem = dir.path().join("entrada").join("colagem.pdf");
+    criar_pdf(&origem, &["Página colada"]);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEnviar::nova(dir.path());
+    tela.selecionar_arquivo(&origem);
+    let _ = aquecer(&mut tela, &ctx);
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.textarea_objetivo.center());
+    assert_eq!(tela.campo_focado, Some(CampoFormulario::Objetivo));
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![Event::Paste("Objetivo colado.".to_string())],
+    );
+    assert_eq!(tela.objetivo, "Objetivo colado.");
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.campo_offset.center());
+    assert_eq!(tela.campo_focado, Some(CampoFormulario::Offset));
+    let _ = executar(&mut tela, &ctx, vec![Event::Paste("42".to_string())]);
+    assert_eq!(tela.offset, "42");
+    assert!(tela.pode_gerar_mapa());
+
+    tela.offset = "-2147483648".to_string();
+    assert!(!tela.pode_gerar_mapa());
+    let erro = tela
+        .submeter()
+        .expect_err("i32::MIN deve ser rejeitado no offset");
+    assert!(erro.contains("número inteiro"), "{erro}");
+    assert!(tela.erro_offset.is_some());
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    assert!(textos.join(" ").contains("número inteiro"));
+    assert!(!dir.path().join("livros").exists());
+    assert!(!dir.path().join("relatorios").exists());
 }
 
 #[test]

@@ -1,5 +1,7 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use egui::{
     Align2, Color32, Context, Event, FontId, Id, Key, Painter, PointerButton, Pos2, Rect, Sense,
@@ -31,11 +33,17 @@ pub const LARGURA_BUSCA: f32 = 320.0;
 pub const MSG_ARQUIVO_AUSENTE: &str = "Selecione um arquivo PDF ou EPUB para gerar o mapa.";
 pub const MSG_FORMATO_INVALIDO: &str =
     "Formato não suportado. Escolha um arquivo .pdf ou .epub.";
+pub const MSG_PDF_INVALIDO: &str =
+    "Arquivo PDF inválido ou corrompido. Selecione um PDF válido.";
+pub const MSG_EPUB_INVALIDO: &str =
+    "Arquivo EPUB inválido ou corrompido. Selecione um EPUB válido.";
 pub const MSG_ARQUIVO_NAO_ENCONTRADO: &str = "Arquivo não encontrado no disco.";
 pub const MSG_OBJETIVO_VAZIO: &str =
     "Informe o objetivo de leitura antes de gerar o mapa.";
 pub const MSG_OFFSET_INVALIDO: &str =
     "Informe um número inteiro para o offset (ex.: 14) ou deixe em branco.";
+pub const MSG_INGESTAO_INTERROMPIDA: &str =
+    "A ingestão foi interrompida antes de concluir. Tente novamente.";
 pub const MSG_PREEXISTENTE: &str =
     "Arquivo existente em livros/ será preservado; apenas os relatórios serão criados.";
 
@@ -148,6 +156,9 @@ pub struct TelaEnviar {
     pub ultima_ingestao: Option<ResultadoIngestao>,
     pub campo_focado: Option<CampoFormulario>,
     seletor_arquivo: Option<Box<dyn FnMut() -> Option<PathBuf>>>,
+    recebimento_ingestao: Option<Receiver<Result<ResultadoIngestao, String>>>,
+    ingestao_iniciada_neste_frame: bool,
+    validacao_conteudo: Option<(PathBuf, Option<String>)>,
 }
 
 impl std::fmt::Debug for TelaEnviar {
@@ -204,6 +215,9 @@ impl TelaEnviar {
             ultima_ingestao: None,
             campo_focado: None,
             seletor_arquivo: None,
+            recebimento_ingestao: None,
+            ingestao_iniciada_neste_frame: false,
+            validacao_conteudo: None,
         }
     }
 
@@ -224,6 +238,9 @@ impl TelaEnviar {
             ultima_ingestao: None,
             campo_focado: None,
             seletor_arquivo: None,
+            recebimento_ingestao: None,
+            ingestao_iniciada_neste_frame: false,
+            validacao_conteudo: None,
         }
     }
 
@@ -246,20 +263,30 @@ impl TelaEnviar {
         let tamanho_label = fs::metadata(&caminho)
             .map(|metadados| formatar_tamanho(metadados.len()))
             .unwrap_or_else(|_| "0 B".to_string());
-        let paginas_label = match formato {
-            Some(FormatoEnvio::Pdf) => contar_paginas_pdf(&caminho).map(|paginas| {
+        let paginas_label = if formato == Some(FormatoEnvio::Pdf) && caminho.is_file() {
+            inspecionar_pdf(&caminho).ok().map(|paginas| {
                 if paginas == 1 {
                     "1 página".to_string()
                 } else {
                     format!("{paginas} páginas")
                 }
-            }),
-            _ => None,
+            })
+        } else {
+            None
+        };
+        let erro_conteudo = if caminho.is_file() {
+            match formato {
+                Some(FormatoEnvio::Pdf) => inspecionar_pdf(&caminho).err(),
+                Some(FormatoEnvio::Epub) => validar_epub(&caminho).err(),
+                None => None,
+            }
+        } else {
+            None
         };
         let slug_existente = detectar_slug_existente(&self.raiz, &caminho);
 
         self.arquivo = Some(ArquivoSelecionado {
-            caminho: Some(caminho),
+            caminho: Some(caminho.clone()),
             nome,
             tamanho_label,
             paginas_label,
@@ -267,9 +294,12 @@ impl TelaEnviar {
             slug_existente,
             exibicao_fixture: false,
         });
+        self.validacao_conteudo = Some((caminho, erro_conteudo));
         self.erro_ingestao = None;
         if self.tentou_submeter {
             self.recalcular_erros_campos();
+        } else {
+            self.erro_arquivo = self.erro_arquivo_atual();
         }
     }
 
@@ -291,23 +321,83 @@ impl TelaEnviar {
         !self.carregando && self.explicacao_bloqueio().is_none()
     }
 
-    fn explicacao_bloqueio(&self) -> Option<&'static str> {
+    fn erro_arquivo_atual(&self) -> Option<String> {
         match &self.arquivo {
-            None => Some(MSG_ARQUIVO_AUSENTE),
-            Some(arquivo) if arquivo.formato.is_none() => Some(MSG_FORMATO_INVALIDO),
-            Some(arquivo)
-                if !arquivo.exibicao_fixture
-                    && arquivo
-                        .caminho
-                        .as_ref()
-                        .map_or(true, |caminho| !caminho.is_file()) =>
-            {
-                Some(MSG_ARQUIVO_NAO_ENCONTRADO)
-            }
-            Some(_) if self.objetivo.trim().is_empty() => Some(MSG_OBJETIVO_VAZIO),
-            Some(_) if !self.offset_valido() => Some(MSG_OFFSET_INVALIDO),
-            Some(_) => None,
+            None => Some(MSG_ARQUIVO_AUSENTE.to_string()),
+            Some(arquivo) => self.erro_arquivo_para(arquivo),
         }
+    }
+
+    fn erro_arquivo_para(&self, arquivo: &ArquivoSelecionado) -> Option<String> {
+        if arquivo.exibicao_fixture {
+            return None;
+        }
+        let Some(formato) = arquivo.formato else {
+            return Some(MSG_FORMATO_INVALIDO.to_string());
+        };
+        let Some(caminho) = arquivo.caminho.as_deref() else {
+            return Some(MSG_ARQUIVO_NAO_ENCONTRADO.to_string());
+        };
+        if !caminho.is_file() {
+            return Some(MSG_ARQUIVO_NAO_ENCONTRADO.to_string());
+        }
+        if let Some(mensagem) = self.erro_conteudo_arquivo(caminho, formato) {
+            return Some(mensagem);
+        }
+        if arquivo.slug_existente.is_none() {
+            if let Some(colisao) = detectar_colisao_livros(&self.raiz, caminho, formato) {
+                let nome = colisao
+                    .file_name()
+                    .and_then(|nome| nome.to_str())
+                    .unwrap_or("arquivo");
+                return Some(mensagem_colisao_extensao(nome));
+            }
+        }
+        None
+    }
+
+    fn erro_conteudo_arquivo(&self, caminho: &Path, formato: FormatoEnvio) -> Option<String> {
+        if let Some((caminho_cache, erro)) = &self.validacao_conteudo {
+            if caminho_cache == caminho {
+                return erro.clone();
+            }
+        }
+        match formato {
+            FormatoEnvio::Pdf => inspecionar_pdf(caminho).err(),
+            FormatoEnvio::Epub => validar_epub(caminho).err(),
+        }
+    }
+
+    fn atualizar_validacao_conteudo(&mut self) {
+        let avaliacao = self.arquivo.as_ref().and_then(|arquivo| {
+            if arquivo.exibicao_fixture {
+                return None;
+            }
+            let formato = arquivo.formato?;
+            let caminho = arquivo.caminho.as_ref()?.clone();
+            if !caminho.is_file() {
+                return None;
+            }
+            let erro = match formato {
+                FormatoEnvio::Pdf => inspecionar_pdf(&caminho).err(),
+                FormatoEnvio::Epub => validar_epub(&caminho).err(),
+            };
+            Some((caminho, erro))
+        });
+        self.validacao_conteudo = avaliacao;
+    }
+
+    fn explicacao_bloqueio(&self) -> Option<String> {
+        if let Some(erro) = self.erro_arquivo_atual() {
+            return Some(erro);
+        }
+        if self.objetivo.trim().is_empty() {
+            return Some(MSG_OBJETIVO_VAZIO.to_string());
+        }
+        if !self.offset_valido() {
+            return Some(MSG_OFFSET_INVALIDO.to_string());
+        }
+        None
     }
 
     fn offset_valido(&self) -> bool {
@@ -315,26 +405,17 @@ impl TelaEnviar {
             return true;
         }
         let texto = self.offset.trim();
-        texto.is_empty() || texto.parse::<i32>().is_ok()
+        if texto.is_empty() {
+            return true;
+        }
+        match texto.parse::<i32>() {
+            Ok(valor) => valor != i32::MIN,
+            Err(_) => false,
+        }
     }
 
     fn recalcular_erros_campos(&mut self) {
-        let erro_arquivo = match &self.arquivo {
-            None => Some(MSG_ARQUIVO_AUSENTE.to_string()),
-            Some(arquivo) if arquivo.formato.is_none() => {
-                Some(MSG_FORMATO_INVALIDO.to_string())
-            }
-            Some(arquivo)
-                if !arquivo.exibicao_fixture
-                    && arquivo
-                        .caminho
-                        .as_ref()
-                        .map_or(true, |caminho| !caminho.is_file()) =>
-            {
-                Some(MSG_ARQUIVO_NAO_ENCONTRADO.to_string())
-            }
-            Some(_) => None,
-        };
+        let erro_arquivo = self.erro_arquivo_atual();
         self.erro_arquivo = erro_arquivo;
         self.erro_objetivo = if self.objetivo.trim().is_empty() {
             Some(MSG_OBJETIVO_VAZIO.to_string())
@@ -350,13 +431,18 @@ impl TelaEnviar {
 
     pub fn validar(&mut self) -> bool {
         self.tentou_submeter = true;
+        self.atualizar_validacao_conteudo();
         self.recalcular_erros_campos();
         self.erro_arquivo.is_none()
             && self.erro_objetivo.is_none()
             && self.erro_offset.is_none()
     }
 
-    pub fn submeter(&mut self) -> Result<ResultadoIngestao, String> {
+    pub fn submeter(&mut self) -> Result<(), String> {
+        self.iniciar_submissao(None)
+    }
+
+    fn iniciar_submissao(&mut self, ctx: Option<&Context>) -> Result<(), String> {
         if self.carregando {
             return Err("A ingestão já está em andamento.".to_string());
         }
@@ -388,7 +474,7 @@ impl TelaEnviar {
             if texto.is_empty() {
                 None
             } else {
-                texto.parse::<i32>().ok()
+                texto.parse::<i32>().ok().filter(|valor| *valor != i32::MIN)
             }
         };
         let pedido = PedidoIngestao {
@@ -400,18 +486,55 @@ impl TelaEnviar {
             offset_pdf,
         };
 
+        let (envio, recebimento) = mpsc::channel();
+        let raiz = self.raiz.clone();
+        let ctx_reparo = ctx.cloned();
         self.carregando = true;
-        let resultado = ingerir_livro(&self.raiz, &pedido);
-        self.carregando = false;
-        match resultado {
-            Ok(resultado) => {
-                self.ultima_ingestao = Some(resultado.clone());
-                self.ultima_acao = Some(AcaoEnvio::MapaGerado(resultado.clone()));
-                Ok(resultado)
+        self.ultima_ingestao = None;
+        self.ultima_acao = None;
+        self.recebimento_ingestao = Some(recebimento);
+        self.ingestao_iniciada_neste_frame = true;
+        std::thread::spawn(move || {
+            let resultado = ingerir_livro(&raiz, &pedido);
+            let _ = envio.send(resultado);
+            if let Some(ctx) = ctx_reparo {
+                ctx.request_repaint();
             }
-            Err(erro) => {
-                self.erro_ingestao = Some(erro.clone());
-                Err(erro)
+        });
+        Ok(())
+    }
+
+    fn coletar_resultado_ingestao(&mut self, ctx: &Context) {
+        let recebido = match self.recebimento_ingestao.as_ref() {
+            Some(recebimento) => Some(recebimento.try_recv()),
+            None => None,
+        };
+        let Some(recebido) = recebido else {
+            return;
+        };
+        match recebido {
+            Ok(resultado) => {
+                self.recebimento_ingestao = None;
+                self.carregando = false;
+                match resultado {
+                    Ok(resultado) => {
+                        self.ultima_ingestao = Some(resultado.clone());
+                        self.ultima_acao = Some(AcaoEnvio::MapaGerado(resultado));
+                    }
+                    Err(erro) => {
+                        self.erro_ingestao = Some(erro);
+                    }
+                }
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.recebimento_ingestao = None;
+                self.carregando = false;
+                self.erro_ingestao = Some(MSG_INGESTAO_INTERROMPIDA.to_string());
+                ctx.request_repaint();
             }
         }
     }
@@ -656,8 +779,7 @@ impl TelaEnviar {
     }
 
     fn mostrar_erro_arquivo(&self) -> bool {
-        self.erro_ingestao.is_some()
-            || (self.tentou_submeter && self.erro_arquivo.is_some())
+        self.erro_ingestao.is_some() || self.erro_arquivo.is_some()
     }
 
     fn mostrar_erro_objetivo(&self) -> bool {
@@ -681,7 +803,7 @@ impl TelaEnviar {
         let mut alterado = false;
         for evento in eventos {
             match evento {
-                Event::Text(texto) => match campo {
+                Event::Text(texto) | Event::Paste(texto) => match campo {
                     CampoFormulario::Objetivo => {
                         self.objetivo.push_str(&texto);
                         alterado = true;
@@ -765,6 +887,15 @@ impl TelaEnviar {
                 let area = ui.max_rect();
                 self.desenhar_principal(ui, area);
             });
+
+        if self.ingestao_iniciada_neste_frame {
+            self.ingestao_iniciada_neste_frame = false;
+            if self.recebimento_ingestao.is_some() {
+                ctx.request_repaint();
+            }
+        } else {
+            self.coletar_resultado_ingestao(ctx);
+        }
     }
 
     fn desenhar_principal(&mut self, ui: &mut Ui, area: Rect) {
@@ -841,13 +972,10 @@ impl TelaEnviar {
             );
         }
         if let Some(rect) = geo.linha_erro_arquivo {
-            let mensagem = self.erro_ingestao.as_deref().or_else(|| {
-                if self.tentou_submeter {
-                    self.erro_arquivo.as_deref()
-                } else {
-                    None
-                }
-            });
+            let mensagem = self
+                .erro_ingestao
+                .as_deref()
+                .or(self.erro_arquivo.as_deref());
             if let Some(mensagem) = mensagem {
                 let painter_recortado = painter.with_clip_rect(
                     painter.clip_rect().intersect(rect),
@@ -1006,7 +1134,7 @@ impl TelaEnviar {
                 painter_texto.text(
                     Pos2::new(rect_texto.left(), rect_texto.center().y),
                     Align2::LEFT_CENTER,
-                    explicacao,
+                    explicacao.as_str(),
                     tema::fonte_ui(12.0),
                     TEXTO_SECUNDARIO,
                 );
@@ -1044,7 +1172,7 @@ impl TelaEnviar {
             resp_gerar.has_focus() && habilitado,
         );
         if resp_gerar.clicked() && !self.carregando {
-            let _ = self.submeter();
+            let _ = self.iniciar_submissao(Some(&ctx));
         }
 
         if clique_fora_campos {
@@ -1320,10 +1448,78 @@ fn formatar_tamanho(bytes: u64) -> String {
     }
 }
 
-fn contar_paginas_pdf(caminho: &Path) -> Option<u32> {
-    let documento = lopdf::Document::load(caminho).ok()?;
+fn mensagem_colisao_extensao(nome: &str) -> String {
+    format!(
+        "Já existe um livro com o mesmo slug em livros/ com extensão diferente ({nome})."
+    )
+}
+
+fn inspecionar_pdf(caminho: &Path) -> Result<u32, String> {
+    let mut arquivo = fs::File::open(caminho).map_err(|_| MSG_PDF_INVALIDO.to_string())?;
+    let mut cabecalho = [0u8; 5];
+    arquivo
+        .read_exact(&mut cabecalho)
+        .map_err(|_| MSG_PDF_INVALIDO.to_string())?;
+    drop(arquivo);
+    if &cabecalho != b"%PDF-" {
+        return Err(MSG_PDF_INVALIDO.to_string());
+    }
+    let documento =
+        lopdf::Document::load(caminho).map_err(|_| MSG_PDF_INVALIDO.to_string())?;
     let paginas = documento.get_pages().len() as u32;
-    (paginas > 0).then_some(paginas)
+    if paginas == 0 {
+        Err(MSG_PDF_INVALIDO.to_string())
+    } else {
+        Ok(paginas)
+    }
+}
+
+fn validar_epub(caminho: &Path) -> Result<(), String> {
+    let arquivo = fs::File::open(caminho).map_err(|_| MSG_EPUB_INVALIDO.to_string())?;
+    let mut zip = zip::ZipArchive::new(arquivo).map_err(|_| MSG_EPUB_INVALIDO.to_string())?;
+    let container = {
+        let mut entrada = zip
+            .by_name("META-INF/container.xml")
+            .map_err(|_| MSG_EPUB_INVALIDO.to_string())?;
+        let mut conteudo = String::new();
+        entrada
+            .read_to_string(&mut conteudo)
+            .map_err(|_| MSG_EPUB_INVALIDO.to_string())?;
+        conteudo
+    };
+    let rootfile = extrair_rootfile_epub(&container).ok_or_else(|| MSG_EPUB_INVALIDO.to_string())?;
+    let rootfile = rootfile.trim_start_matches('/');
+    if rootfile.is_empty() || zip.by_name(rootfile).is_err() {
+        return Err(MSG_EPUB_INVALIDO.to_string());
+    }
+    Ok(())
+}
+
+fn extrair_rootfile_epub(container: &str) -> Option<String> {
+    let inicio = container.find("full-path=")? + "full-path=".len();
+    let resto = &container[inicio..];
+    let aspas = resto.chars().next()?;
+    if aspas != '"' && aspas != '\'' {
+        return None;
+    }
+    let resto = &resto[aspas.len_utf8()..];
+    let fim = resto.find(aspas)?;
+    let valor = &resto[..fim];
+    if valor.is_empty() {
+        None
+    } else {
+        Some(valor.to_string())
+    }
+}
+
+fn mesmo_arquivo(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(canonico_a), Ok(canonico_b)) => canonico_a == canonico_b,
+        _ => false,
+    }
 }
 
 fn detectar_slug_existente(raiz: &Path, caminho: &Path) -> Option<String> {
@@ -1332,22 +1528,44 @@ fn detectar_slug_existente(raiz: &Path, caminho: &Path) -> Option<String> {
     if arquivo.parent()? != dir_livros.as_path() {
         return None;
     }
-    let slug = arquivo.file_stem()?.to_str()?;
-    let valido = !slug.is_empty()
-        && !slug.contains("..")
-        && slug.chars().all(|caractere| {
-            caractere.is_ascii_lowercase()
-                || caractere.is_ascii_digit()
-                || caractere == '_'
-                || caractere == '-'
-        });
-    if !valido {
+    if FormatoEnvio::de_caminho(&arquivo).is_none() {
         return None;
     }
-    if raiz.join("relatorios").join(slug).exists() {
+    let stem = arquivo.file_stem()?.to_str()?;
+    let slug = crate::ingestao::gerar_slug(stem);
+    if raiz.join("relatorios").join(&slug).exists() {
         return None;
     }
-    Some(slug.to_string())
+    Some(slug)
+}
+
+fn detectar_colisao_livros(
+    raiz: &Path,
+    caminho: &Path,
+    formato: FormatoEnvio,
+) -> Option<PathBuf> {
+    let stem = caminho.file_stem()?.to_str()?;
+    let slug = crate::ingestao::gerar_slug(stem);
+    let dir_livros = fs::read_dir(raiz.join("livros")).ok()?;
+    for entrada in dir_livros.flatten() {
+        let outro = entrada.path();
+        if !outro.is_file() || mesmo_arquivo(caminho, &outro) {
+            continue;
+        }
+        let Some(formato_outro) = FormatoEnvio::de_caminho(&outro) else {
+            continue;
+        };
+        if formato_outro == formato {
+            continue;
+        }
+        let Some(stem_outro) = outro.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if crate::ingestao::gerar_slug(stem_outro) == slug {
+            return Some(outro);
+        }
+    }
+    None
 }
 
 fn largura_texto(painter: &Painter, texto: &str, fonte: FontId) -> f32 {
