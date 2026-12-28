@@ -660,24 +660,12 @@ impl AppLeitor {
         }
     }
 
-    fn atualizar_destaque_biblioteca(&mut self, ctx: &egui::Context) {
-        let pos = ctx.input(|entrada| entrada.pointer.hover_pos());
-        if let Some(pos) = pos {
-            let geo = self.biblioteca.geometria();
-            self.biblioteca.destaque = geo
-                .cards
-                .iter()
-                .position(|card| card.contains(pos));
-        }
-    }
-
     pub fn mostrar(&mut self, ctx: &egui::Context) {
         tema::aplicar_tema(ctx);
         self.processar_atalho_global(ctx);
 
         match self.tela_atual {
             TelaAtual::Biblioteca => {
-                self.atualizar_destaque_biblioteca(ctx);
                 self.biblioteca.mostrar(ctx);
                 if let Some(acao) = self.biblioteca.ultima_acao.take() {
                     self.tratar_acao_biblioteca(acao);
