@@ -1,3 +1,4 @@
+pub mod app;
 pub mod biblioteca;
 pub mod captura;
 pub mod estado;
