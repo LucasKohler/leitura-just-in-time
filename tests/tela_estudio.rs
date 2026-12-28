@@ -73,6 +73,89 @@ fn clicar(tela: &mut TelaEstudio, ctx: &egui::Context, pos: Pos2) {
     }
 }
 
+fn executar_com_tempo(
+    tela: &mut TelaEstudio,
+    ctx: &egui::Context,
+    eventos: Vec<Event>,
+    tempo: f64,
+) -> Vec<String> {
+    let entrada = RawInput {
+        screen_rect: Some(tela_input()),
+        time: Some(tempo),
+        events: eventos,
+        ..Default::default()
+    };
+    let saida = ctx.run(entrada, |ctx| tela.mostrar(ctx));
+    let mut textos = Vec::new();
+    for clipped in &saida.shapes {
+        coletar_shape(&clipped.shape, &mut textos);
+    }
+    textos
+}
+
+fn executar_em(
+    tela: &mut TelaEstudio,
+    ctx: &egui::Context,
+    eventos: Vec<Event>,
+    largura: f32,
+    altura: f32,
+    tempo: f64,
+) -> Vec<String> {
+    let entrada = RawInput {
+        screen_rect: Some(Rect::from_min_size(
+            Pos2::ZERO,
+            egui::vec2(largura, altura),
+        )),
+        time: Some(tempo),
+        events: eventos,
+        ..Default::default()
+    };
+    let saida = ctx.run(entrada, |ctx| tela.mostrar(ctx));
+    let mut textos = Vec::new();
+    for clipped in &saida.shapes {
+        coletar_shape(&clipped.shape, &mut textos);
+    }
+    textos
+}
+
+fn clicar_em(
+    tela: &mut TelaEstudio,
+    ctx: &egui::Context,
+    pos: Pos2,
+    largura: f32,
+    altura: f32,
+    tempo_base: f64,
+) {
+    for (indice, pressed) in [true, false].into_iter().enumerate() {
+        let _ = executar_em(
+            tela,
+            ctx,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::default(),
+                },
+            ],
+            largura,
+            altura,
+            tempo_base + indice as f64 * 0.016,
+        );
+    }
+}
+
+fn aquecer_em(
+    tela: &mut TelaEstudio,
+    ctx: &egui::Context,
+    largura: f32,
+    altura: f32,
+) -> Vec<String> {
+    let _ = executar_em(tela, ctx, Vec::new(), largura, altura, 0.0);
+    executar_em(tela, ctx, Vec::new(), largura, altura, 0.016)
+}
+
 fn tecla(key: Key, modifiers: Modifiers) -> Event {
     Event::Key {
         key,
@@ -599,4 +682,438 @@ fn captura_03_estudio_pdf_1440x900_com_dados_da_fixture() {
         pixels_acento > 200,
         "citação ativa / botão deveriam usar laranja terracota ({pixels_acento})"
     );
+}
+
+#[test]
+fn offset_desconhecido_desabilita_chips_impressos_e_mantem_pdf_explicito() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let md = "# Capítulo 5 — Offset desconhecido\n\n## Ideia central\n\nTexto com citação impressa (p. 47) e citação direta PDF 120.\n";
+    let relatorio = parse_relatorio(md, None);
+    let mut tela = TelaEstudio::de_relatorio("Livro sem offset", &relatorio)
+        .com_motor(motor_mock(Vec::new()));
+    let textos = aquecer(&mut tela, &ctx);
+    let unido = textos.join(" ");
+    assert!(tela.offset_pdf.is_none());
+    assert!(
+        unido.contains("Correspondência desconhecida"),
+        "aviso de correspondência desconhecida deveria aparecer: {unido}"
+    );
+
+    let indice_impresso = tela
+        .citacoes
+        .iter()
+        .position(|c| c.rotulo == "p. 47")
+        .expect("chip impresso p. 47");
+    let indice_pdf = tela
+        .citacoes
+        .iter()
+        .position(|c| c.rotulo == "PDF 120")
+        .expect("chip explícito PDF 120");
+    assert!(!tela.citacoes[indice_impresso].navegavel);
+    assert_eq!(tela.citacoes[indice_impresso].pagina_pdf_inicio, 0);
+    assert!(tela.citacoes[indice_pdf].navegavel);
+    assert_eq!(tela.citacoes[indice_pdf].pagina_pdf_inicio, 120);
+
+    let geo = tela.geometria();
+    assert!(geo.chips[indice_impresso].is_positive());
+    assert!(geo.chips[indice_pdf].is_positive());
+    clicar(&mut tela, &ctx, geo.chips[indice_impresso].center());
+    assert_eq!(tela.pagina_atual, 1, "chip impresso desabilitado não navega");
+    assert!(tela.destaque.is_none());
+    assert!(tela.ultima_acao.is_none());
+
+    clicar(&mut tela, &ctx, geo.chips[indice_pdf].center());
+    assert_eq!(tela.pagina_atual, 120, "PDF explícito ignora offset ausente");
+    assert_eq!(tela.destaque.as_ref().map(|d| d.pagina_pdf), Some(120));
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoEstudio::SincronizarCitacao {
+            indice: indice_pdf,
+            pagina_pdf: 120,
+        })
+    );
+}
+
+#[test]
+fn relatorio_longo_rola_com_roda_do_mouse() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut md = String::from("# Capítulo 9 — Relatório longo\n\n## Ideia central\n\n");
+    for indice in 0..45 {
+        md.push_str(&format!(
+            "Parágrafo {indice} com citação sincronizada (p. 47).\n\n"
+        ));
+    }
+    let relatorio = parse_relatorio(&md, Some(14));
+    let mut tela = TelaEstudio::de_relatorio("Livro longo", &relatorio)
+        .com_motor(motor_mock(Vec::new()));
+    aquecer(&mut tela, &ctx);
+    let geo = tela.geometria();
+    let relatorio_rect = geo.relatorio.expect("relatório visível");
+    assert!(tela.citacoes.len() >= 45);
+    let indice_alvo = 30.min(tela.citacoes.len() - 1);
+    let topo_inicial = geo.chips[indice_alvo].top();
+
+    let _ = executar_com_tempo(
+        &mut tela,
+        &ctx,
+        vec![
+            Event::PointerMoved(Pos2::new(relatorio_rect.center().x, 420.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -2000.0),
+                modifiers: Modifiers::default(),
+            },
+        ],
+        0.1,
+    );
+    for passo in 2..=10 {
+        let _ = executar_com_tempo(&mut tela, &ctx, Vec::new(), 0.1 * passo as f64);
+    }
+    let topo_depois = tela.geometria().chips[indice_alvo].top();
+    assert!(
+        topo_depois < topo_inicial - 100.0,
+        "conteúdo do relatório deveria rolar para cima ({topo_inicial} -> {topo_depois})"
+    );
+}
+
+#[test]
+fn zoom_alto_amplia_folha_e_permite_rolagem_vertical_e_horizontal() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEstudio::da_fixture();
+    tela.zoom_pct = estudio::ZOOM_MAX;
+    aquecer(&mut tela, &ctx);
+    let geo = tela.geometria();
+    let folha = geo.folha.expect("folha do PDF visível");
+    assert!(
+        folha.width() > geo.leitor.width(),
+        "zoom máximo deveria exceder a largura do painel ({} <= {})",
+        folha.width(),
+        geo.leitor.width()
+    );
+    assert!(
+        folha.height() > geo.leitor.height(),
+        "zoom máximo deveria exceder a altura do painel ({} <= {})",
+        folha.height(),
+        geo.leitor.height()
+    );
+    let largura_inicial = folha.width();
+    assert!(
+        largura_inicial > 532.0 + 100.0,
+        "zoom não deveria saturar no antigo limite de 532px ({largura_inicial})"
+    );
+
+    let _ = executar_com_tempo(
+        &mut tela,
+        &ctx,
+        vec![
+            Event::PointerMoved(Pos2::new(1100.0, 450.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(-900.0, -1400.0),
+                modifiers: Modifiers::default(),
+            },
+        ],
+        0.1,
+    );
+    for passo in 2..=12 {
+        let _ = executar_com_tempo(&mut tela, &ctx, Vec::new(), 0.1 * passo as f64);
+    }
+    let deslocada = tela.geometria().folha.expect("folha após rolagem");
+    assert!(
+        deslocada.left() < folha.left() - 40.0,
+        "viewport do PDF deveria rolar horizontalmente ({} -> {})",
+        folha.left(),
+        deslocada.left()
+    );
+    assert!(
+        deslocada.top() < folha.top() - 40.0,
+        "viewport do PDF deveria rolar verticalmente ({} -> {})",
+        folha.top(),
+        deslocada.top()
+    );
+}
+
+#[test]
+fn erro_de_renderizacao_do_motor_aparece_no_painel_sem_folha_generica() {
+    struct MotorFalha;
+    impl MotorPdf for MotorFalha {
+        fn total_paginas(&self) -> usize {
+            422
+        }
+        fn modo_fallback(&self) -> bool {
+            false
+        }
+        fn renderizar_pagina(
+            &self,
+            _pagina_1based: usize,
+            _escala: f32,
+            _termo_destaque: Option<&str>,
+        ) -> Result<PaginaRenderizada, String> {
+            Err("falha sintética de renderização".to_string())
+        }
+        fn buscar_texto(&self, _consulta: &str) -> Vec<OcorrenciaBusca> {
+            Vec::new()
+        }
+    }
+
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEstudio::da_fixture().com_motor(Box::new(MotorFalha));
+    let textos = aquecer(&mut tela, &ctx);
+    let unido = textos.join(" ");
+    assert!(unido.contains("falha sintética de renderização"));
+    assert!(unido.contains("Falha ao renderizar a página do PDF"));
+    assert!(
+        tela.erro_renderizacao_pdf
+            .as_deref()
+            .map(|erro| erro.contains("falha sintética"))
+            .unwrap_or(false),
+        "erro do motor deveria ficar registrado no estado"
+    );
+    assert!(tela.erro_pdf.is_none());
+    assert!(tela.geometria().folha.is_none());
+    assert!(!unido.contains("Operational vs. Structural Characteristics"));
+    assert!(!unido.contains("Conteúdo da página do PDF"));
+    assert!(unido.contains("Ideia central"), "relatório continua legível");
+}
+
+#[test]
+fn tabela_markdown_preserva_rotulos_e_chips_em_cada_linha() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let md = "# Capítulo 3 — Tabela\n\n## Ideia central\n\n| Conceito | Páginas |\n| --- | --- |\n| Primeiro | 30–33 |\n| Segundo | 6–8, 487–496 |\n| Terceiro | p. 47 |\n";
+    let relatorio = parse_relatorio(md, Some(14));
+    let mut tela = TelaEstudio::de_relatorio("Livro tabela", &relatorio)
+        .com_motor(motor_mock(Vec::new()));
+    let textos = aquecer(&mut tela, &ctx);
+    let unido = textos.join(" ");
+    assert!(tela.citacoes.len() == 4, "citações da tabela: {:?}", tela.citacoes);
+
+    let itens: Vec<&estudio::ItemRelatorio> = tela
+        .secoes
+        .iter()
+        .flat_map(|secao| secao.itens.iter())
+        .collect();
+    let primeiro = itens
+        .iter()
+        .find(|item| item.texto.contains("Primeiro"))
+        .expect("linha Primeiro");
+    let segundo = itens
+        .iter()
+        .find(|item| item.texto.contains("Segundo"))
+        .expect("linha Segundo");
+    let terceiro = itens
+        .iter()
+        .find(|item| item.texto.contains("Terceiro"))
+        .expect("linha Terceiro");
+    assert!(primeiro.texto.contains("30–33"), "rótulo da célula preservado");
+    assert!(segundo.texto.contains("6–8"));
+    assert!(segundo.texto.contains("487–496"));
+    assert!(terceiro.texto.contains("p. 47"));
+    assert_eq!(primeiro.citacoes.len(), 1);
+    assert_eq!(segundo.citacoes.len(), 2);
+    assert_eq!(terceiro.citacoes.len(), 1);
+
+    let geo = tela.geometria();
+    assert!(geo.chips[0].is_positive());
+    assert!(geo.chips[1].is_positive());
+    assert!(geo.chips[2].is_positive());
+    assert!(geo.chips[3].is_positive());
+    assert!(
+        geo.chips[0].top() < geo.chips[1].top()
+            && geo.chips[2].top() < geo.chips[3].top(),
+        "chips deveriam ficar em linhas distintas: {:?}",
+        geo.chips
+    );
+    assert!(unido.contains("30–33"));
+    assert!(unido.contains("487–496"));
+}
+
+#[test]
+fn busca_sem_pdf_nao_usa_texto_do_relatorio_ou_fixture() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEstudio::da_fixture()
+        .com_erro_pdf("PDF não encontrado em livros/fundamentals.pdf");
+    let _ = aquecer(&mut tela, &ctx);
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.botao_busca_pdf.center());
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![Event::Text("Operational".to_string())],
+    );
+    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    assert!(tela.resultados_busca.is_empty());
+    assert!(tela.destaque.is_none());
+    assert!(!tela.busca_pdf.is_empty());
+}
+
+#[test]
+fn busca_sem_resultado_limpa_destaque_e_termo_anterior() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEstudio::da_fixture();
+    let textos_iniciais = aquecer(&mut tela, &ctx);
+    assert!(
+        textos_iniciais.join(" ").contains("Citação sincronizada"),
+        "destaque inicial da fixture deveria existir"
+    );
+    assert!(tela.destaque.is_some());
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.botao_busca_pdf.center());
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![Event::Text("termo inexistente".to_string())],
+    );
+    let textos = executar(&mut tela, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    let unido = textos.join(" ");
+    assert!(tela.resultados_busca.is_empty());
+    assert!(tela.destaque.is_none());
+    assert!(unido.contains("Nenhum resultado"));
+    assert!(!unido.contains("Citação sincronizada"));
+    let geo = tela.geometria();
+    assert!(
+        geo.folha.is_some(),
+        "folha continua visível, apenas sem destaque antigo"
+    );
+}
+
+#[test]
+fn busca_enter_avanca_entre_ocorrencias_e_cicla() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let motor = motor_mock(vec![
+        OcorrenciaBusca {
+            pagina_1based: 66,
+            trecho: "primeira ocorrência".to_string(),
+        },
+        OcorrenciaBusca {
+            pagina_1based: 68,
+            trecho: "segunda ocorrência".to_string(),
+        },
+    ]);
+    let mut tela = TelaEstudio::da_fixture().com_motor(motor);
+    let _ = aquecer(&mut tela, &ctx);
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.botao_busca_pdf.center());
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![Event::Text("ocorrência".to_string())],
+    );
+
+    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    assert_eq!(tela.resultados_busca.len(), 2);
+    assert_eq!(tela.indice_busca, 0);
+    assert_eq!(tela.pagina_atual, 66);
+    assert!(tela
+        .destaque
+        .as_ref()
+        .unwrap()
+        .titulo
+        .contains("primeira ocorrência"));
+
+    let segundo = executar(&mut tela, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    assert_eq!(tela.indice_busca, 1);
+    assert_eq!(tela.pagina_atual, 68);
+    assert!(tela
+        .destaque
+        .as_ref()
+        .unwrap()
+        .titulo
+        .contains("segunda ocorrência"));
+    assert!(segundo.join(" ").contains("2 de 2"));
+
+    let terceiro = executar(&mut tela, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    assert_eq!(tela.indice_busca, 0);
+    assert_eq!(tela.pagina_atual, 66);
+    assert!(terceiro.join(" ").contains("1 de 2"));
+}
+
+#[test]
+fn barra_do_pdf_compacta_sem_sobreposicao_em_900px_ao_sair_do_foco() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEstudio::da_fixture();
+    let _ = aquecer_em(&mut tela, &ctx, 900.0, 700.0);
+    let geo_normal = tela.geometria();
+    assert_eq!(geo_normal.leitor.width(), 240.0);
+    clicar_em(
+        &mut tela,
+        &ctx,
+        geo_normal.botao_modo_foco.center(),
+        900.0,
+        700.0,
+        0.1,
+    );
+    assert!(tela.modo_foco_pdf);
+    let _ = executar_em(&mut tela, &ctx, Vec::new(), 900.0, 700.0, 0.2);
+    let geo_foco = tela.geometria();
+    assert!(geo_foco.leitor.width() > 600.0);
+    clicar_em(
+        &mut tela,
+        &ctx,
+        geo_foco.botao_modo_foco.center(),
+        900.0,
+        700.0,
+        0.3,
+    );
+    assert!(!tela.modo_foco_pdf);
+    let _ = executar_em(&mut tela, &ctx, Vec::new(), 900.0, 700.0, 0.4);
+    let geo = tela.geometria();
+    assert_eq!(geo.leitor.width(), 240.0);
+    let barra = geo.barra_leitor;
+    let rects = [
+        geo.anterior,
+        geo.proxima,
+        geo.zoom_menos,
+        geo.zoom_mais,
+        geo.botao_busca_pdf,
+        geo.botao_ajuste_largura,
+        geo.botao_modo_foco,
+    ];
+    for rect in rects {
+        assert!(
+            rect.left() >= barra.left() - 0.5
+                && rect.right() <= barra.right() + 0.5
+                && rect.top() >= barra.top() - 0.5
+                && rect.bottom() <= barra.bottom() + 0.5,
+            "controle fora da barra: {rect:?} em {barra:?}"
+        );
+    }
+    for i in 0..rects.len() {
+        for j in (i + 1)..rects.len() {
+            let intersecao = rects[i].intersect(rects[j]);
+            assert!(
+                intersecao.width() <= 0.0 || intersecao.height() <= 0.0,
+                "controles sobrepostos: {:?} x {:?}",
+                rects[i],
+                rects[j]
+            );
+        }
+    }
+
+    clicar_em(
+        &mut tela,
+        &ctx,
+        geo.zoom_mais.center(),
+        900.0,
+        700.0,
+        0.5,
+    );
+    assert_eq!(tela.zoom_pct, 120);
+    clicar_em(
+        &mut tela,
+        &ctx,
+        geo.botao_busca_pdf.center(),
+        900.0,
+        700.0,
+        0.7,
+    );
+    assert!(tela.busca_pdf_aberta);
 }
