@@ -14,3 +14,6 @@
 2026-12-27 | revisão 2.3 R2: 3 achados, 0 corrigidos, 3 justificados | revisão | ok (cargo test) | - | 2 | codex ctx_349297a30396 | agy
 2026-12-27 | revisão 2.1 R1: 12 achados, 12 corrigidos, 0 justificados | revisão | ok (cargo test) | - | 1 | codex ctx_55d38dfda4b8 | agy
 2026-12-27 | revisão 2.1 R2: 10 achados, 0 corrigidos, 10 justificados | revisão | ok (cargo test) | - | 2 | codex ctx_1f8dc9e41657 | agy
+2026-12-27 | 3.1 | aceita | ok (cargo test; cargo test --test tela_biblioteca) | - | 1 | pi ctx_6d69777852d6 | agy
+2026-12-27 | revisão 3.1 R1: 8 achados, 5 corrigidos, 3 justificados | revisão | ok (cargo test; cargo test --test tela_biblioteca) | - | 1 | codex ctx_f0997f75f23b | agy
+2026-12-28 | revisão 3.1 R2: 3 achados, 0 corrigidos, 3 justificados | revisão | ok (cargo test; cargo test --test tela_biblioteca) | - | 2 | codex ctx_5e242ade821c | agy

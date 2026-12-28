@@ -44,7 +44,7 @@
 
 ## Onda 3
 
-- [ ] 3.1 [worker] Tela `01-biblioteca` (primeira tela, sozinha para definir o padrão e passar pelo portão de aprovação por imagem do Lucas)
+- [x] 3.1 [worker] Tela `01-biblioteca` (primeira tela, sozinha para definir o padrão e passar pelo portão de aprovação por imagem do Lucas)
   - ALVOS: `src/ui/telas/mod.rs`, `src/ui/telas/biblioteca.rs`, `tests/tela_biblioteca.rs`
   - DEPENDE DE: 1.2, 2.1, 2.3
   - REF: `docs/telas/01-biblioteca/screen.png`, `docs/telas/01-biblioteca/code.html`, `docs/telas/01-biblioteca/ficha.md`
