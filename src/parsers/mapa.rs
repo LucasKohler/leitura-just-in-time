@@ -343,6 +343,8 @@ fn parse_capitulos(
             titulo,
             paginas_inicio: pagina_inicio,
             paginas_fim: pagina_fim,
+            pagina_pdf_inicio: citacao.pagina_pdf_inicio,
+            pagina_pdf_fim: citacao.pagina_pdf_fim,
             prioridade,
             justificativa: valor_celula(linha, col_porque),
             arquivo: if arquivo_bruto.is_empty() {
