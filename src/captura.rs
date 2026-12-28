@@ -12,6 +12,12 @@ struct Textura {
     largura: usize,
     altura: usize,
     pixels: Vec<u8>,
+    options: egui::TextureOptions,
+}
+
+fn filtro_nearest(options: egui::TextureOptions) -> bool {
+    options.magnification == egui::TextureOptions::NEAREST.magnification
+        || options.minification == egui::TextureOptions::NEAREST.minification
 }
 
 fn converter_imagem(imagem: &egui::ImageData) -> (usize, usize, Vec<u8>) {
@@ -62,6 +68,7 @@ fn aplicar_delta(
                                 .copy_from_slice(&pixels[origem..origem + 4]);
                         }
                     }
+                    textura.options = imagem_delta.options;
                     continue;
                 }
             }
@@ -72,6 +79,7 @@ fn aplicar_delta(
                 largura,
                 altura,
                 pixels,
+                options: imagem_delta.options,
             },
         );
     }
@@ -87,14 +95,33 @@ fn cor_premult(cor: egui::Color32) -> [f32; 4] {
     ]
 }
 
+fn texel(textura: &Textura, ix: usize, iy: usize) -> [f32; 4] {
+    let indice = (iy * textura.largura + ix) * 4;
+    [
+        textura.pixels[indice] as f32 / 255.0,
+        textura.pixels[indice + 1] as f32 / 255.0,
+        textura.pixels[indice + 2] as f32 / 255.0,
+        textura.pixels[indice + 3] as f32 / 255.0,
+    ]
+}
+
 fn amostrar_textura(textura: &Textura, u: f32, v: f32) -> [f32; 4] {
     if textura.largura == 0 || textura.altura == 0 {
         return [1.0, 1.0, 1.0, 1.0];
     }
+    let u = u.clamp(0.0, 1.0);
+    let v = v.clamp(0.0, 1.0);
+    if filtro_nearest(textura.options) {
+        let ix = ((u * textura.largura as f32).floor() as usize)
+            .min(textura.largura - 1);
+        let iy = ((v * textura.altura as f32).floor() as usize)
+            .min(textura.altura - 1);
+        return texel(textura, ix, iy);
+    }
     let largura = textura.largura as f32;
     let altura = textura.altura as f32;
-    let x = u.clamp(0.0, 1.0) * largura - 0.5;
-    let y = v.clamp(0.0, 1.0) * altura - 0.5;
+    let x = u * largura - 0.5;
+    let y = v * altura - 0.5;
     let x0 = x.floor();
     let y0 = y.floor();
     let fx = x - x0;
@@ -107,20 +134,10 @@ fn amostrar_textura(textura: &Textura, u: f32, v: f32) -> [f32; 4] {
     let iy0 = (y0 as i32).clamp(0, max_y) as usize;
     let iy1 = (y0 as i32 + 1).clamp(0, max_y) as usize;
 
-    let texel = |ix: usize, iy: usize| -> [f32; 4] {
-        let indice = (iy * textura.largura + ix) * 4;
-        [
-            textura.pixels[indice] as f32 / 255.0,
-            textura.pixels[indice + 1] as f32 / 255.0,
-            textura.pixels[indice + 2] as f32 / 255.0,
-            textura.pixels[indice + 3] as f32 / 255.0,
-        ]
-    };
-
-    let c00 = texel(ix0, iy0);
-    let c10 = texel(ix1, iy0);
-    let c01 = texel(ix0, iy1);
-    let c11 = texel(ix1, iy1);
+    let c00 = texel(textura, ix0, iy0);
+    let c10 = texel(textura, ix1, iy0);
+    let c01 = texel(textura, ix0, iy1);
+    let c11 = texel(textura, ix1, iy1);
 
     let mut resultado = [0.0f32; 4];
     for canal in 0..4 {
@@ -170,13 +187,24 @@ fn renderizar_mesh(
         };
 
         let p0 = [v0.pos.x * escala, v0.pos.y * escala];
-        let p1 = [v1.pos.x * escala, v1.pos.y * escala];
-        let p2 = [v2.pos.x * escala, v2.pos.y * escala];
+        let mut p1 = [v1.pos.x * escala, v1.pos.y * escala];
+        let mut p2 = [v2.pos.x * escala, v2.pos.y * escala];
 
-        let area = (p1[0] - p0[0]) * (p2[1] - p0[1])
+        let mut area = (p1[0] - p0[0]) * (p2[1] - p0[1])
             - (p2[0] - p0[0]) * (p1[1] - p0[1]);
         if area.abs() < 1e-6 {
             continue;
+        }
+
+        let mut c1 = cor_premult(v1.color);
+        let mut c2 = cor_premult(v2.color);
+        let mut uv1 = [v1.uv.x, v1.uv.y];
+        let mut uv2 = [v2.uv.x, v2.uv.y];
+        if area < 0.0 {
+            std::mem::swap(&mut p1, &mut p2);
+            std::mem::swap(&mut c1, &mut c2);
+            std::mem::swap(&mut uv1, &mut uv2);
+            area = -area;
         }
         let inversa_area = 1.0 / area;
 
@@ -194,33 +222,45 @@ fn renderizar_mesh(
         }
 
         let c0 = cor_premult(v0.color);
-        let c1 = cor_premult(v1.color);
-        let c2 = cor_premult(v2.color);
         let uv0 = [v0.uv.x, v0.uv.y];
-        let uv1 = [v1.uv.x, v1.uv.y];
-        let uv2 = [v2.uv.x, v2.uv.y];
 
         for y in y0..y1 {
             let py = y as f32 + 0.5;
-            if py < clip_min_y || py > clip_max_y {
+            if py < clip_min_y || py >= clip_max_y {
                 continue;
             }
             for x in x0..x1 {
                 let px = x as f32 + 0.5;
-                if px < clip_min_x || px > clip_max_x {
+                if px < clip_min_x || px >= clip_max_x {
                     continue;
                 }
 
-                let w0 = ((p1[0] - px) * (p2[1] - py)
-                    - (p2[0] - px) * (p1[1] - py))
-                    * inversa_area;
-                let w1 = ((p2[0] - px) * (p0[1] - py)
-                    - (p0[0] - px) * (p2[1] - py))
-                    * inversa_area;
-                let w2 = 1.0 - w0 - w1;
-                if w0 < -1e-5 || w1 < -1e-5 || w2 < -1e-5 {
+                let e0 = (p2[0] - p1[0]) * (py - p1[1])
+                    - (p2[1] - p1[1]) * (px - p1[0]);
+                let e1 = (p0[0] - p2[0]) * (py - p2[1])
+                    - (p0[1] - p2[1]) * (px - p2[0]);
+                let e2 = (p1[0] - p0[0]) * (py - p0[1])
+                    - (p1[1] - p0[1]) * (px - p0[0]);
+                let top_left = |a: [f32; 2], b: [f32; 2]| -> bool {
+                    b[1] < a[1] || (b[1] == a[1] && b[0] > a[0])
+                };
+                let cobre = |e: f32, a: [f32; 2], b: [f32; 2]| -> bool {
+                    if e > 1e-4 {
+                        true
+                    } else if e < -1e-4 {
+                        false
+                    } else {
+                        top_left(a, b)
+                    }
+                };
+                if !cobre(e0, p1, p2) || !cobre(e1, p2, p0) || !cobre(e2, p0, p1)
+                {
                     continue;
                 }
+
+                let w0 = e0 * inversa_area;
+                let w1 = e1 * inversa_area;
+                let w2 = e2 * inversa_area;
 
                 let u = uv0[0] * w0 + uv1[0] * w1 + uv2[0] * w2;
                 let v = uv0[1] * w0 + uv1[1] * w1 + uv2[1] * w2;

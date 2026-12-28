@@ -917,3 +917,333 @@ fn captura_png_1440x900() {
         "texto escuro deveria aparecer na região esperada, achou {pixels_texto}"
     );
 }
+
+#[test]
+fn citacoes_pdf_explicitas_zero_nao_sao_navegaveis() {
+    let zero = extrair_citacoes("PDF 0", None);
+    assert_eq!(zero.len(), 1);
+    assert!(zero[0].explicita_pdf);
+    assert_eq!(zero[0].pagina_pdf_inicio, None);
+    assert_eq!(zero[0].pagina_pdf_fim, None);
+
+    let intervalo = extrair_citacoes("PDF 4-0", None);
+    assert_eq!(intervalo.len(), 1);
+    assert_eq!(intervalo[0].pagina_pdf_inicio, Some(4));
+    assert_eq!(intervalo[0].pagina_pdf_fim, None);
+
+    let com_inicio_zero = extrair_citacoes("PDF 0–5", None);
+    assert_eq!(com_inicio_zero.len(), 1);
+    assert_eq!(com_inicio_zero[0].pagina_pdf_inicio, None);
+    assert_eq!(com_inicio_zero[0].pagina_pdf_fim, Some(5));
+
+    for citacao in zero.iter().chain(intervalo.iter()).chain(com_inicio_zero.iter()) {
+        assert_ne!(citacao.pagina_pdf_inicio, Some(0));
+        assert_ne!(citacao.pagina_pdf_fim, Some(0));
+    }
+}
+
+#[test]
+fn mapa_aceita_tabelas_sem_barras_externas() {
+    let md = r#"# Mapa do livro — Sem Barras
+
+A página do PDF é a página impressa + 2.
+
+## 3. Classificação dos capítulos
+
+Cap. | Titulo | Paginas | Classe
+--- | --- | --- | ---
+1 | Inicio | 4-10 | vermelho
+2 | Meio | 11 | 🟡
+
+## 5. Índice de conceitos
+
+Conceito | Cap. | Paginas
+--- | --- | ---
+Alfa | 1, 2 | 6-8, 12-13
+"#;
+
+    let mapa = parse_mapa(md);
+    assert_eq!(mapa.offset_pdf, Some(2));
+    assert_eq!(mapa.capitulos.len(), 2);
+
+    let cap1 = capitulo(&mapa, 1);
+    assert_eq!(cap1.titulo, "Inicio");
+    assert_eq!((cap1.paginas_inicio, cap1.paginas_fim), (4, 10));
+    assert_eq!(cap1.prioridade, Prioridade::LerNoOriginal);
+
+    let cap2 = capitulo(&mapa, 2);
+    assert_eq!(cap2.titulo, "Meio");
+    assert_eq!(cap2.prioridade, Prioridade::SoRelatorio);
+
+    assert_eq!(mapa.conceitos.len(), 1);
+    let alfa = &mapa.conceitos[0];
+    assert_eq!(alfa.conceito, "Alfa");
+    assert_eq!(alfa.capitulos, vec!["1", "2"]);
+    assert_eq!(alfa.citacoes.len(), 2);
+    assert_eq!(alfa.citacoes[0].pagina_impressa_inicio, Some(6));
+    assert_eq!(alfa.citacoes[0].pagina_pdf_inicio, Some(8));
+    assert_eq!(alfa.citacoes[0].pagina_pdf_fim, Some(10));
+    assert_eq!(alfa.citacoes[1].pagina_pdf_inicio, Some(14));
+    assert_eq!(alfa.citacoes[1].pagina_pdf_fim, Some(15));
+}
+
+#[test]
+fn relatorio_blockquote_com_lista_nao_quebra_item_externo() {
+    let md = r#"# Cap. 9 — Lista e Citacao
+
+- Antes
+  > - Citado
+
+  Depois
+
+## Perguntas de fixação
+
+1. Pergunta?
+"#;
+
+    let relatorio = parse_relatorio(md, None);
+    let lista = relatorio
+        .blocos
+        .iter()
+        .find_map(|bloco| match bloco {
+            BlocoRelatorio::Lista { itens, .. } => Some(itens),
+            _ => None,
+        })
+        .expect("lista externa deveria existir");
+    assert!(
+        lista
+            .iter()
+            .any(|item| item.contains("Antes") && item.contains("Depois")),
+        "item externo perdeu o texto depois do blockquote: {lista:?}"
+    );
+
+    let citacao = relatorio.blocos.iter().find_map(|bloco| match bloco {
+        BlocoRelatorio::Citacao { texto, .. } => Some(texto),
+        _ => None,
+    });
+    assert!(
+        citacao
+            .map(String::as_str)
+            .unwrap_or("")
+            .contains("Citado"),
+        "blockquote deveria preservar o texto citado"
+    );
+}
+
+#[test]
+fn relatorio_ignora_perguntas_em_bloco_codigo_backtick() {
+    let md = r#"# Cap. 10 — Exemplo
+
+```markdown
+## Perguntas de fixação
+
+1. Pergunta falsa? (p. 47)
+   - Ponto falso
+```
+"#;
+
+    let relatorio = parse_relatorio(md, Some(14));
+    assert!(
+        relatorio.perguntas.is_empty(),
+        "heading dentro de bloco ``` não pode abrir a seção de fixação"
+    );
+}
+
+#[test]
+fn relatorio_ignora_perguntas_em_bloco_codigo_til() {
+    let md = r#"# Cap. 11 — Exemplo
+
+~~~markdown
+## Perguntas de fixação
+
+1. Pergunta falsa? (p. 48)
+   - Ponto falso
+~~~
+"#;
+
+    let relatorio = parse_relatorio(md, Some(14));
+    assert!(
+        relatorio.perguntas.is_empty(),
+        "heading dentro de bloco ~~~ não pode abrir a seção de fixação"
+    );
+}
+
+#[test]
+fn relatorio_encontra_perguntas_reais_depois_de_bloco_codigo() {
+    let md = r#"# Cap. 12 — Exemplo
+
+```markdown
+## Perguntas de fixação
+
+1. Pergunta falsa? (p. 47)
+```
+
+## Perguntas de fixação
+
+1. Pergunta verdadeira? (p. 50)
+   - Ponto verdadeiro
+"#;
+
+    let relatorio = parse_relatorio(md, Some(14));
+    assert_eq!(relatorio.perguntas.len(), 1);
+    assert_eq!(relatorio.perguntas[0].enunciado, "Pergunta verdadeira?");
+    assert_eq!(relatorio.perguntas[0].pontos_gabarito, vec!["Ponto verdadeiro"]);
+}
+
+#[test]
+fn relatorio_pergunta_preserva_citacoes_internas_e_nao_colide_hash() {
+    let md = r#"# Cap. 13 — Referencias
+
+## Perguntas de fixação
+
+1. Compare p. 40 com p. 50
+2. Compare p. 60 com p. 70
+"#;
+
+    let relatorio = parse_relatorio(md, None);
+    assert_eq!(relatorio.perguntas.len(), 2);
+    let q1 = &relatorio.perguntas[0];
+    let q2 = &relatorio.perguntas[1];
+    assert!(
+        q1.enunciado.contains("p. 40"),
+        "referência interna da pergunta foi apagada: {:?}",
+        q1.enunciado
+    );
+    assert!(
+        q2.enunciado.contains("p. 60"),
+        "referência interna da pergunta foi apagada: {:?}",
+        q2.enunciado
+    );
+    assert_ne!(q1.enunciado, q2.enunciado);
+    assert_ne!(q1.hash_enunciado, q2.hash_enunciado);
+}
+
+#[test]
+fn relatorio_pergunta_escolhe_citacao_navegavel_quando_offset_none() {
+    let md = r#"# Cap. 14 — Multiplas Citacoes
+
+## Perguntas de fixação
+
+1. O que muda? (p. 47, PDF 54)
+2. Sem PDF? (p. 47, p. 50)
+"#;
+
+    let sem_offset = parse_relatorio(md, None);
+    assert_eq!(sem_offset.perguntas.len(), 2);
+
+    let q1 = &sem_offset.perguntas[0];
+    assert_eq!(q1.enunciado, "O que muda?");
+    let cit1 = q1.citacao.as_ref().expect("pergunta 1 deveria ter citação");
+    assert!(cit1.explicita_pdf);
+    assert_eq!(cit1.pagina_pdf_inicio, Some(54));
+    assert_eq!(cit1.pagina_impressa_inicio, None);
+
+    let q2 = &sem_offset.perguntas[1];
+    assert_eq!(q2.enunciado, "Sem PDF?");
+    let cit2 = q2.citacao.as_ref().expect("pergunta 2 deveria ter citação");
+    assert_eq!(cit2.pagina_impressa_inicio, Some(47));
+    assert_eq!(cit2.pagina_pdf_inicio, None);
+
+    let com_offset = parse_relatorio(md, Some(14));
+    let cit1_offset = com_offset.perguntas[0]
+        .citacao
+        .as_ref()
+        .expect("pergunta 1 com offset deveria ter citação");
+    assert!(!cit1_offset.explicita_pdf);
+    assert_eq!(cit1_offset.pagina_impressa_inicio, Some(47));
+    assert_eq!(cit1_offset.pagina_pdf_inicio, Some(61));
+}
+
+#[test]
+fn captura_regra_top_left_nao_duplica_alfa_na_diagonal() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let png = dir.path().join("diagonal.png");
+    let cor = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 128);
+
+    captura::capturar_para_png(&png, 32, 32, |ctx| {
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let mut mesh = egui::Mesh::default();
+        mesh.texture_id = egui::TextureId::User(42);
+        let uv = egui::pos2(0.0, 0.0);
+        for pos in [
+            egui::pos2(10.0, 10.0),
+            egui::pos2(14.0, 10.0),
+            egui::pos2(10.0, 14.0),
+            egui::pos2(14.0, 14.0),
+        ] {
+            mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: cor });
+        }
+        mesh.indices.extend_from_slice(&[0, 1, 2, 2, 1, 3]);
+        painter.add(egui::Shape::mesh(mesh));
+    })
+    .expect("captura");
+
+    let imagem = image::open(&png).expect("abrir png").to_rgba8();
+    assert_eq!(imagem.dimensions(), (32, 32));
+    for y in 10..14 {
+        for x in 10..14 {
+            let alpha = imagem.get_pixel(x, y).0[3];
+            assert_eq!(
+                alpha, 128,
+                "pixel ({x},{y}) deveria ser pintado por exatamente um triângulo"
+            );
+        }
+    }
+    assert_eq!(imagem.get_pixel(9, 9).0[3], 0);
+    assert_eq!(imagem.get_pixel(14, 14).0[3], 0);
+}
+
+#[test]
+fn captura_respeita_filtro_nearest_da_textura() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let png = dir.path().join("nearest.png");
+    let texels = [255u8, 0, 0, 255, 0, 0, 255, 255];
+
+    captura::capturar_para_png(&png, 32, 32, |ctx| {
+        let imagem = egui::ColorImage::from_rgba_unmultiplied([2, 1], &texels);
+        let textura = ctx.load_texture("faixa", imagem, egui::TextureOptions::NEAREST);
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        painter.image(
+            textura.id(),
+            egui::Rect::from_min_size(egui::pos2(8.0, 8.0), egui::vec2(4.0, 1.0)),
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    })
+    .expect("captura");
+
+    let imagem = image::open(&png).expect("abrir png").to_rgba8();
+    assert_eq!(imagem.dimensions(), (32, 32));
+    assert_eq!(imagem.get_pixel(8, 8).0, [255, 0, 0, 255]);
+    assert_eq!(imagem.get_pixel(9, 8).0, [255, 0, 0, 255]);
+    assert_eq!(imagem.get_pixel(10, 8).0, [0, 0, 255, 255]);
+    assert_eq!(imagem.get_pixel(11, 8).0, [0, 0, 255, 255]);
+}
+
+#[test]
+fn captura_clipes_adjacentes_use_intervalo_semi_aberto() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let png = dir.path().join("clipes.png");
+    let cor = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 128);
+
+    captura::capturar_para_png(&png, 32, 32, |ctx| {
+        let base = ctx.layer_painter(egui::LayerId::background());
+        let esquerdo = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(10.5, 32.0));
+        let direito = egui::Rect::from_min_max(egui::pos2(10.5, 0.0), egui::pos2(32.0, 32.0));
+        let forma = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(20.0, 10.0));
+        base.with_clip_rect(esquerdo).rect_filled(forma, 0.0, cor);
+        base.with_clip_rect(direito).rect_filled(forma, 0.0, cor);
+    })
+    .expect("captura");
+
+    let imagem = image::open(&png).expect("abrir png").to_rgba8();
+    assert_eq!(imagem.dimensions(), (32, 32));
+    assert_eq!(imagem.get_pixel(5, 2).0[3], 128);
+    assert_eq!(
+        imagem.get_pixel(10, 2).0[3],
+        128,
+        "pixel com centro em x=10.5 deveria ser pintado por um único clipe"
+    );
+    assert_eq!(imagem.get_pixel(11, 2).0[3], 128);
+    assert_eq!(imagem.get_pixel(20, 2).0[3], 0);
+}

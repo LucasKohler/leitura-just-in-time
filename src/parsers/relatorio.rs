@@ -172,12 +172,14 @@ fn processar_blocos(md: &str, offset: Option<i32>) -> Vec<BlocoRelatorio> {
                     };
                 }
                 Tag::List(inicio) => {
-                    if estado.profundidade_lista == 0 {
-                        estado.lista_ordenada = inicio.is_some();
-                        estado.lista_itens.clear();
-                        estado.pilha_itens.clear();
+                    if estado.profundidade_citacao == 0 {
+                        if estado.profundidade_lista == 0 {
+                            estado.lista_ordenada = inicio.is_some();
+                            estado.lista_itens.clear();
+                            estado.pilha_itens.clear();
+                        }
+                        estado.profundidade_lista += 1;
                     }
-                    estado.profundidade_lista += 1;
                 }
                 Tag::Item => {
                     if estado.profundidade_citacao == 0 {
@@ -228,16 +230,16 @@ fn processar_blocos(md: &str, offset: Option<i32>) -> Vec<BlocoRelatorio> {
                                 .push(BlocoRelatorio::Paragrafo { texto, citacoes });
                         }
                         estado.paragrafo_buf.clear();
+                    } else if estado.profundidade_citacao > 0 {
+                        if !estado.citacao_buf.ends_with(char::is_whitespace) {
+                            estado.citacao_buf.push(' ');
+                        }
                     } else if estado.profundidade_lista > 0 {
                         if let Some(buffer) = estado.pilha_itens.last_mut() {
                             if !buffer.ends_with(char::is_whitespace) {
                                 buffer.push(' ');
                             }
                         }
-                    } else if estado.profundidade_citacao > 0
-                        && !estado.citacao_buf.ends_with(char::is_whitespace)
-                    {
-                        estado.citacao_buf.push(' ');
                     }
                     estado.em_paragrafo = false;
                 }
@@ -265,42 +267,46 @@ fn processar_blocos(md: &str, offset: Option<i32>) -> Vec<BlocoRelatorio> {
                     estado.codigo_buf.clear();
                 }
                 TagEnd::List(_) => {
-                    estado.profundidade_lista =
-                        estado.profundidade_lista.saturating_sub(1);
-                    if estado.profundidade_lista == 0 && estado.profundidade_citacao == 0 {
-                        let itens = std::mem::take(&mut estado.lista_itens);
-                        if !itens.is_empty() {
-                            let mut citacoes = Vec::new();
-                            for item in &itens {
-                                citacoes.extend(extrair_citacoes(item, estado.offset));
+                    if estado.profundidade_citacao == 0 {
+                        estado.profundidade_lista =
+                            estado.profundidade_lista.saturating_sub(1);
+                        if estado.profundidade_lista == 0 {
+                            let itens = std::mem::take(&mut estado.lista_itens);
+                            if !itens.is_empty() {
+                                let mut citacoes = Vec::new();
+                                for item in &itens {
+                                    citacoes.extend(extrair_citacoes(item, estado.offset));
+                                }
+                                estado.blocos.push(BlocoRelatorio::Lista {
+                                    ordenada: estado.lista_ordenada,
+                                    itens,
+                                    citacoes,
+                                });
                             }
-                            estado.blocos.push(BlocoRelatorio::Lista {
-                                ordenada: estado.lista_ordenada,
-                                itens,
-                                citacoes,
-                            });
+                            estado.pilha_itens.clear();
                         }
-                        estado.pilha_itens.clear();
                     }
                 }
                 TagEnd::Item => {
-                    let bruto = estado.pilha_itens.pop().unwrap_or_default();
-                    let texto = normalizar_item_lista(&bruto);
-                    if let Some(pai) = estado.pilha_itens.last_mut() {
-                        if !texto.is_empty() {
-                            if !pai.trim().is_empty() {
-                                while pai.ends_with(' ') || pai.ends_with('\t') {
-                                    pai.pop();
+                    if estado.profundidade_citacao == 0 {
+                        let bruto = estado.pilha_itens.pop().unwrap_or_default();
+                        let texto = normalizar_item_lista(&bruto);
+                        if let Some(pai) = estado.pilha_itens.last_mut() {
+                            if !texto.is_empty() {
+                                if !pai.trim().is_empty() {
+                                    while pai.ends_with(' ') || pai.ends_with('\t') {
+                                        pai.pop();
+                                    }
+                                    if !pai.ends_with('\n') {
+                                        pai.push('\n');
+                                    }
                                 }
-                                if !pai.ends_with('\n') {
-                                    pai.push('\n');
-                                }
+                                pai.push_str("- ");
+                                pai.push_str(&texto);
                             }
-                            pai.push_str("- ");
-                            pai.push_str(&texto);
+                        } else if estado.profundidade_lista > 0 && !texto.is_empty() {
+                            estado.lista_itens.push(texto);
                         }
-                    } else if estado.profundidade_lista > 0 && !texto.is_empty() {
-                        estado.lista_itens.push(texto);
                     }
                 }
                 TagEnd::Table => {
@@ -389,12 +395,43 @@ fn detectar_prioridade(md: &str) -> Option<Prioridade> {
     melhor.map(|(_, prioridade)| prioridade)
 }
 
+fn abertura_fence(linha: &str) -> Option<(char, usize)> {
+    let limpa = linha.trim_start();
+    let marcador = limpa.chars().next()?;
+    if marcador != '`' && marcador != '~' {
+        return None;
+    }
+    let tamanho = limpa.chars().take_while(|c| *c == marcador).count();
+    if tamanho >= 3 {
+        Some((marcador, tamanho))
+    } else {
+        None
+    }
+}
+
+fn fechamento_fence(linha: &str, marcador: char, tamanho: usize) -> bool {
+    let limpa = linha.trim();
+    let quantidade = limpa.chars().take_while(|c| *c == marcador).count();
+    quantidade >= tamanho && limpa[quantidade..].trim().is_empty()
+}
+
 fn extrair_secao_perguntas(md: &str) -> Option<String> {
     let linhas: Vec<&str> = md.lines().collect();
     let mut inicio = None;
     let mut nivel_cabecalho = 0usize;
+    let mut fence: Option<(char, usize)> = None;
 
     for (indice, linha) in linhas.iter().enumerate() {
+        if let Some((marcador, tamanho)) = fence {
+            if fechamento_fence(linha, marcador, tamanho) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some((marcador, tamanho)) = abertura_fence(linha) {
+            fence = Some((marcador, tamanho));
+            continue;
+        }
         let limpa = linha.trim();
         if !limpa.starts_with('#') {
             continue;
@@ -411,8 +448,22 @@ fn extrair_secao_perguntas(md: &str) -> Option<String> {
     let inicio = inicio?;
     let mut fim = linhas.len();
     let mut indice = inicio;
+    let mut fence: Option<(char, usize)> = None;
     while indice < linhas.len() {
-        let limpa = linhas[indice].trim();
+        let linha = linhas[indice];
+        if let Some((marcador, tamanho)) = fence {
+            if fechamento_fence(linha, marcador, tamanho) {
+                fence = None;
+            }
+            indice += 1;
+            continue;
+        }
+        if let Some((marcador, tamanho)) = abertura_fence(linha) {
+            fence = Some((marcador, tamanho));
+            indice += 1;
+            continue;
+        }
+        let limpa = linha.trim();
         if limpa == "---" || limpa == "***" || limpa == "___" {
             fim = indice;
             break;
@@ -537,19 +588,25 @@ fn parse_perguntas_secao(secao: &str) -> Vec<PerguntaBruta> {
     resultado
 }
 
-fn re_remocao_citacao() -> &'static Regex {
+const PADRAO_CITACAO: &str =
+    r"(?:(?:p\.|pp\.|págs?\.?|páginas)\s*\d+(?:\s*[-–—−]\s*\d+)?|PDF\s+\d+(?:\s*[-–—−]\s*\d+)?)";
+
+fn re_citacao_final_entre_parenteses() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(
-            r"(?i)\b(?:páginas|págs?\.?|p\.)\s*\d+(?:\s*[-–—−]\s*\d+)?|\bPDF\s+\d+(?:\s*[-–—−]\s*\d+)?",
-        )
-        .expect("regex de remoção de citação")
+        Regex::new(&format!(
+            r"(?i)\s*\(\s*{PADRAO_CITACAO}(?:\s*(?:[,;/]|e)\s*{PADRAO_CITACAO})*\s*\)\s*$"
+        ))
+        .expect("regex de citação final entre parênteses")
     })
 }
 
-fn re_parenteses_vazios() -> &'static Regex {
+fn re_citacao_final_solta() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\(\s*\)").expect("regex parênteses vazios"))
+    RE.get_or_init(|| {
+        Regex::new(&format!(r"(?i)\s*{PADRAO_CITACAO}\s*$"))
+            .expect("regex de citação final solta")
+    })
 }
 
 fn re_espaco_antes_pontuacao() -> &'static Regex {
@@ -557,9 +614,19 @@ fn re_espaco_antes_pontuacao() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"\s+([?.!,;:])").expect("regex espaço antes de pontuação"))
 }
 
-fn remover_citacoes(texto: &str) -> String {
-    let sem = re_remocao_citacao().replace_all(texto, "");
-    let sem = re_parenteses_vazios().replace_all(&sem, "");
+fn remover_citacao_final(texto: &str) -> String {
+    let texto = texto.trim();
+    let sem = if re_citacao_final_entre_parenteses().is_match(texto) {
+        re_citacao_final_entre_parenteses()
+            .replace(texto, "")
+            .into_owned()
+    } else if re_citacao_final_solta().is_match(texto) {
+        re_citacao_final_solta()
+            .replace(texto, "")
+            .into_owned()
+    } else {
+        texto.to_string()
+    };
     let sem = re_espaco_antes_pontuacao().replace_all(&sem, "$1");
     normalizar_espacos(&sem)
 }
@@ -695,8 +762,12 @@ fn montar_perguntas(
         .map(|bruta| {
             let enunciado_bruto = normalizar_espacos(&bruta.enunciado);
             let citacoes = extrair_citacoes(&enunciado_bruto, offset);
-            let citacao = citacoes.into_iter().next();
-            let enunciado = remover_citacoes(&enunciado_bruto);
+            let citacao = citacoes
+                .iter()
+                .find(|c| c.pagina_pdf_inicio.is_some())
+                .cloned()
+                .or_else(|| citacoes.first().cloned());
+            let enunciado = remover_citacao_final(&enunciado_bruto);
             let hash = hash_enunciado(&enunciado);
             let pontos_gabarito = if !bruta.pontos.is_empty() {
                 bruta

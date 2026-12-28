@@ -30,6 +30,14 @@ fn converter_para_pdf(pagina_impressa: u32, offset: Option<i32>) -> Option<u32> 
     }
 }
 
+fn validar_pagina_pdf(pagina: u32) -> Option<u32> {
+    if pagina >= 1 {
+        Some(pagina)
+    } else {
+        None
+    }
+}
+
 fn citacao_intervalo(
     texto_original: String,
     inicio: u32,
@@ -98,8 +106,8 @@ pub fn extrair_citacoes(texto: &str, offset: Option<i32>) -> Vec<CitacaoPagina> 
                 texto_original: marca.as_str().to_string(),
                 pagina_impressa_inicio: None,
                 pagina_impressa_fim: None,
-                pagina_pdf_inicio: Some(inicio),
-                pagina_pdf_fim: Some(fim),
+                pagina_pdf_inicio: validar_pagina_pdf(inicio),
+                pagina_pdf_fim: validar_pagina_pdf(fim),
                 explicita_pdf: true,
             },
         });

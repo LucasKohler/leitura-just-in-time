@@ -71,14 +71,14 @@ fn extrair_tabelas(md: &str) -> Vec<TabelaMd> {
 
     while i + 1 < linhas.len() {
         let linha = linhas[i].trim();
-        if linha.starts_with('|') && eh_delimitador(linhas[i + 1]) {
+        if linha.contains('|') && eh_delimitador(linhas[i + 1]) {
             let inicio = i;
             let cabecalho = dividir_linha_tabela(linha);
             let mut linhas_dados = Vec::new();
             let mut j = i + 2;
             while j < linhas.len() {
                 let atual = linhas[j].trim();
-                if !atual.starts_with('|') {
+                if !atual.contains('|') {
                     break;
                 }
                 if eh_delimitador(atual) {
@@ -238,8 +238,13 @@ fn parse_prioridade(celula: &str) -> Option<Prioridade> {
             Some(Prioridade::SoRelatorio)
         } else if minusculo.contains("referência")
             || minusculo.contains("referencia")
+            || minusculo.contains("branco")
         {
             Some(Prioridade::Referencia)
+        } else if minusculo.contains("vermelho") {
+            Some(Prioridade::LerNoOriginal)
+        } else if minusculo.contains("amarelo") {
+            Some(Prioridade::SoRelatorio)
         } else {
             None
         }
