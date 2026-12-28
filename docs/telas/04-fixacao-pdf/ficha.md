@@ -26,9 +26,10 @@ Dados da captura: livro `Fundamentals of Software Architecture`, aba `Fixação`
 
 ## Diferenças aceitas
 - Sem chamada de LLM em nuvem nesta versão, o bloco de feedback mostra os pontos-chave do relatório para autoavaliação assistida e link `Aprofundar conceito →` que salta direto para a seção/página correspondente no relatório e no PDF | escopo offline-first do app nativo.
+- Em painel estreito, a barra do PDF encolhe como na tela `03-estudio-pdf`: `Modo foco PDF` vira só ícone e, no menor nível, a porcentagem do zoom some | os controles não cabem e ficavam sobrepostos em 960x640.
 
 ## Comparação
-2026-12-28 | agy (gemini-4-neon, medium) | abertas: alta 0, média 0, baixa 4 (revalidado após R1; app.png conferido em 1440x900)
+2026-12-28 | agy (gemini-4-neon, medium) | abertas: alta 0, média 0, baixa 4 (revalidado após R1; app.png conferido em 1440x900; barra estreita conferida em 960x640 e 1100x700, com a captura 1440x900 idêntica)
 - baixa | travessão en-dash da fixture no título versus em-dash do HTML do protótipo.
 - baixa | peso Regular das fontes locais (Newsreader/Inter da base 2.3) com reforço sintético versus 500/600 do protótipo.
 - baixa | altura do textarea da pergunta ativa em 88px conforme a ficha versus ~84px no HTML.

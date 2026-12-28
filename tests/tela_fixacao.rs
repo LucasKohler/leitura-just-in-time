@@ -22,7 +22,11 @@ fn rgb(cor: Color32) -> (u8, u8, u8) {
 }
 
 fn tela_input() -> Rect {
-    Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0))
+    tela_input_com_tamanho(1440.0, 900.0)
+}
+
+fn tela_input_com_tamanho(largura: f32, altura: f32) -> Rect {
+    Rect::from_min_size(Pos2::ZERO, egui::vec2(largura, altura))
 }
 
 fn coletar_shape(shape: &egui::Shape, textos: &mut Vec<String>) {
@@ -42,8 +46,17 @@ fn executar(
     ctx: &egui::Context,
     eventos: Vec<Event>,
 ) -> Vec<String> {
+    executar_em(tela, ctx, tela_input(), eventos)
+}
+
+fn executar_em(
+    tela: &mut TelaFixacao,
+    ctx: &egui::Context,
+    tela_rect: Rect,
+    eventos: Vec<Event>,
+) -> Vec<String> {
     let entrada = RawInput {
-        screen_rect: Some(tela_input()),
+        screen_rect: Some(tela_rect),
         time: Some(0.0),
         events: eventos,
         ..Default::default()
@@ -57,15 +70,33 @@ fn executar(
 }
 
 fn aquecer(tela: &mut TelaFixacao, ctx: &egui::Context) -> Vec<String> {
-    let _ = executar(tela, ctx, Vec::new());
-    executar(tela, ctx, Vec::new())
+    aquecer_em(tela, ctx, tela_input())
+}
+
+fn aquecer_em(
+    tela: &mut TelaFixacao,
+    ctx: &egui::Context,
+    tela_rect: Rect,
+) -> Vec<String> {
+    let _ = executar_em(tela, ctx, tela_rect, Vec::new());
+    executar_em(tela, ctx, tela_rect, Vec::new())
 }
 
 fn clicar(tela: &mut TelaFixacao, ctx: &egui::Context, pos: Pos2) {
+    clicar_em(tela, ctx, tela_input(), pos);
+}
+
+fn clicar_em(
+    tela: &mut TelaFixacao,
+    ctx: &egui::Context,
+    tela_rect: Rect,
+    pos: Pos2,
+) {
     for pressed in [true, false] {
-        let _ = executar(
+        let _ = executar_em(
             tela,
             ctx,
+            tela_rect,
             vec![
                 Event::PointerMoved(pos),
                 Event::PointerButton {
@@ -1296,4 +1327,174 @@ fn contador_de_pagina_permite_editar_e_pular_direto() {
     assert_eq!(tela.pdf.pagina_atual, 422);
     let textos = executar(&mut tela, &ctx, Vec::new());
     assert!(textos.join(" ").contains("422 / 422"));
+}
+
+fn retangulos_da_barra_pdf(geo: &fixacao::GeometriaFixacao) -> Vec<(&'static str, Rect)> {
+    let mut rects = vec![
+        ("anterior", geo.botao_pagina_anterior),
+        ("contador", geo.rotulo_pagina),
+        ("proxima", geo.botao_proxima_pagina),
+        ("zoom menos", geo.botao_zoom_menos),
+    ];
+    if geo.rotulo_zoom.width() > 0.0 {
+        rects.push(("rotulo zoom", geo.rotulo_zoom));
+    }
+    rects.extend([
+        ("zoom mais", geo.botao_zoom_mais),
+        ("buscar", geo.botao_buscar_pdf),
+        ("ajustar", geo.botao_ajustar_largura),
+        ("modo foco", geo.botao_modo_foco),
+    ]);
+    rects
+}
+
+#[test]
+fn barra_pdf_em_tamanhos_estreitos_fica_contida_ordenada_e_sem_sobreposicao() {
+    let tamanhos = [
+        (800.0, 533.0), // 960x640 com a interface em 120%
+        (960.0, 640.0),
+        (1024.0, 700.0),
+        (1100.0, 700.0),
+        (1280.0, 800.0),
+        (1440.0, 900.0),
+        (1920.0, 1057.0),
+    ];
+    for (largura, altura) in tamanhos {
+        for total in [546u32, 1234u32] {
+            for zoom in [110u16, 300u16] {
+                let ctx = egui::Context::default();
+                ctx.set_pixels_per_point(1.0);
+                let mut tela = TelaFixacao::da_fixture();
+                tela.pdf.total_paginas = total;
+                tela.pdf.pagina_atual = total;
+                tela.pdf.zoom_pct = zoom;
+                tela.pdf.ajustar_largura = false;
+                let tela_rect = tela_input_com_tamanho(largura, altura);
+                let _ = aquecer_em(&mut tela, &ctx, tela_rect);
+                let geo = tela.geometria();
+                let rects = retangulos_da_barra_pdf(&geo);
+                for (nome, rect) in &rects {
+                    assert!(
+                        geo.barra_pdf.contains(rect.min) && geo.barra_pdf.contains(rect.max),
+                        "{nome} fora da barra em {largura}x{altura} total={total} zoom={zoom}: \
+                         rect={rect:?} barra={:?}",
+                        geo.barra_pdf
+                    );
+                }
+                for par in rects.windows(2) {
+                    let (nome_a, a) = par[0];
+                    let (nome_b, b) = par[1];
+                    assert!(
+                        a.right() <= b.left() + 0.01,
+                        "{nome_a} e {nome_b} fora de ordem/sobrepostos em \
+                         {largura}x{altura} total={total} zoom={zoom}: a={a:?} b={b:?} \
+                         barra={:?} contador={:.2} foco={:.2}",
+                        geo.barra_pdf,
+                        geo.rotulo_pagina.width(),
+                        geo.botao_modo_foco.width()
+                    );
+                    let intersecao = a.intersect(b);
+                    assert!(
+                        intersecao.width() <= 0.01 || intersecao.height() <= 0.01,
+                        "{nome_a} e {nome_b} se intersectam em \
+                         {largura}x{altura} total={total} zoom={zoom}: {intersecao:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn botoes_da_barra_pdf_funcionam_em_960x640() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let tela_rect = tela_input_com_tamanho(960.0, 640.0);
+    let mut tela = TelaFixacao::da_fixture();
+    let _ = aquecer_em(&mut tela, &ctx, tela_rect);
+
+    let geo = tela.geometria();
+    clicar_em(&mut tela, &ctx, tela_rect, geo.botao_zoom_mais.center());
+    assert_eq!(tela.pdf.zoom_pct, 120, "zoom mais deveria ampliar 110% -> 120%");
+
+    let geo = tela.geometria();
+    clicar_em(&mut tela, &ctx, tela_rect, geo.botao_zoom_menos.center());
+    assert_eq!(tela.pdf.zoom_pct, 110, "zoom menos deveria reduzir 120% -> 110%");
+
+    let pagina_antes = tela.pdf.pagina_atual;
+    let geo = tela.geometria();
+    clicar_em(&mut tela, &ctx, tela_rect, geo.botao_proxima_pagina.center());
+    assert_eq!(
+        tela.pdf.pagina_atual,
+        pagina_antes + 1,
+        "próxima página deveria avançar"
+    );
+
+    let geo = tela.geometria();
+    clicar_em(&mut tela, &ctx, tela_rect, geo.botao_pagina_anterior.center());
+    assert_eq!(
+        tela.pdf.pagina_atual,
+        pagina_antes,
+        "página anterior deveria voltar"
+    );
+
+    let geo = tela.geometria();
+    clicar_em(&mut tela, &ctx, tela_rect, geo.rotulo_pagina.center());
+    assert!(
+        tela.pdf.pagina_editando.is_some(),
+        "clicar no contador deveria abrir a edição da página"
+    );
+
+    let geo = tela.geometria();
+    clicar_em(&mut tela, &ctx, tela_rect, geo.botao_buscar_pdf.center());
+    assert!(tela.pdf.busca_aberta, "buscar deveria abrir a busca");
+
+    let geo = tela.geometria();
+    clicar_em(&mut tela, &ctx, tela_rect, geo.botao_ajustar_largura.center());
+    assert!(
+        tela.pdf.ajustar_largura,
+        "ajustar deveria ativar o ajuste à largura"
+    );
+
+    tela.ultima_acao = None;
+    let geo = tela.geometria();
+    clicar_em(&mut tela, &ctx, tela_rect, geo.botao_modo_foco.center());
+    assert!(tela.pdf.modo_foco, "modo foco deveria ativar o foco");
+    assert_eq!(tela.ultima_acao, Some(AcaoFixacao::ModoFocoPdf));
+}
+
+#[test]
+fn texto_modo_foco_pdf_some_em_960x640_e_aparece_em_1440x900() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaFixacao::da_fixture();
+    let textos = aquecer_em(&mut tela, &ctx, tela_input_com_tamanho(960.0, 640.0));
+    let unido = textos.join(" ");
+    assert!(
+        !unido.contains("Modo foco PDF"),
+        "em 960x640 o botão de foco deve ser só ícone: {unido}"
+    );
+
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaFixacao::da_fixture();
+    let textos = aquecer_em(&mut tela, &ctx, tela_input_com_tamanho(1440.0, 900.0));
+    let unido = textos.join(" ");
+    assert!(
+        unido.contains("Modo foco PDF"),
+        "em 1440x900 o botão de foco deve manter o texto: {unido}"
+    );
+}
+
+#[test]
+fn barra_pdf_usa_o_nivel_intermediario_e_mantem_o_zoom_em_1100x700() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaFixacao::da_fixture();
+    tela.pdf.total_paginas = 546;
+    let textos = aquecer_em(&mut tela, &ctx, tela_input_com_tamanho(1100.0, 700.0));
+    let geo = tela.geometria();
+    assert_eq!(geo.botao_zoom_menos.width(), 26.0);
+    assert!(geo.rotulo_zoom.width() > 0.0);
+    assert!(textos.iter().any(|texto| texto.contains("110%")));
 }
