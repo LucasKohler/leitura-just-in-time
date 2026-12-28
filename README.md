@@ -128,6 +128,16 @@ Cada livro tem a sua própria sessão do Claude Code.
 
 ---
 
+## Páginas reais do PDF
+
+Para ver as páginas reais dos PDFs (layout e diagramas), baixe o PDFium uma vez por cópia do repositório:
+
+```powershell
+python scripts/baixar_pdfium.py
+```
+
+Sem essa biblioteca em `assets/pdfium/`, o app mostra só o texto. A pasta `assets/pdfium/` fica fora do git.
+
 ## Estrutura da pasta
 
 - `livros/` — PDFs/EPUBs fornecidos pelo usuário (fora do git).

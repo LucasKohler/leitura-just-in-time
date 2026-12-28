@@ -82,7 +82,15 @@ pub fn abrir_pdf(
         raiz_repo.as_deref(),
     );
 
-    if let Ok(motor) = PdfiumMotor::abrir(caminho_pdf, &candidatos) {
+    abrir_pdf_com_candidatos(caminho_pdf, caminho_txt_opcional, &candidatos)
+}
+
+pub fn abrir_pdf_com_candidatos(
+    caminho_pdf: &Path,
+    caminho_txt_opcional: Option<&Path>,
+    candidatos: &[PathBuf],
+) -> Result<Box<dyn MotorPdf>, String> {
+    if let Ok(motor) = PdfiumMotor::abrir(caminho_pdf, candidatos) {
         return Ok(Box::new(motor));
     }
 
