@@ -68,6 +68,21 @@ fn clicar(tela: &mut TelaMapa, ctx: &egui::Context, pos: Pos2) {
     }
 }
 
+fn rolar_roda(tela: &mut TelaMapa, ctx: &egui::Context, pos: Pos2, delta_y: f32) {
+    let _ = executar(
+        tela,
+        ctx,
+        vec![
+            Event::PointerMoved(pos),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, delta_y),
+                modifiers: Modifiers::default(),
+            },
+        ],
+    );
+}
+
 fn tecla(key: Key, modifiers: Modifiers) -> Event {
     Event::Key {
         key,
@@ -480,6 +495,362 @@ fn livro_sem_mapa_mostra_aviso_com_voltar_e_gerar_mapa() {
     let geo = tela.geometria();
     clicar(&mut tela, &ctx, geo.botao_abrir.center());
     assert_eq!(tela.ultima_acao, Some(AcaoMapa::GerarMapa));
+}
+
+#[test]
+fn rolagem_navega_tabela_com_muitos_capitulos_e_indice_com_muitos_conceitos() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+
+    let mut md = String::from(
+        "# Mapa do livro — Livro Longo\n\n**Como achar as páginas no PDF:** a página do PDF é a página impressa + 24.\n\n## 1. Tese central\n\nTese curta.\n\n## 3. Classificação dos capítulos\n\n| Cap. | Título | Páginas | Classe | Arquivo |\n|---|---|---|---|---|\n",
+    );
+    for numero in 1..=18u32 {
+        let inicio = 1 + (numero - 1) * 10;
+        let fim = inicio + 9;
+        md.push_str(&format!(
+            "| {numero} | Capítulo {numero} | {inicio}–{fim} | 🔴 | — |\n"
+        ));
+    }
+    md.push_str("\n## 5. Índice de conceitos\n\n| Conceito | Cap. | Páginas |\n|---|---|---|\n");
+    for numero in 1..=24u32 {
+        md.push_str(&format!("| Conceito {numero} | 1 | {numero} |\n"));
+    }
+    let mapa = parse_mapa(&md);
+    assert_eq!(mapa.capitulos.len(), 18);
+    assert_eq!(mapa.conceitos.len(), 24);
+    let mut tela = TelaMapa::de_resumo(&resumo_com_mapa(
+        "livro-longo",
+        "Livro Longo",
+        &["Autora Teste"],
+        Some(mapa),
+    ));
+    let _ = aquecer(&mut tela, &ctx);
+    let inicial = tela.geometria();
+    assert_eq!(inicial.linhas.len(), 18);
+    assert_eq!(inicial.conceitos.len(), 24);
+    assert_eq!(tela.scroll_capitulos, 0.0);
+    assert_eq!(tela.scroll_conceitos, 0.0);
+    assert_eq!(inicial.linhas[0].top(), inicial.cabecalho_tabela.bottom() + 1.0);
+    assert_eq!(inicial.conceitos[0].top(), 144.0);
+    assert!(inicial.max_scroll_capitulos > 0.0);
+    assert!(inicial.max_scroll_conceitos > 0.0);
+    assert!(inicial.linhas[17].bottom() > inicial.tabela_viewport.bottom());
+    assert!(inicial.conceitos[23].bottom() > inicial.conceitos_viewport.bottom());
+
+    // Roda para baixo sobre a tabela: só a tabela rola, e o capítulo 18 fica navegável.
+    rolar_roda(&mut tela, &ctx, inicial.tabela_viewport.center(), -600.0);
+    let rolada = tela.geometria();
+    assert!(tela.scroll_capitulos > 0.0, "roda deveria rolar a tabela");
+    assert_eq!(tela.scroll_conceitos, 0.0);
+    assert!(rolada.linhas[17].top() >= rolada.tabela_viewport.top() - 0.5);
+    assert!(rolada.linhas[17].bottom() <= rolada.tabela_viewport.bottom() + 0.5);
+    let centro_ultimo_capitulo = rolada.linhas[17].center();
+    clicar(&mut tela, &ctx, centro_ultimo_capitulo);
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoMapa::AbrirCapitulo {
+            numero: 18,
+            pagina_pdf: Some(171 + 24),
+            relatorio_pronto: false,
+        })
+    );
+
+    // Roda de volta para cima: volta ao topo e não passa do limite.
+    rolar_roda(&mut tela, &ctx, inicial.tabela_viewport.center(), 2000.0);
+    assert_eq!(tela.scroll_capitulos, 0.0);
+    assert_eq!(
+        tela.geometria().linhas[0].top(),
+        inicial.linhas[0].top()
+    );
+
+    // Roda para baixo sobre o índice de conceitos: só o índice rola.
+    let indice_inicial = tela.geometria();
+    rolar_roda(
+        &mut tela,
+        &ctx,
+        indice_inicial.conceitos_viewport.center(),
+        -600.0,
+    );
+    let indice_rolado = tela.geometria();
+    assert!(tela.scroll_conceitos > 0.0, "roda deveria rolar o índice");
+    assert_eq!(tela.scroll_capitulos, 0.0);
+    assert!(indice_rolado.conceitos[23].top() >= indice_rolado.conceitos_viewport.top() - 0.5);
+    assert!(indice_rolado.conceitos[23].bottom() <= indice_rolado.conceitos_viewport.bottom() + 0.5);
+    let centro_ultimo_conceito = indice_rolado.conceitos[23].center();
+    clicar(&mut tela, &ctx, centro_ultimo_conceito);
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoMapa::AbrirConceito {
+            conceito: "Conceito 24".to_string(),
+            pagina_pdf: Some(24 + 24),
+        })
+    );
+}
+
+#[test]
+fn de_resumo_considera_relatorios_realmente_existentes_no_livro() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let resumo = resumo_com_mapa(
+        "arquitetura-limpa",
+        "Arquitetura Limpa",
+        &["Robert Martin"],
+        Some(mapa_de_teste(Some(24))),
+    );
+    // O mapa cita `01-fundamentos.md` (que não existe) e omite 02/03.
+    // A lista real do diretório deve ser a fonte de verdade.
+    let relatorios = ["02-estilos.md", "relatorios/arquitetura-limpa/03-referencia.md"];
+    let mut tela = TelaMapa::de_resumo_com_relatorios(&resumo, &relatorios);
+    let unido = aquecer(&mut tela, &ctx).join(" ");
+    assert_eq!(unido.matches("Relatório pronto").count(), 2);
+    assert_eq!(unido.matches("Pendente").count(), 1);
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.linhas[0].center());
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoMapa::AbrirCapitulo {
+            numero: 1,
+            pagina_pdf: Some(25),
+            relatorio_pronto: false,
+        })
+    );
+    clicar(&mut tela, &ctx, geo.linhas[1].center());
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoMapa::AbrirCapitulo {
+            numero: 2,
+            pagina_pdf: Some(41),
+            relatorio_pronto: true,
+        })
+    );
+    clicar(&mut tela, &ctx, geo.linhas[2].center());
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoMapa::AbrirCapitulo {
+            numero: 3,
+            pagina_pdf: Some(61),
+            relatorio_pronto: true,
+        })
+    );
+}
+
+#[test]
+fn capitulo_com_pagina_pdf_explicita_nao_soma_offset() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let md = r#"# Mapa do livro — Livro Sintético
+
+**Como achar as páginas no PDF:** a página do PDF é a página impressa + 24.
+
+## 1. Tese central
+
+Tese curta.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 1 | Fundamentos | 1–13 | 🔴 | — |
+| 2 | Trade-offs | PDF 54–57 | 🟡 | — |
+
+## 5. Índice de conceitos
+
+| Conceito | Cap. | Páginas |
+|---|---|---|
+| Alfa | 1 | 6–8 |
+"#;
+    let mapa = parse_mapa(md);
+    assert_eq!(mapa.offset_pdf, Some(24));
+    let capitulo_pdf = mapa
+        .capitulos
+        .iter()
+        .find(|capitulo| capitulo.numero == 2)
+        .expect("capítulo 2 deveria existir");
+    assert_eq!(capitulo_pdf.paginas_inicio, 0);
+    assert_eq!(capitulo_pdf.pagina_pdf_inicio, Some(54));
+    assert_eq!(capitulo_pdf.pagina_pdf_fim, Some(57));
+
+    let mut tela = TelaMapa::de_resumo(&resumo_com_mapa(
+        "livro-sintetico",
+        "Livro Sintético",
+        &["Autora Teste"],
+        Some(mapa),
+    ));
+    let unido = aquecer(&mut tela, &ctx).join(" ");
+    assert!(
+        unido.contains("PDF 54–57"),
+        "capítulo com intervalo PDF explícito deveria exibir PDF 54–57: {unido}"
+    );
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.linhas[1].center());
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoMapa::AbrirCapitulo {
+            numero: 2,
+            pagina_pdf: Some(54),
+            relatorio_pronto: false,
+        })
+    );
+    clicar(&mut tela, &ctx, geo.linhas[0].center());
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoMapa::AbrirCapitulo {
+            numero: 1,
+            pagina_pdf: Some(25),
+            relatorio_pronto: false,
+        })
+    );
+}
+
+#[test]
+fn chips_de_destinos_multiplos_ficam_dentro_do_painel_e_nao_bloqueiam_tabela() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let md = r#"# Mapa do livro — Muitos Destinos
+
+**Como achar as páginas no PDF:** a página do PDF é a página impressa + 24.
+
+## 1. Tese central
+
+Tese curta.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 1 | Fundamentos | 1–13 | 🔴 | 01-fundamentos.md |
+| 2 | Estilos | 17–36 | 🟡 | — |
+
+## 5. Índice de conceitos
+
+| Conceito | Cap. | Páginas |
+|---|---|---|
+| Alfa | 1 | 1 |
+| Beta | 1 | 2 |
+| Gama | 1 | 3 |
+| Muitos destinos | 1 | 1–2, 10–12, 100–120, 200–220, 300–320, 400–420 |
+| Outro | 1 | 60 |
+"#;
+    let mapa = parse_mapa(md);
+    let mut tela = TelaMapa::de_resumo(&resumo_com_mapa(
+        "muitos-destinos",
+        "Muitos Destinos",
+        &["Autora Teste"],
+        Some(mapa),
+    ));
+    let _ = aquecer(&mut tela, &ctx);
+    let geo = tela.geometria();
+    let indice = tela
+        .conceitos_visiveis()
+        .iter()
+        .position(|conceito| conceito.conceito == "Muitos destinos")
+        .expect("conceito com múltiplos destinos deveria existir");
+    assert_eq!(geo.destinos[indice].len(), 6);
+    let linha = geo.conceitos[indice];
+    assert!(
+        linha.height() > mapa::ALTURA_ITEM_CONCEITO,
+        "chips que não cabem em uma linha deveriam empilhar sob o nome"
+    );
+    let chips = &geo.destinos[indice];
+    for chip in chips {
+        assert!(
+            chip.left() >= geo.painel_conteudo.left() - 0.5,
+            "chip invadiu a margem esquerda do painel: {chip:?}"
+        );
+        assert!(
+            chip.right() <= geo.painel_conteudo.right() + 0.5,
+            "chip invadiu a margem direita do painel: {chip:?}"
+        );
+        assert!(chip.left() >= geo.painel_conceitos.left());
+        assert!(chip.left() > geo.conteudo.right(), "chip invadiu a área central");
+        assert!(chip.top() >= linha.top() - 0.5);
+        assert!(chip.bottom() <= linha.bottom() + 0.5);
+    }
+    for (i, a) in chips.iter().enumerate() {
+        for b in chips.iter().skip(i + 1) {
+            assert!(!a.intersects(*b), "chips não deveriam se sobrepor: {a:?} x {b:?}");
+        }
+    }
+    let primeira_linha_y = chips[0].top();
+    assert!(
+        chips.iter().any(|chip| (chip.top() - primeira_linha_y).abs() > 1.0),
+        "chips longos deveriam quebrar em mais de uma linha"
+    );
+
+    // Ponto que antes ficava sob os chips vazados e dentro da linha 1 da tabela:
+    // agora precisa acionar o capítulo, não o chip.
+    let intersecao = geo.linhas[0].intersect(linha);
+    assert!(intersecao.height() > 1.0);
+    let ponto_tabela = Pos2::new(geo.linhas[0].right() - 4.0, intersecao.center().y);
+    clicar(&mut tela, &ctx, ponto_tabela);
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoMapa::AbrirCapitulo {
+            numero: 1,
+            pagina_pdf: Some(25),
+            relatorio_pronto: true,
+        })
+    );
+
+    let chip_inicial = chips[0].center();
+    clicar(&mut tela, &ctx, chip_inicial);
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoMapa::AbrirConceito {
+            conceito: "Muitos destinos".to_string(),
+            pagina_pdf: Some(25),
+        })
+    );
+    let chip_final = chips[5].center();
+    clicar(&mut tela, &ctx, chip_final);
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoMapa::AbrirConceito {
+            conceito: "Muitos destinos".to_string(),
+            pagina_pdf: Some(424),
+        })
+    );
+}
+
+#[test]
+fn foco_da_busca_sincroniza_com_egui_ao_pressionar_tab() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaMapa::da_fixture();
+    let _ = aquecer(&mut tela, &ctx);
+    let busca_pos = tela.geometria().busca_conceito.center();
+    clicar(&mut tela, &ctx, busca_pos);
+    assert!(tela.busca_conceito_focada);
+
+    let _ = executar(&mut tela, &ctx, vec![Event::Text("conway".to_string())]);
+    assert_eq!(tela.busca_conceito, "conway");
+    let _ = executar(&mut tela, &ctx, vec![Event::Text(" ".to_string())]);
+    assert_eq!(tela.busca_conceito, "conway ");
+
+    // Tab tira o foco da busca no sistema do egui; texto seguinte não pode entrar.
+    let id_busca = egui::Id::new("mapa_busca_conceito");
+    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Tab, Modifiers::default())]);
+    assert!(
+        !tela.busca_conceito_focada,
+        "Tab deveria retirar o foco da busca"
+    );
+    let foco_apos_tab = ctx.memory(|memoria| memoria.focused());
+    assert_ne!(foco_apos_tab, Some(id_busca));
+    assert!(
+        foco_apos_tab.is_some(),
+        "Tab deveria mover o foco do egui para outro widget"
+    );
+    let textos = executar(&mut tela, &ctx, vec![Event::Text("zzz".to_string())]);
+    assert_eq!(
+        tela.busca_conceito, "conway ",
+        "texto após Tab não deveria ser aceito pela busca"
+    );
+    let unido = textos.join(" ");
+    assert!(unido.contains("Conway's Law"));
+    assert!(!unido.contains("Nenhum conceito encontrado"));
 }
 
 #[test]
