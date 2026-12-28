@@ -83,8 +83,8 @@
 
 ## Onda 5
 
-- [ ] 5.1 [worker] Integração final do executável desktop (`src/main.rs`, `src/app.rs`), conexão das 5 telas e suíte consolidada de captura (`tests/captura_telas.rs`)
-  - ALVOS: `src/main.rs`, `src/app.rs`, `src/ui/telas/mod.rs`, `tests/captura_telas.rs`, `tests/fluxo_integrado.rs`
+- [x] 5.1 [worker] Integração final do executável desktop (`src/main.rs`, `src/app.rs`), conexão das 5 telas e suíte consolidada de captura (`tests/captura_telas.rs`)
+  - ALVOS: `src/lib.rs`, `src/main.rs`, `src/app.rs`, `src/ui/telas/mod.rs`, `tests/captura_telas.rs`, `tests/fluxo_integrado.rs`
   - DEPENDE DE: 4.1, 4.2, 4.3, 4.4
   - REF: `openspec/changes/app-nativo-rust-leitor-pdf/design.md`, `docs/telas/DESIGN.md`
   - TESTES: conectar todas as 5 telas em `src/app.rs` com roteamento completo (Biblioteca → Mapa → Estúdio PDF → Fixação PDF → Enviar livro), busca global `Ctrl+K`, persistência de estado entre aberturas, teste integrado ponta a ponta e `tests/captura_telas.rs` gerando todas as 5 imagens `.capturas/01-biblioteca.png` a `.capturas/05-enviar-livro.png` em `1440x900` para o portão final de imagem do Lucas.
