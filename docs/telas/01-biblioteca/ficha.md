@@ -30,4 +30,7 @@ Dados da captura: 4 livros locais (Fundamentals of Software Architecture 2ª ed.
 - Controles de janela nativos do Windows (minimizar/maximizar/fechar à direita) substituem os 3 círculos estilo macOS do mockup no modo janela nativa; na captura headless mantém-se o chrome do protótipo | adaptação de sistema operacional (Windows).
 
 ## Comparação
-(pendente — preencher no gate visual após a fatia da tela)
+2026-12-27 | agy | abertas: alta 0, média 0, baixa 3
+- baixa | Peso tipográfico mais leve nos títulos e botões (base visual 2.3 embute apenas variantes Regular de Newsreader, Inter e JetBrains Mono em `assets/fonts/`).
+- baixa | Pontos de prioridade em 8px conforme ficha/tokens (`DIAMETRO_PONTO_PRIORIDADE = 8.0`), ligeiramente maiores que os 6px do HTML do mockup.
+- baixa | Diferença de 1–2 caracteres na elipse da 2ª linha do objetivo no card 3 (`consistência e...` vs `consistência em...`) e kerning/antialias do rasterizador CPU.
