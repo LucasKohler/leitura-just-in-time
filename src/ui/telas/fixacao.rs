@@ -1600,6 +1600,9 @@ impl TelaFixacao {
             (4.0_f32, 1.0_f32, 22.0_f32, false, false),
         ];
         let mut nivel_barra = niveis_barra[2];
+        // Se nem o menor nível couber (interface ampliada), os 7 botões encolhem:
+        // sobra a barra menos 2 margens, 7 vãos de 1 px e o contador.
+        nivel_barra.2 = ((barra_pdf.width() - 15.0 - largura_pagina_label) / 7.0).clamp(1.0, 22.0);
         for nivel in niveis_barra {
             let (margem, espaco, botao, mostrar_texto_foco, mostrar_rotulo_zoom) = nivel;
             let foco_largura = if mostrar_texto_foco {

@@ -1351,6 +1351,7 @@ fn retangulos_da_barra_pdf(geo: &fixacao::GeometriaFixacao) -> Vec<(&'static str
 #[test]
 fn barra_pdf_em_tamanhos_estreitos_fica_contida_ordenada_e_sem_sobreposicao() {
     let tamanhos = [
+        (800.0, 533.0), // 960x640 com a interface em 120%
         (960.0, 640.0),
         (1024.0, 700.0),
         (1100.0, 700.0),
@@ -1438,6 +1439,13 @@ fn botoes_da_barra_pdf_funcionam_em_960x640() {
     );
 
     let geo = tela.geometria();
+    clicar_em(&mut tela, &ctx, tela_rect, geo.rotulo_pagina.center());
+    assert!(
+        tela.pdf.pagina_editando.is_some(),
+        "clicar no contador deveria abrir a edição da página"
+    );
+
+    let geo = tela.geometria();
     clicar_em(&mut tela, &ctx, tela_rect, geo.botao_buscar_pdf.center());
     assert!(tela.pdf.busca_aberta, "buscar deveria abrir a busca");
 
@@ -1476,4 +1484,17 @@ fn texto_modo_foco_pdf_some_em_960x640_e_aparece_em_1440x900() {
         unido.contains("Modo foco PDF"),
         "em 1440x900 o botão de foco deve manter o texto: {unido}"
     );
+}
+
+#[test]
+fn barra_pdf_usa_o_nivel_intermediario_e_mantem_o_zoom_em_1100x700() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaFixacao::da_fixture();
+    tela.pdf.total_paginas = 546;
+    let textos = aquecer_em(&mut tela, &ctx, tela_input_com_tamanho(1100.0, 700.0));
+    let geo = tela.geometria();
+    assert_eq!(geo.botao_zoom_menos.width(), 26.0);
+    assert!(geo.rotulo_zoom.width() > 0.0);
+    assert!(textos.iter().any(|texto| texto.contains("110%")));
 }

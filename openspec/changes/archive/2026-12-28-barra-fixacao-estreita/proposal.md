@@ -15,3 +15,4 @@ Migração: nenhuma
 Aprovação: pedido do Lucas ("Corrigir a barra") com autonomia ("seja autonomo") em 2026-12-28. A spec foi escrita depois do código, quando a trilha subiu.
 ## Notas técnicas
 Três níveis com os mesmos tamanhos do Estúdio; vale o primeiro cuja largura, medida com os textos reais, cabe na barra.
+Se nem o menor nível couber (interface ampliada com Ctrl+=), os botões encolhem até caber. Conferido em 800x533, que equivale a 960x640 em 120%.

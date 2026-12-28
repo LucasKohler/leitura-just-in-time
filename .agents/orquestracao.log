@@ -42,3 +42,4 @@
 2026-12-28 | avulsa ícone do app | aceita | ok (cargo test) | - | 1 | claude | claude
 2026-12-28 | revisão incluir-pdfium R2: 2 achados, 0 corrigidos, 2 justificados | revisão | ok (cargo test) | - | 2 | codex ctx_995fb0019da7 | claude
 2026-12-28 | avulsa barra do PDF da Fixação em janela estreita | aceita | ok (cargo test) | - | 1 | pi | claude
+2026-12-28 | revisão barra-fixacao-estreita R1: 3 achados, 3 corrigidos, 0 justificados | revisão | ok (cargo test --test tela_fixacao) | - | 1 | codex ctx_4625c47a9258 | claude
