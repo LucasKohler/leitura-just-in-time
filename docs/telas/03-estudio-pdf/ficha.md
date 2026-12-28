@@ -31,4 +31,7 @@ Dados da captura: livro `Fundamentals of Software Architecture`, aba `Leitura` a
 - Na fixture estática de captura visual, mantêm-se os rótulos literais do protótipo (`p. 52–55` e `Folha PDF 61`) para comparação fiel com `screen.png`; nos testes comportamentais da spec, valida-se o cálculo aritmético exato `pagina_impressa + offset` (`47 + 14 = 61`, `52 + 14 = 66`) | coerência entre gate visual e cálculo real de deslocamento.
 
 ## Comparação
-(pendente — preencher no gate visual após a fatia da tela)
+2026-12-28 | agy (gemini-4-neon, medium) | abertas: alta 0, média 0, baixa 3
+- baixa | peso Regular das fontes locais (Newsreader/Inter da base 2.3) com reforço sutil nos títulos versus 500/600 do protótipo.
+- baixa | pequenas diferenças de quebra de linha no texto da folha do PDF e altura total da folha.
+- baixa | aproximação vetorial dos ícones da barra de ferramentas do PDF (`fit_width`, `fullscreen`).

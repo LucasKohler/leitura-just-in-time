@@ -1,0 +1,3230 @@
+use egui::{
+    Align2, Color32, Context, FontId, Id, Key, Painter, Pos2, Rect, Sense, Stroke, StrokeKind,
+    TextureHandle, TextureOptions, Ui, Vec2,
+};
+
+use crate::modelos::{BlocoRelatorio, CitacaoPagina, Prioridade, RelatorioCapitulo};
+use crate::pdf::{self, MotorPdf, OcorrenciaBusca, PaginaRenderizada, RetanguloNormalizado};
+use crate::ui::chrome::{self, ConfigChrome};
+use crate::ui::componentes;
+use crate::ui::fixtures;
+use crate::ui::tema::{
+    self, ACENTO_FUNDO_SUAVE, ACENTO_HOVER, ACENTO_PRIMARIO, ACENTO_TEXTO_ATIVO, DIVISORIA,
+    FUNDO_CHROME, FUNDO_FOLHA, FUNDO_PRINCIPAL, FUNDO_VIEWPORT_PDF, PRIORIDADE_RELATORIO,
+    RAIO_BOTAO, TEXTO_DISCRETO, TEXTO_PRIMARIO, TEXTO_SECUNDARIO,
+};
+
+// Equivalente pré-multiplicado de rgba(253, 230, 138, 0.45), a cor do
+// trecho sincronizado do protótipo sobre a folha branca.
+const DESTAQUE_FOLHA: Color32 = Color32::from_rgba_premultiplied(114, 104, 62, 115);
+
+pub const LARGURA_SIDEBAR: f32 = tema::LARGURA_SIDEBAR_ESTUDIO;
+pub const ALTURA_CHROME: f32 = tema::ALTURA_CHROME;
+pub const ALTURA_BARRA_PDF: f32 = 40.0;
+pub const ALTURA_RODAPE_RELATORIO: f32 = 56.0;
+pub const LARGURA_RELATORIO_1440: f32 = 640.0;
+pub const LARGURA_FOLHA_PDF: f32 = 520.0;
+pub const PASSO_ZOOM: u16 = 10;
+pub const ZOOM_MIN: u16 = 50;
+pub const ZOOM_MAX: u16 = 300;
+pub const GAP_SECOES: f32 = 24.0;
+
+const LINHA_CORPO: f32 = 22.0;
+const LINHA_TITULO_SECAO: f32 = 24.0;
+const LINHA_TITULO_FOLHA: f32 = 28.0;
+const PADDING_RELATORIO_X: f32 = 32.0;
+const PADDING_RELATORIO_Y: f32 = 24.0;
+const PADDING_FOLHA_X: f32 = 40.0;
+const PADDING_FOLHA_Y: f32 = 44.0;
+const LARGURA_BUSCA_CHROME: f32 = 288.0;
+const ALTURA_FOLHA_ESTIMADA: f32 = 592.0;
+
+const ABAS_ESTUDIO: [&str; 3] = ["Mapa", "Leitura", "Fixação"];
+
+const FOLHA_TITULO: &str = "Operational vs. Structural Characteristics";
+const FOLHA_PARAGRAFO_1: &str = "Architectural characteristics define the operational and structural capabilities that a system must exhibit to succeed outside its domain logic. While domain requirements express what the software does, architectural characteristics specify how well it performs, scales, and endures change over time.";
+const FOLHA_PARAGRAFO_3: &str = "Consequently, architects rarely design for the maximum possible score on any single characteristic. Instead, they establish explicit trade-offs that balance availability, fault tolerance, and structural clarity against delivery constraints.";
+const FOLHA_EDITORA: &str = "O'Reilly Media";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbaEstudio {
+    Mapa,
+    Leitura,
+    Fixacao,
+}
+
+impl AbaEstudio {
+    pub fn rotulo(self) -> &'static str {
+        match self {
+            AbaEstudio::Mapa => "Mapa",
+            AbaEstudio::Leitura => "Leitura",
+            AbaEstudio::Fixacao => "Fixação",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AcaoEstudio {
+    PraticarFixacao,
+    IrParaFixacao,
+    TrocarAba(AbaEstudio),
+    SelecionarCapitulo(usize),
+    SincronizarCitacao { indice: usize, pagina_pdf: u32 },
+    BuscarNoPdf(String),
+    AbrirLeitor,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DestaquePdf {
+    pub pagina_pdf: u32,
+    pub rotulo: String,
+    pub titulo: String,
+    pub trecho: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CitacaoEstudio {
+    pub rotulo: String,
+    pub pagina_impressa_inicio: Option<u32>,
+    pub pagina_impressa_fim: Option<u32>,
+    pub pagina_pdf_inicio: u32,
+    pub pagina_pdf_fim: u32,
+    pub explicita_pdf: bool,
+    pub ativa: bool,
+    pub sincronizada: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemRelatorio {
+    pub texto: String,
+    pub marcador: bool,
+    pub citacoes: Vec<usize>,
+    pub enfase_inicial: bool,
+    pub mono_inicial: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SecaoRelatorio {
+    pub titulo: String,
+    pub itens: Vec<ItemRelatorio>,
+    pub citacoes_titulo: Vec<usize>,
+    pub gap_titulo: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapituloEstudio {
+    pub numero: u32,
+    pub rotulo: String,
+    pub prioridade: Prioridade,
+    pub ativo: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeometriaEstudio {
+    pub tela: Rect,
+    pub chrome: Rect,
+    pub sidebar: Rect,
+    pub relatorio: Option<Rect>,
+    pub leitor: Rect,
+    pub barra_leitor: Rect,
+    pub folha: Option<Rect>,
+    pub abas: [Rect; 3],
+    pub capitulos: Vec<Rect>,
+    pub chips: Vec<Rect>,
+    pub anterior: Rect,
+    pub proxima: Rect,
+    pub zoom_menos: Rect,
+    pub zoom_mais: Rect,
+    pub botao_busca_pdf: Rect,
+    pub botao_ajuste_largura: Rect,
+    pub botao_modo_foco: Rect,
+    pub campo_busca_pdf: Option<Rect>,
+    pub aviso_fallback: Option<Rect>,
+    pub botao_praticar: Option<Rect>,
+    pub link_fixacao: Option<Rect>,
+    pub botao_abrir_pdf: Option<Rect>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pendente {
+    Sincronizar(usize),
+    Anterior,
+    Proxima,
+    ZoomMenos,
+    ZoomMais,
+    AlternarFoco,
+    AlternarAjusteLargura,
+    AbrirBuscaPdf,
+    FocarBuscaPdf,
+    PraticarFixacao,
+    IrParaFixacao,
+    TrocarAba(AbaEstudio),
+    SelecionarCapitulo(usize),
+    AbrirLeitor,
+}
+
+struct CacheRender {
+    chave: (usize, u16, Option<String>),
+    pagina: PaginaRenderizada,
+    textura: Option<TextureHandle>,
+}
+
+pub struct TelaEstudio {
+    pub livro: String,
+    pub breadcrumb: Vec<String>,
+    pub texto_busca: String,
+    pub abas: [&'static str; 3],
+    pub aba_ativa: AbaEstudio,
+    pub capitulos: Vec<CapituloEstudio>,
+    pub capitulo_ativo: usize,
+    pub capitulo: String,
+    pub prioridade: Prioridade,
+    pub prioridade_rotulo: String,
+    pub secoes: Vec<SecaoRelatorio>,
+    pub citacoes: Vec<CitacaoEstudio>,
+    pub rodape_sincronia: String,
+    pub acao_primaria: String,
+    pub modo_foco_pdf: bool,
+    pub ajuste_largura: bool,
+    pub pagina_atual: usize,
+    pub total_paginas: usize,
+    pub zoom_pct: u16,
+    pub offset_pdf: i32,
+    pub busca_pdf: String,
+    pub busca_pdf_aberta: bool,
+    pub busca_pdf_focada: bool,
+    pub resultados_busca: Vec<OcorrenciaBusca>,
+    pub indice_busca: usize,
+    pub modo_fallback: bool,
+    pub erro_pdf: Option<String>,
+    pub destaque: Option<DestaquePdf>,
+    pub citacao_ativa: Option<usize>,
+    pub ultima_acao: Option<AcaoEstudio>,
+    origem_fixture: bool,
+    cabecalho_pagina: String,
+    folha_destaque_texto: String,
+    termo_busca_ativo: Option<String>,
+    motor: Option<Box<dyn MotorPdf>>,
+    render_cache: Option<CacheRender>,
+    ultima_geometria: GeometriaEstudio,
+}
+
+impl std::fmt::Debug for TelaEstudio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TelaEstudio")
+            .field("livro", &self.livro)
+            .field("capitulo", &self.capitulo)
+            .field("aba_ativa", &self.aba_ativa)
+            .field("pagina_atual", &self.pagina_atual)
+            .field("total_paginas", &self.total_paginas)
+            .field("zoom_pct", &self.zoom_pct)
+            .field("modo_foco_pdf", &self.modo_foco_pdf)
+            .field("modo_fallback", &self.modo_fallback)
+            .finish()
+    }
+}
+
+fn rect_vazio() -> Rect {
+    Rect::from_min_size(Pos2::ZERO, Vec2::ZERO)
+}
+
+fn rotulo_prioridade(prioridade: &Prioridade) -> &'static str {
+    match prioridade {
+        Prioridade::LerNoOriginal => "Ler no original",
+        Prioridade::SoRelatorio => "Só relatório",
+        Prioridade::Referencia => "Referência",
+    }
+}
+
+fn numeros_no_texto(texto: &str) -> Vec<u32> {
+    let mut numeros = Vec::new();
+    let mut atual = String::new();
+    for caractere in texto.chars() {
+        if caractere.is_ascii_digit() {
+            atual.push(caractere);
+        } else if !atual.is_empty() {
+            if let Ok(numero) = atual.parse::<u32>() {
+                numeros.push(numero);
+            }
+            atual.clear();
+        }
+    }
+    if !atual.is_empty() {
+        if let Ok(numero) = atual.parse::<u32>() {
+            numeros.push(numero);
+        }
+    }
+    numeros
+}
+
+fn interpretar_rotulo(
+    rotulo: &str,
+    offset: i32,
+) -> (Option<u32>, Option<u32>, u32, u32, bool) {
+    let numeros = numeros_no_texto(rotulo);
+    let inicio = *numeros.first().unwrap_or(&1);
+    let fim = *numeros.get(1).unwrap_or(&inicio);
+    let explicita_pdf = rotulo.to_lowercase().contains("pdf");
+    if explicita_pdf {
+        let pdf_inicio = inicio.max(1);
+        let pdf_fim = fim.max(pdf_inicio);
+        (None, None, pdf_inicio, pdf_fim, true)
+    } else {
+        let pdf_inicio = (inicio as i64 + offset as i64).max(1) as u32;
+        let pdf_fim = (fim as i64 + offset as i64).max(pdf_inicio as i64) as u32;
+        (Some(inicio), Some(fim), pdf_inicio, pdf_fim, false)
+    }
+}
+
+fn citacao_de_modelo(citacao: &CitacaoPagina, offset: i32) -> CitacaoEstudio {
+    let (pagina_impressa_inicio, pagina_impressa_fim, pdf_inicio, pdf_fim, explicita_pdf) =
+        if let Some(pdf_inicio) = citacao.pagina_pdf_inicio {
+            let pdf_inicio = pdf_inicio.max(1);
+            let pdf_fim = citacao.pagina_pdf_fim.unwrap_or(pdf_inicio).max(pdf_inicio);
+            (
+                citacao.pagina_impressa_inicio,
+                citacao.pagina_impressa_fim,
+                pdf_inicio,
+                pdf_fim,
+                citacao.explicita_pdf,
+            )
+        } else if let Some(impressa) = citacao.pagina_impressa_inicio {
+            let impressa_fim = citacao.pagina_impressa_fim.unwrap_or(impressa);
+            let pdf_inicio = (impressa as i64 + offset as i64).max(1) as u32;
+            let pdf_fim = (impressa_fim as i64 + offset as i64).max(pdf_inicio as i64) as u32;
+            (
+                Some(impressa),
+                Some(impressa_fim),
+                pdf_inicio,
+                pdf_fim,
+                false,
+            )
+        } else {
+            (None, None, 1, 1, citacao.explicita_pdf)
+        };
+
+    let rotulo = if citacao.texto_original.trim().is_empty() {
+        if explicita_pdf {
+            if pdf_inicio == pdf_fim {
+                format!("PDF {pdf_inicio}")
+            } else {
+                format!("PDF {pdf_inicio}–{pdf_fim}")
+            }
+        } else if let Some(impressa) = pagina_impressa_inicio {
+            let fim = pagina_impressa_fim.unwrap_or(impressa);
+            if impressa == fim {
+                format!("p. {impressa}")
+            } else {
+                format!("p. {impressa}–{fim}")
+            }
+        } else {
+            format!("p. {pdf_inicio}")
+        }
+    } else {
+        citacao.texto_original.trim().to_string()
+    };
+
+    CitacaoEstudio {
+        rotulo,
+        pagina_impressa_inicio,
+        pagina_impressa_fim,
+        pagina_pdf_inicio: pdf_inicio,
+        pagina_pdf_fim: pdf_fim,
+        explicita_pdf,
+        ativa: false,
+        sincronizada: false,
+    }
+}
+
+fn limpar_rotulos_citacoes(texto: &str, rotulos: &[String]) -> String {
+    let mut limpo = texto.to_string();
+    for rotulo in rotulos {
+        let rotulo = rotulo.trim();
+        if !rotulo.is_empty() {
+            limpo = limpo.replace(rotulo, "");
+        }
+    }
+    loop {
+        let proximo = limpo
+            .replace("()", "")
+            .replace("( )", "")
+            .replace("(  )", "")
+            .replace("[]", "");
+        if proximo == limpo {
+            break;
+        }
+        limpo = proximo;
+    }
+    for (de, para) in [
+        (" .", "."),
+        (" ,", ","),
+        (" ;", ";"),
+        (" :", ":"),
+        (" ?", "?"),
+        (" !", "!"),
+    ] {
+        limpo = limpo.replace(de, para);
+    }
+    limpo.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn geometria_base(tela: Rect, modo_foco: bool, quantidade_capitulos: usize) -> GeometriaEstudio {
+    let chrome = Rect::from_min_size(Pos2::new(tela.left(), tela.top()), Vec2::new(tela.width(), ALTURA_CHROME));
+    let sidebar = Rect::from_min_max(
+        Pos2::new(tela.left(), chrome.bottom()),
+        Pos2::new(tela.left() + LARGURA_SIDEBAR, tela.bottom()),
+    );
+
+    let largura_relatorio = if modo_foco {
+        0.0
+    } else {
+        LARGURA_RELATORIO_1440.min((tela.width() - LARGURA_SIDEBAR - 240.0).max(320.0))
+    };
+    let relatorio = if modo_foco {
+        None
+    } else {
+        Some(Rect::from_min_max(
+            Pos2::new(sidebar.right(), chrome.bottom()),
+            Pos2::new(sidebar.right() + largura_relatorio, tela.bottom()),
+        ))
+    };
+    let leitor = Rect::from_min_max(
+        Pos2::new(
+            relatorio.map(|rect| rect.right()).unwrap_or(sidebar.right()),
+            chrome.bottom(),
+        ),
+        Pos2::new(tela.right(), tela.bottom()),
+    );
+    let barra_leitor = Rect::from_min_size(
+        Pos2::new(leitor.left(), leitor.top()),
+        Vec2::new(leitor.width(), ALTURA_BARRA_PDF),
+    );
+
+    // Sidebar: seletor, abas segmentadas e lista de capítulos.
+    let inner_x = sidebar.left() + 8.0;
+    let inner_top = sidebar.top() + 12.0;
+    let inner_width = LARGURA_SIDEBAR - 16.0;
+    let selector = Rect::from_min_size(Pos2::new(inner_x, inner_top), Vec2::new(inner_width, 28.0));
+    let tabs_track = Rect::from_min_size(
+        Pos2::new(inner_x, selector.bottom() + 16.0),
+        Vec2::new(inner_width, 32.0),
+    );
+    let padding_abas = 3.0;
+    let largura_aba = (tabs_track.width() - padding_abas * 2.0) / 3.0;
+    let abas = [
+        Rect::from_min_size(
+            Pos2::new(tabs_track.left() + padding_abas, tabs_track.top() + padding_abas),
+            Vec2::new(largura_aba, 26.0),
+        ),
+        Rect::from_min_size(
+            Pos2::new(
+                tabs_track.left() + padding_abas + largura_aba,
+                tabs_track.top() + padding_abas,
+            ),
+            Vec2::new(largura_aba, 26.0),
+        ),
+        Rect::from_min_size(
+            Pos2::new(
+                tabs_track.left() + padding_abas + largura_aba * 2.0,
+                tabs_track.top() + padding_abas,
+            ),
+            Vec2::new(largura_aba, 26.0),
+        ),
+    ];
+    let mut capitulos = Vec::with_capacity(quantidade_capitulos);
+    for indice in 0..quantidade_capitulos {
+        capitulos.push(Rect::from_min_size(
+            Pos2::new(
+                inner_x,
+                tabs_track.bottom() + 16.0 + indice as f32 * 32.0,
+            ),
+            Vec2::new(inner_width, 30.0),
+        ));
+    }
+
+    let folha_largura = if modo_foco { 720.0 } else { LARGURA_FOLHA_PDF };
+    let folha_esquerda = leitor.center().x - folha_largura / 2.0;
+    let folha_top = barra_leitor.bottom() + 24.0;
+    let folha = Some(Rect::from_min_size(
+        Pos2::new(folha_esquerda, folha_top),
+        Vec2::new(folha_largura, ALTURA_FOLHA_ESTIMADA),
+    ));
+
+    // Aproximação dos controles da barra do leitor; o desenho refina com
+    // larguras reais das fontes.
+    let barra_y = barra_leitor.top() + 6.0;
+    let anterior = Rect::from_min_size(Pos2::new(leitor.left() + 16.0, barra_y), Vec2::splat(28.0));
+    let proxima = Rect::from_min_size(Pos2::new(anterior.right() + 68.0, barra_y), Vec2::splat(28.0));
+    let largura_foco = 136.0;
+    let botao_modo_foco = Rect::from_min_size(
+        Pos2::new(leitor.right() - 16.0 - largura_foco, barra_y),
+        Vec2::new(largura_foco, 28.0),
+    );
+    let botao_ajuste_largura =
+        Rect::from_min_size(Pos2::new(botao_modo_foco.left() - 4.0 - 28.0, barra_y), Vec2::splat(28.0));
+    let botao_busca_pdf = Rect::from_min_size(
+        Pos2::new(botao_ajuste_largura.left() - 4.0 - 28.0, barra_y),
+        Vec2::splat(28.0),
+    );
+    let centro_zona = (proxima.right() + botao_busca_pdf.left()) / 2.0;
+    let largura_zoom = 98.0;
+    let zoom_menos = Rect::from_min_size(
+        Pos2::new(centro_zona - largura_zoom / 2.0, barra_y),
+        Vec2::splat(28.0),
+    );
+    let zoom_mais = Rect::from_min_size(
+        Pos2::new(zoom_menos.right() + 42.0, barra_y),
+        Vec2::splat(28.0),
+    );
+
+    GeometriaEstudio {
+        tela,
+        chrome,
+        sidebar,
+        relatorio,
+        leitor,
+        barra_leitor,
+        folha,
+        abas,
+        capitulos,
+        chips: Vec::new(),
+        anterior,
+        proxima,
+        zoom_menos,
+        zoom_mais,
+        botao_busca_pdf,
+        botao_ajuste_largura,
+        botao_modo_foco,
+        campo_busca_pdf: None,
+        aviso_fallback: None,
+        botao_praticar: None,
+        link_fixacao: None,
+        botao_abrir_pdf: None,
+    }
+}
+
+pub fn geometria_1440() -> GeometriaEstudio {
+    let tela = Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0));
+    geometria_base(tela, false, 8)
+}
+
+impl TelaEstudio {
+    pub fn geometria_1440() -> GeometriaEstudio {
+        crate::ui::telas::estudio::geometria_1440()
+    }
+
+    pub fn da_fixture() -> Self {
+        let fixture = fixtures::estudio_pdf();
+        let mapa = fixtures::mapa_livro();
+        let offset_pdf = mapa.offset_pdf;
+
+        let citacoes: Vec<CitacaoEstudio> = fixture
+            .citacoes
+            .iter()
+            .map(|citacao| {
+                let (pagina_impressa_inicio, pagina_impressa_fim, pdf_inicio, pdf_fim, explicita_pdf) =
+                    interpretar_rotulo(citacao.rotulo, offset_pdf);
+                CitacaoEstudio {
+                    rotulo: citacao.rotulo.to_string(),
+                    pagina_impressa_inicio,
+                    pagina_impressa_fim,
+                    pagina_pdf_inicio: pdf_inicio,
+                    pagina_pdf_fim: pdf_fim,
+                    explicita_pdf,
+                    ativa: citacao.ativa,
+                    sincronizada: citacao.sincronizada,
+                }
+            })
+            .collect();
+
+        let secoes: Vec<SecaoRelatorio> = fixture
+            .secoes
+            .iter()
+            .enumerate()
+            .map(|(indice_secao, secao)| {
+                let quantidade_itens = secao.itens.len();
+                let itens = secao
+                    .itens
+                    .iter()
+                    .enumerate()
+                    .map(|(indice_item, texto)| {
+                        let citacoes_item = if indice_item + 1 == quantidade_itens {
+                            fixture
+                                .citacoes
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, citacao)| secao.citacoes.contains(&citacao.rotulo))
+                                .map(|(indice, _)| indice)
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        ItemRelatorio {
+                            texto: texto.to_string(),
+                            marcador: indice_secao > 0,
+                            citacoes: citacoes_item,
+                            enfase_inicial: indice_secao == 1 && indice_item < 2,
+                            mono_inicial: indice_secao == 2,
+                        }
+                    })
+                    .collect();
+                SecaoRelatorio {
+                    titulo: secao.titulo.to_string(),
+                    itens,
+                    citacoes_titulo: Vec::new(),
+                    gap_titulo: if indice_secao == 0 { 4.0 } else { 8.0 },
+                }
+            })
+            .collect();
+
+        let capitulos: Vec<CapituloEstudio> = mapa
+            .capitulos
+            .iter()
+            .map(|capitulo| CapituloEstudio {
+                numero: capitulo.numero,
+                rotulo: capitulo.rotulo.to_string(),
+                prioridade: capitulo.prioridade.clone(),
+                ativo: capitulo.selecionado,
+            })
+            .collect();
+        let capitulo_ativo = mapa
+            .capitulos
+            .iter()
+            .position(|capitulo| capitulo.selecionado)
+            .unwrap_or(3);
+
+        let citacao_ativa = citacoes.iter().position(|citacao| citacao.ativa);
+        let destaque = citacao_ativa.and_then(|indice| citacoes.get(indice)).map(|citacao| DestaquePdf {
+            pagina_pdf: fixture.pdf.pagina_atual,
+            rotulo: citacao.rotulo.clone(),
+            titulo: fixture.pdf.destaque_titulo.to_string(),
+            trecho: Some(fixture.pdf.destaque_texto.to_string()),
+        });
+
+        let tela = Self {
+            livro: fixture.livro.to_string(),
+            breadcrumb: fixture
+                .breadcrumb
+                .iter()
+                .map(|item| item.to_string())
+                .collect(),
+            texto_busca: fixture.texto_busca.to_string(),
+            abas: ABAS_ESTUDIO,
+            aba_ativa: AbaEstudio::Leitura,
+            capitulos,
+            capitulo_ativo,
+            capitulo: fixture.capitulo.to_string(),
+            prioridade: fixture.prioridade.clone(),
+            prioridade_rotulo: fixture.prioridade_rotulo.to_string(),
+            secoes,
+            citacoes,
+            rodape_sincronia: fixture.rodape_sincronia.to_string(),
+            acao_primaria: fixture.acao_primaria.to_string(),
+            modo_foco_pdf: false,
+            ajuste_largura: false,
+            pagina_atual: fixture.pdf.pagina_atual as usize,
+            total_paginas: fixture.pdf.total_paginas as usize,
+            zoom_pct: fixture.pdf.zoom_pct,
+            offset_pdf,
+            busca_pdf: String::new(),
+            busca_pdf_aberta: false,
+            busca_pdf_focada: false,
+            resultados_busca: Vec::new(),
+            indice_busca: 0,
+            modo_fallback: false,
+            erro_pdf: None,
+            destaque,
+            citacao_ativa,
+            ultima_acao: None,
+            origem_fixture: true,
+            cabecalho_pagina: fixture.pdf.cabecalho_pagina.to_string(),
+            folha_destaque_texto: fixture.pdf.destaque_texto.to_string(),
+            termo_busca_ativo: None,
+            motor: None,
+            render_cache: None,
+            ultima_geometria: geometria_base(
+                Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)),
+                false,
+                mapa.capitulos.len(),
+            ),
+        };
+        let mut tela = tela;
+        tela.ultima_geometria.capitulos = geometria_base(
+            Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)),
+            false,
+            tela.capitulos.len(),
+        )
+        .capitulos;
+        tela
+    }
+
+    pub fn de_relatorio(livro: impl Into<String>, relatorio: &RelatorioCapitulo) -> Self {
+        let livro = livro.into();
+        let titulo = if relatorio.titulo.trim().is_empty() {
+            "Capítulo sem título".to_string()
+        } else {
+            relatorio.titulo.trim().to_string()
+        };
+        let prioridade = relatorio
+            .prioridade
+            .clone()
+            .unwrap_or(Prioridade::LerNoOriginal);
+        let offset_pdf = relatorio.offset_pdf.unwrap_or(0);
+
+        let mut citacoes: Vec<CitacaoEstudio> = Vec::new();
+        let mut secoes: Vec<SecaoRelatorio> = Vec::new();
+        let mut secao_atual: Option<SecaoRelatorio> = None;
+
+        fn converter_citacoes(
+            origem: &[CitacaoPagina],
+            offset: i32,
+            destino: &mut Vec<CitacaoEstudio>,
+        ) -> Vec<String> {
+            let mut rotulos = Vec::new();
+            for citacao in origem {
+                let convertida = citacao_de_modelo(citacao, offset);
+                rotulos.push(convertida.rotulo.clone());
+                destino.push(convertida);
+            }
+            rotulos
+        }
+
+        for bloco in &relatorio.blocos {
+            match bloco {
+                BlocoRelatorio::Heading {
+                    nivel,
+                    texto,
+                    citacoes: cits,
+                } => {
+                    if *nivel <= 1 {
+                        continue;
+                    }
+                    if let Some(secao) = secao_atual.take() {
+                        if !secao.titulo.is_empty() || !secao.itens.is_empty() {
+                            secoes.push(secao);
+                        }
+                    }
+                    let inicio = citacoes.len();
+                    let rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
+                    let indices: Vec<usize> = (inicio..citacoes.len()).collect();
+                    let titulo_secao = limpar_rotulos_citacoes(texto, &rotulos);
+                    secao_atual = Some(SecaoRelatorio {
+                        titulo: titulo_secao,
+                        itens: Vec::new(),
+                        citacoes_titulo: indices,
+                        gap_titulo: 8.0,
+                    });
+                }
+                BlocoRelatorio::Paragrafo {
+                    texto,
+                    citacoes: cits,
+                } => {
+                    let inicio = citacoes.len();
+                    let rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
+                    let indices: Vec<usize> = (inicio..citacoes.len()).collect();
+                    let limpo = limpar_rotulos_citacoes(texto, &rotulos);
+                    let secao = secao_atual.get_or_insert_with(|| SecaoRelatorio {
+                        titulo: String::new(),
+                        itens: Vec::new(),
+                        citacoes_titulo: Vec::new(),
+                        gap_titulo: 8.0,
+                    });
+                    secao.itens.push(ItemRelatorio {
+                        texto: limpo,
+                        marcador: false,
+                        citacoes: indices,
+                        enfase_inicial: false,
+                        mono_inicial: false,
+                    });
+                }
+                BlocoRelatorio::Lista {
+                    itens,
+                    citacoes: cits,
+                    ..
+                } => {
+                    let inicio = citacoes.len();
+                    let rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
+                    let indices: Vec<usize> = (inicio..citacoes.len()).collect();
+                    let secao = secao_atual.get_or_insert_with(|| SecaoRelatorio {
+                        titulo: String::new(),
+                        itens: Vec::new(),
+                        citacoes_titulo: Vec::new(),
+                        gap_titulo: 8.0,
+                    });
+                    let quantidade = itens.len();
+                    for (indice, item) in itens.iter().enumerate() {
+                        let limpo = limpar_rotulos_citacoes(item, &rotulos);
+                        secao.itens.push(ItemRelatorio {
+                            texto: limpo,
+                            marcador: true,
+                            citacoes: if indice + 1 == quantidade {
+                                indices.clone()
+                            } else {
+                                Vec::new()
+                            },
+                            enfase_inicial: false,
+                            mono_inicial: false,
+                        });
+                    }
+                }
+                BlocoRelatorio::Citacao {
+                    texto,
+                    citacoes: cits,
+                } => {
+                    let inicio = citacoes.len();
+                    let rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
+                    let indices: Vec<usize> = (inicio..citacoes.len()).collect();
+                    let limpo = limpar_rotulos_citacoes(texto, &rotulos);
+                    let secao = secao_atual.get_or_insert_with(|| SecaoRelatorio {
+                        titulo: String::new(),
+                        itens: Vec::new(),
+                        citacoes_titulo: Vec::new(),
+                        gap_titulo: 8.0,
+                    });
+                    secao.itens.push(ItemRelatorio {
+                        texto: format!("“{limpo}”"),
+                        marcador: false,
+                        citacoes: indices,
+                        enfase_inicial: false,
+                        mono_inicial: false,
+                    });
+                }
+                BlocoRelatorio::Tabela {
+                    linhas,
+                    citacoes: cits,
+                    ..
+                } => {
+                    let inicio = citacoes.len();
+                    let rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
+                    let indices: Vec<usize> = (inicio..citacoes.len()).collect();
+                    let secao = secao_atual.get_or_insert_with(|| SecaoRelatorio {
+                        titulo: String::new(),
+                        itens: Vec::new(),
+                        citacoes_titulo: Vec::new(),
+                        gap_titulo: 8.0,
+                    });
+                    let quantidade = linhas.len();
+                    for (indice, linha) in linhas.iter().enumerate() {
+                        let texto = limpar_rotulos_citacoes(&linha.join(" — "), &rotulos);
+                        secao.itens.push(ItemRelatorio {
+                            texto,
+                            marcador: true,
+                            citacoes: if indice + 1 == quantidade {
+                                indices.clone()
+                            } else {
+                                Vec::new()
+                            },
+                            enfase_inicial: false,
+                            mono_inicial: false,
+                        });
+                    }
+                }
+                BlocoRelatorio::Codigo { conteudo, .. } => {
+                    let texto = conteudo.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if !texto.is_empty() {
+                        let secao = secao_atual.get_or_insert_with(|| SecaoRelatorio {
+                            titulo: String::new(),
+                            itens: Vec::new(),
+                            citacoes_titulo: Vec::new(),
+                            gap_titulo: 8.0,
+                        });
+                        secao.itens.push(ItemRelatorio {
+                            texto,
+                            marcador: false,
+                            citacoes: Vec::new(),
+                            enfase_inicial: false,
+                            mono_inicial: true,
+                        });
+                    }
+                }
+            }
+        }
+        if let Some(secao) = secao_atual.take() {
+            if !secao.titulo.is_empty() || !secao.itens.is_empty() {
+                secoes.push(secao);
+            }
+        }
+
+        let mut tela = Self {
+            livro,
+            breadcrumb: vec![String::new(), titulo.clone()],
+            texto_busca: "Buscar no livro".to_string(),
+            abas: ABAS_ESTUDIO,
+            aba_ativa: AbaEstudio::Leitura,
+            capitulos: vec![CapituloEstudio {
+                numero: relatorio.numero.unwrap_or(1),
+                rotulo: titulo.clone(),
+                prioridade: prioridade.clone(),
+                ativo: true,
+            }],
+            capitulo_ativo: 0,
+            capitulo: titulo.clone(),
+            prioridade,
+            prioridade_rotulo: rotulo_prioridade(
+                relatorio
+                    .prioridade
+                    .as_ref()
+                    .unwrap_or(&Prioridade::LerNoOriginal),
+            )
+            .to_string(),
+            secoes,
+            citacoes,
+            rodape_sincronia: "Sincronizado com folha 1 do PDF".to_string(),
+            acao_primaria: "Praticar fixação".to_string(),
+            modo_foco_pdf: false,
+            ajuste_largura: false,
+            pagina_atual: 1,
+            total_paginas: 1,
+            zoom_pct: 110,
+            offset_pdf,
+            busca_pdf: String::new(),
+            busca_pdf_aberta: false,
+            busca_pdf_focada: false,
+            resultados_busca: Vec::new(),
+            indice_busca: 0,
+            modo_fallback: false,
+            erro_pdf: None,
+            destaque: None,
+            citacao_ativa: None,
+            ultima_acao: None,
+            origem_fixture: false,
+            cabecalho_pagina: titulo.clone(),
+            folha_destaque_texto: String::new(),
+            termo_busca_ativo: None,
+            motor: None,
+            render_cache: None,
+            ultima_geometria: geometria_base(
+                Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)),
+                false,
+                1,
+            ),
+        };
+        tela.breadcrumb[0] = tela.livro.clone();
+        tela
+    }
+
+    pub fn com_motor(mut self, motor: Box<dyn MotorPdf>) -> Self {
+        let total = motor.total_paginas().max(1);
+        self.total_paginas = total;
+        self.modo_fallback = motor.modo_fallback();
+        self.motor = Some(motor);
+        self.render_cache = None;
+        if self.pagina_atual == 0 {
+            self.pagina_atual = 1;
+        }
+        if self.pagina_atual > total {
+            self.pagina_atual = total;
+        }
+        self.rodape_sincronia = format!("Sincronizado com folha {} do PDF", self.pagina_atual);
+        self
+    }
+
+    pub fn com_erro_pdf(mut self, mensagem: impl Into<String>) -> Self {
+        self.erro_pdf = Some(mensagem.into());
+        self.folha_destaque_texto.clear();
+        self
+    }
+
+    pub fn geometria(&self) -> GeometriaEstudio {
+        self.ultima_geometria.clone()
+    }
+
+    pub fn selecionar_citacao(&mut self, indice: usize) {
+        let Some(citacao) = self.citacoes.get(indice).cloned() else {
+            return;
+        };
+        let pagina = pdf::clamp_pagina(citacao.pagina_pdf_inicio as usize, self.total_paginas);
+        self.pagina_atual = pagina;
+        self.citacao_ativa = Some(indice);
+        for (posicao, item) in self.citacoes.iter_mut().enumerate() {
+            item.ativa = posicao == indice;
+            item.sincronizada = posicao == indice;
+        }
+        let trecho = if self.origem_fixture && citacao.rotulo == "p. 52–55" {
+            Some(self.folha_destaque_texto.clone())
+        } else {
+            None
+        };
+        self.destaque = Some(DestaquePdf {
+            pagina_pdf: pagina as u32,
+            rotulo: citacao.rotulo.clone(),
+            titulo: format!("Citação sincronizada [{}]", citacao.rotulo),
+            trecho,
+        });
+        self.rodape_sincronia = format!("Sincronizado com folha {pagina} do PDF");
+        self.termo_busca_ativo = None;
+        self.ultima_acao = Some(AcaoEstudio::SincronizarCitacao {
+            indice,
+            pagina_pdf: pagina as u32,
+        });
+    }
+
+    fn definir_pagina_manual(&mut self, pagina: usize) {
+        let pagina = pdf::clamp_pagina(pagina, self.total_paginas);
+        self.pagina_atual = pagina;
+        self.rodape_sincronia = format!("Sincronizado com folha {pagina} do PDF");
+        self.citacao_ativa = None;
+        for citacao in &mut self.citacoes {
+            citacao.ativa = false;
+            citacao.sincronizada = false;
+        }
+        self.destaque = None;
+        self.termo_busca_ativo = None;
+    }
+
+    fn pagina_anterior(&mut self) {
+        if self.pagina_atual > 1 {
+            self.definir_pagina_manual(self.pagina_atual - 1);
+        }
+    }
+
+    fn proxima_pagina(&mut self) {
+        if self.pagina_atual < self.total_paginas {
+            self.definir_pagina_manual(self.pagina_atual + 1);
+        }
+    }
+
+    fn aumentar_zoom(&mut self) {
+        self.zoom_pct = (self.zoom_pct + PASSO_ZOOM).min(ZOOM_MAX);
+        self.ajuste_largura = false;
+    }
+
+    fn diminuir_zoom(&mut self) {
+        self.zoom_pct = self.zoom_pct.saturating_sub(PASSO_ZOOM).max(ZOOM_MIN);
+        self.ajuste_largura = false;
+    }
+
+    fn abrir_busca_pdf(&mut self) {
+        self.busca_pdf_aberta = true;
+        self.busca_pdf_focada = true;
+    }
+
+    fn fechar_busca_pdf(&mut self) {
+        self.busca_pdf_aberta = false;
+        self.busca_pdf_focada = false;
+        self.busca_pdf.clear();
+        self.resultados_busca.clear();
+        self.indice_busca = 0;
+    }
+
+    fn executar_busca_pdf(&mut self) {
+        let consulta = self.busca_pdf.trim().to_string();
+        if consulta.is_empty() {
+            self.resultados_busca.clear();
+            return;
+        }
+        let resultados = if let Some(motor) = &self.motor {
+            motor.buscar_texto(&consulta)
+        } else {
+            let mut textos = vec![
+                FOLHA_TITULO.to_string(),
+                FOLHA_PARAGRAFO_1.to_string(),
+                FOLHA_PARAGRAFO_3.to_string(),
+                self.folha_destaque_texto.clone(),
+            ];
+            for secao in &self.secoes {
+                textos.push(secao.titulo.clone());
+                for item in &secao.itens {
+                    textos.push(item.texto.clone());
+                }
+            }
+            let minusculo = consulta.to_lowercase();
+            if textos
+                .iter()
+                .any(|texto| texto.to_lowercase().contains(&minusculo))
+            {
+                vec![OcorrenciaBusca {
+                    pagina_1based: self.pagina_atual,
+                    trecho: consulta.clone(),
+                }]
+            } else {
+                Vec::new()
+            }
+        };
+        self.resultados_busca = resultados;
+        self.indice_busca = 0;
+        if let Some(ocorrencia) = self.resultados_busca.first().cloned() {
+            let pagina = pdf::clamp_pagina(ocorrencia.pagina_1based, self.total_paginas);
+            self.pagina_atual = pagina;
+            self.citacao_ativa = None;
+            for citacao in &mut self.citacoes {
+                citacao.ativa = false;
+                citacao.sincronizada = false;
+            }
+            self.destaque = Some(DestaquePdf {
+                pagina_pdf: pagina as u32,
+                rotulo: format!("busca: {consulta}"),
+                titulo: format!("Ocorrência encontrada [{}]", ocorrencia.trecho),
+                trecho: Some(ocorrencia.trecho.clone()),
+            });
+            self.rodape_sincronia = format!("Sincronizado com folha {pagina} do PDF");
+            self.termo_busca_ativo = Some(consulta.clone());
+            self.ultima_acao = Some(AcaoEstudio::BuscarNoPdf(consulta));
+        }
+    }
+
+    fn processar_entrada_busca_pdf(&mut self, ctx: &Context) {
+        if !self.busca_pdf_aberta || !self.busca_pdf_focada {
+            return;
+        }
+        let eventos = ctx.input(|entrada| entrada.events.clone());
+        let mut executar = false;
+        for evento in eventos {
+            match evento {
+                egui::Event::Text(texto) => self.busca_pdf.push_str(&texto),
+                egui::Event::Key {
+                    key: Key::Backspace,
+                    pressed: true,
+                    ..
+                } => {
+                    self.busca_pdf.pop();
+                }
+                egui::Event::Key {
+                    key: Key::Enter,
+                    pressed: true,
+                    ..
+                } => {
+                    executar = true;
+                }
+                egui::Event::Key {
+                    key: Key::Escape,
+                    pressed: true,
+                    ..
+                } => {
+                    self.fechar_busca_pdf();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if executar {
+            self.executar_busca_pdf();
+        }
+    }
+
+    fn aplicar_pendente(&mut self, pendente: Pendente) {
+        match pendente {
+            Pendente::Sincronizar(indice) => self.selecionar_citacao(indice),
+            Pendente::Anterior => self.pagina_anterior(),
+            Pendente::Proxima => self.proxima_pagina(),
+            Pendente::ZoomMenos => self.diminuir_zoom(),
+            Pendente::ZoomMais => self.aumentar_zoom(),
+            Pendente::AlternarFoco => self.modo_foco_pdf = !self.modo_foco_pdf,
+            Pendente::AlternarAjusteLargura => {
+                self.ajuste_largura = !self.ajuste_largura;
+            }
+            Pendente::AbrirBuscaPdf => self.abrir_busca_pdf(),
+            Pendente::FocarBuscaPdf => self.busca_pdf_focada = true,
+            Pendente::PraticarFixacao => {
+                self.ultima_acao = Some(AcaoEstudio::PraticarFixacao);
+            }
+            Pendente::IrParaFixacao => {
+                self.ultima_acao = Some(AcaoEstudio::IrParaFixacao);
+            }
+            Pendente::TrocarAba(aba) => {
+                self.aba_ativa = aba;
+                self.ultima_acao = Some(AcaoEstudio::TrocarAba(aba));
+            }
+            Pendente::SelecionarCapitulo(indice) => {
+                if indice < self.capitulos.len() {
+                    self.capitulo_ativo = indice;
+                    for (posicao, capitulo) in self.capitulos.iter_mut().enumerate() {
+                        capitulo.ativo = posicao == indice;
+                    }
+                    self.ultima_acao = Some(AcaoEstudio::SelecionarCapitulo(indice));
+                }
+            }
+            Pendente::AbrirLeitor => {
+                self.ultima_acao = Some(AcaoEstudio::AbrirLeitor);
+            }
+        }
+    }
+
+    fn garantir_renderizacao_motor(&mut self, ctx: &Context) {
+        if self.erro_pdf.is_some() || self.motor.is_none() {
+            self.render_cache = None;
+            return;
+        }
+        let chave = (
+            self.pagina_atual,
+            self.zoom_pct,
+            self.termo_busca_ativo.clone(),
+        );
+        if self
+            .render_cache
+            .as_ref()
+            .map(|cache| cache.chave == chave)
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let pagina_atual = self.pagina_atual;
+        let zoom = self.zoom_pct;
+        let termo = self.termo_busca_ativo.clone();
+        let resultado = {
+            let motor = self.motor.as_ref().expect("motor presente");
+            motor.renderizar_pagina(pagina_atual, zoom as f32 / 100.0, termo.as_deref())
+        };
+        match resultado {
+            Ok(pagina) => {
+                let textura = if !pagina.modo_fallback
+                    && pagina.largura > 0
+                    && pagina.altura > 0
+                    && pagina.rgba.len() >= pagina.largura * pagina.altura * 4
+                {
+                    let imagem = egui::ColorImage::from_rgba_unmultiplied(
+                        [pagina.largura, pagina.altura],
+                        &pagina.rgba,
+                    );
+                    Some(ctx.load_texture(
+                        format!("estudio_pdf_{}_{}", pagina_atual, zoom),
+                        imagem,
+                        TextureOptions::LINEAR,
+                    ))
+                } else {
+                    None
+                };
+                self.render_cache = Some(CacheRender {
+                    chave,
+                    pagina,
+                    textura,
+                });
+            }
+            Err(_) => {
+                self.render_cache = None;
+            }
+        }
+    }
+
+    pub fn mostrar(&mut self, ctx: &Context) {
+        tema::aplicar_tema(ctx);
+        self.processar_entrada_busca_pdf(ctx);
+        self.garantir_renderizacao_motor(ctx);
+
+        let tela_rect = ctx.screen_rect();
+        let mut geo = geometria_base(tela_rect, self.modo_foco_pdf, self.capitulos.len());
+        geo.chips.resize(self.citacoes.len(), rect_vazio());
+        let mut pendente: Option<Pendente> = None;
+
+        let breadcrumb: Vec<&str> = self.breadcrumb.iter().map(String::as_str).collect();
+        let texto_busca = if self.texto_busca.trim().is_empty() {
+            "Buscar no livro"
+        } else {
+            self.texto_busca.as_str()
+        };
+        chrome::desenhar_barra_superior(
+            ctx,
+            &ConfigChrome {
+                breadcrumb: &breadcrumb,
+                mostrar_busca: true,
+                texto_busca,
+                acao_direita: None,
+                largura_busca: Some(LARGURA_BUSCA_CHROME),
+            },
+        );
+
+        {
+            let tela_ref: &TelaEstudio = self;
+            chrome::desenhar_sidebar_base(ctx, LARGURA_SIDEBAR, |ui| {
+                tela_ref.desenhar_sidebar(ui, &mut geo, &mut pendente);
+            });
+        }
+
+        {
+            let tela_ref: &TelaEstudio = self;
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(FUNDO_PRINCIPAL)
+                        .inner_margin(egui::Margin::same(0)),
+                )
+                .show(ctx, |ui| {
+                    tela_ref.desenhar_area_principal(ui, &mut geo, &mut pendente);
+                });
+        }
+
+        self.ultima_geometria = geo;
+        if let Some(pendente) = pendente {
+            self.aplicar_pendente(pendente);
+        }
+    }
+
+    fn desenhar_sidebar(
+        &self,
+        ui: &mut Ui,
+        geo: &mut GeometriaEstudio,
+        pendente: &mut Option<Pendente>,
+    ) {
+        let painter = ui.painter().clone();
+        let area = ui.max_rect();
+        painter.rect_filled(area, 0.0, FUNDO_CHROME);
+
+        let inner_x = area.left();
+        let inner_top = area.top();
+        let inner_width = area.width();
+
+        // Seletor compacto do livro.
+        let seletor = Rect::from_min_size(Pos2::new(inner_x, inner_top), Vec2::new(inner_width, 28.0));
+        painter.rect_filled(seletor, 6.0, FUNDO_PRINCIPAL);
+        painter.rect_stroke(
+            seletor,
+            6.0,
+            Stroke::new(1.0_f32, DIVISORIA),
+            StrokeKind::Inside,
+        );
+        let fonte_seletor = tema::fonte_ui(13.0);
+        let titulo_truncado = truncar_texto(
+            &painter,
+            &self.livro,
+            &fonte_seletor,
+            (seletor.width() - 16.0 - 15.0 - 4.0).max(0.0),
+        );
+        painter.text(
+            Pos2::new(seletor.left() + 8.0, seletor.center().y),
+            Align2::LEFT_CENTER,
+            titulo_truncado,
+            fonte_seletor,
+            TEXTO_PRIMARIO,
+        );
+        desenhar_icone_unfold_more(
+            &painter,
+            Pos2::new(seletor.right() - 8.0 - 7.5, seletor.center().y),
+            TEXTO_SECUNDARIO,
+        );
+
+        // Seletor segmentado Mapa / Leitura / Fixação.
+        let trilho = Rect::from_min_size(
+            Pos2::new(inner_x, seletor.bottom() + 16.0),
+            Vec2::new(inner_width, 32.0),
+        );
+        painter.rect_filled(trilho, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
+        let abas = geo.abas;
+        let opcoes = [
+            (AbaEstudio::Mapa, 0usize),
+            (AbaEstudio::Leitura, 1usize),
+            (AbaEstudio::Fixacao, 2usize),
+        ];
+        for (aba, indice) in opcoes {
+            let rect = abas[indice];
+            let resp = ui.interact(rect, Id::new(("estudio_aba", indice)), Sense::click());
+            let ativa = self.aba_ativa == aba;
+            if ativa {
+                painter.rect_filled(rect, 4.0, FUNDO_FOLHA);
+            } else if resp.hovered() {
+                painter.rect_filled(rect, 4.0, FUNDO_PRINCIPAL);
+            }
+            let cor = if ativa {
+                TEXTO_PRIMARIO
+            } else if resp.hovered() {
+                TEXTO_PRIMARIO
+            } else {
+                TEXTO_SECUNDARIO
+            };
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                aba.rotulo(),
+                tema::fonte_ui(12.0),
+                cor,
+            );
+            if resp.clicked() {
+                *pendente = Some(Pendente::TrocarAba(aba));
+            }
+            if resp.has_focus() {
+                desenhar_anel_foco(&painter, rect, 4.0);
+            }
+        }
+
+        // Lista de capítulos com ponto de prioridade.
+        for (indice, rect) in geo.capitulos.iter().copied().enumerate() {
+            let Some(capitulo) = self.capitulos.get(indice) else {
+                continue;
+            };
+            let resp = ui.interact(rect, Id::new(("estudio_capitulo", indice)), Sense::click());
+            let ativo = indice == self.capitulo_ativo;
+            if ativo {
+                painter.rect_filled(rect, RAIO_BOTAO, ACENTO_FUNDO_SUAVE);
+            } else if resp.hovered() {
+                painter.rect_filled(rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
+            }
+            let cor_ponto = componentes::cor_prioridade(&capitulo.prioridade);
+            painter.circle_filled(Pos2::new(rect.left() + 8.0 + 4.0, rect.center().y), 4.0, cor_ponto);
+            let cor_texto = if ativo {
+                ACENTO_TEXTO_ATIVO
+            } else if resp.hovered() {
+                TEXTO_PRIMARIO
+            } else {
+                TEXTO_SECUNDARIO
+            };
+            let fonte = tema::fonte_ui(13.0);
+            let texto_x = rect.left() + 8.0 + 8.0 + 8.0;
+            let texto = truncar_texto(
+                &painter,
+                &capitulo.rotulo,
+                &fonte,
+                (rect.right() - 8.0 - texto_x).max(0.0),
+            );
+            painter.text(
+                Pos2::new(texto_x, rect.center().y),
+                Align2::LEFT_CENTER,
+                texto,
+                fonte,
+                cor_texto,
+            );
+            if ativo {
+                painter.text(
+                    Pos2::new(texto_x + 0.35, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    truncar_texto(
+                        &painter,
+                        &capitulo.rotulo,
+                        &tema::fonte_ui(13.0),
+                        (rect.right() - 8.0 - texto_x).max(0.0),
+                    ),
+                    tema::fonte_ui(13.0),
+                    cor_texto,
+                );
+            }
+            if resp.clicked() {
+                *pendente = Some(Pendente::SelecionarCapitulo(indice));
+            }
+            if resp.has_focus() {
+                desenhar_anel_foco(&painter, rect, RAIO_BOTAO);
+            }
+        }
+    }
+
+    fn desenhar_area_principal(
+        &self,
+        ui: &mut Ui,
+        geo: &mut GeometriaEstudio,
+        pendente: &mut Option<Pendente>,
+    ) {
+        let ctx = ui.ctx().clone();
+        let painter = ui.painter().clone();
+        if let Some(relatorio) = geo.relatorio {
+            self.desenhar_relatorio(ui, &ctx, &painter, relatorio, geo, pendente);
+        }
+        self.desenhar_leitor(ui, &ctx, &painter, geo, pendente);
+    }
+
+    fn desenhar_relatorio(
+        &self,
+        ui: &mut Ui,
+        ctx: &Context,
+        painter_base: &Painter,
+        relatorio: Rect,
+        geo: &mut GeometriaEstudio,
+        pendente: &mut Option<Pendente>,
+    ) {
+        let painter = painter_base.with_clip_rect(painter_base.clip_rect().intersect(relatorio));
+        painter.rect_filled(relatorio, 0.0, FUNDO_PRINCIPAL);
+        let borda = Rect::from_min_size(
+            Pos2::new(relatorio.right() - 1.0, relatorio.top()),
+            Vec2::new(1.0, relatorio.height()),
+        );
+        painter.rect_filled(borda, 0.0, DIVISORIA);
+
+        let content_x = relatorio.left() + PADDING_RELATORIO_X;
+        let content_right = relatorio.right() - PADDING_RELATORIO_X;
+        let content_width = (content_right - content_x).max(0.0);
+        let mut y = relatorio.top() + PADDING_RELATORIO_Y;
+
+        // Cabeçalho editorial.
+        let cor_prioridade = componentes::cor_prioridade(&self.prioridade);
+        painter.circle_filled(Pos2::new(content_x + 4.0, y + 9.0), 4.0, cor_prioridade);
+        painter.text(
+            Pos2::new(content_x + 8.0 + 8.0, y + 9.0),
+            Align2::LEFT_CENTER,
+            &self.prioridade_rotulo,
+            tema::fonte_ui(12.0),
+            TEXTO_SECUNDARIO,
+        );
+
+        let fonte_link = tema::fonte_ui(12.0);
+        let texto_link = "Ir para fixação";
+        let largura_link = largura_texto(&painter, texto_link, fonte_link.clone()) + 4.0 + 15.0;
+        let link_rect = Rect::from_min_size(
+            Pos2::new(content_right - largura_link, y),
+            Vec2::new(largura_link, 18.0),
+        );
+        let resp_link = ui.interact(link_rect, Id::new("estudio_ir_fixacao"), Sense::click());
+        let cor_link = if resp_link.hovered() {
+            TEXTO_PRIMARIO
+        } else {
+            TEXTO_SECUNDARIO
+        };
+        painter.text(
+            Pos2::new(link_rect.left(), link_rect.center().y),
+            Align2::LEFT_CENTER,
+            texto_link,
+            fonte_link,
+            cor_link,
+        );
+        desenhar_icone_arrow_forward(
+            &painter,
+            Pos2::new(link_rect.right() - 7.5, link_rect.center().y),
+            cor_link,
+        );
+        geo.link_fixacao = Some(link_rect);
+        if resp_link.clicked() {
+            *pendente = Some(Pendente::IrParaFixacao);
+        }
+        if resp_link.has_focus() {
+            desenhar_anel_foco(&painter, link_rect, 4.0);
+        }
+
+        let titulo_top = y + 18.0 + 8.0;
+        let fonte_titulo = tema::fonte_editorial_para(ctx, 28.0);
+        desenhar_titulo_editorial(
+            &painter,
+            Pos2::new(content_x, titulo_top + 17.0),
+            &self.capitulo,
+            fonte_titulo,
+            TEXTO_PRIMARIO,
+            0.45,
+        );
+        let linha_cabecalho = titulo_top + 34.0 + 16.0;
+        painter.line_segment(
+            [
+                Pos2::new(content_x, linha_cabecalho),
+                Pos2::new(content_right, linha_cabecalho),
+            ],
+            Stroke::new(1.0_f32, DIVISORIA),
+        );
+
+        y = linha_cabecalho + GAP_SECOES;
+
+        // Rodapé fixo (desenhado antes para clipar o conteúdo acima dele).
+        let rodape_top = relatorio.bottom() - PADDING_RELATORIO_Y - ALTURA_RODAPE_RELATORIO;
+        painter.line_segment(
+            [
+                Pos2::new(content_x, rodape_top),
+                Pos2::new(content_right, rodape_top),
+            ],
+            Stroke::new(1.0_f32, DIVISORIA),
+        );
+        let rodape_centro_y = rodape_top + 24.0 + 16.0;
+        painter.text(
+            Pos2::new(content_x, rodape_centro_y),
+            Align2::LEFT_CENTER,
+            &self.rodape_sincronia,
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+
+        let fonte_botao = tema::fonte_ui(13.0);
+        let largura_botao =
+            largura_texto(&painter, &self.acao_primaria, fonte_botao.clone()) + 32.0;
+        let botao_rect = Rect::from_min_size(
+            Pos2::new(content_right - largura_botao, rodape_centro_y - 16.0),
+            Vec2::new(largura_botao, 32.0),
+        );
+        let resp_botao = ui.interact(botao_rect, Id::new("estudio_praticar_fixacao"), Sense::click());
+        let fundo_botao = if resp_botao.hovered() {
+            ACENTO_HOVER
+        } else {
+            ACENTO_PRIMARIO
+        };
+        painter.rect_filled(botao_rect, RAIO_BOTAO, fundo_botao);
+        painter.text(
+            botao_rect.center(),
+            Align2::CENTER_CENTER,
+            &self.acao_primaria,
+            fonte_botao,
+            FUNDO_FOLHA,
+        );
+        geo.botao_praticar = Some(botao_rect);
+        if resp_botao.clicked() {
+            *pendente = Some(Pendente::PraticarFixacao);
+        }
+        if resp_botao.has_focus() {
+            desenhar_anel_foco(&painter, botao_rect, RAIO_BOTAO);
+        }
+
+        // Conteúdo com clip acima do rodapé.
+        let area_conteudo = Rect::from_min_max(
+            Pos2::new(content_x, linha_cabecalho + 1.0),
+            Pos2::new(content_right, rodape_top - 1.0),
+        );
+        let painter = painter.with_clip_rect(painter.clip_rect().intersect(area_conteudo));
+
+        if self.secoes.is_empty() {
+            painter.text(
+                Pos2::new(content_x, y + 11.0),
+                Align2::LEFT_CENTER,
+                "Sem relatório para este capítulo",
+                tema::fonte_ui(14.0),
+                TEXTO_SECUNDARIO,
+            );
+            let fonte = tema::fonte_ui(13.0);
+            let rotulo = "Abrir apenas o PDF";
+            let largura = largura_texto(&painter, rotulo, fonte.clone()) + 32.0;
+            let rect = Rect::from_min_size(
+                Pos2::new(content_x, y + 36.0),
+                Vec2::new(largura, 32.0),
+            );
+            let resp = ui.interact(rect, Id::new("estudio_abrir_apenas_pdf"), Sense::click());
+            painter.rect_filled(rect, RAIO_BOTAO, FUNDO_PRINCIPAL);
+            painter.rect_stroke(
+                rect,
+                RAIO_BOTAO,
+                Stroke::new(1.0_f32, DIVISORIA),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                rotulo,
+                fonte,
+                TEXTO_PRIMARIO,
+            );
+            geo.botao_abrir_pdf = Some(rect);
+            if resp.clicked() {
+                *pendente = Some(Pendente::AbrirLeitor);
+            }
+            return;
+        }
+
+        let citacoes = self.citacoes.clone();
+        for (indice_secao, secao) in self.secoes.iter().enumerate() {
+            let fonte_secao = tema::fonte_editorial_para(ctx, 18.0);
+            desenhar_titulo_editorial(
+                &painter,
+                Pos2::new(content_x, y + LINHA_TITULO_SECAO / 2.0),
+                &secao.titulo,
+                fonte_secao,
+                TEXTO_PRIMARIO,
+                0.3,
+            );
+            y += LINHA_TITULO_SECAO;
+            if !secao.citacoes_titulo.is_empty() {
+                let mut tokens = Vec::new();
+                for &indice in &secao.citacoes_titulo {
+                    if let Some(citacao) = citacoes.get(indice) {
+                        tokens.push(TokenInline::chip(
+                            indice,
+                            largura_chip(&painter, citacao),
+                        ));
+                    }
+                }
+                let altura = desenhar_tokens_inline(
+                    ui,
+                    &painter,
+                    &tokens,
+                    &citacoes,
+                    content_x,
+                    y,
+                    content_width,
+                    geo,
+                    pendente,
+                );
+                y += altura;
+            }
+            y += secao.gap_titulo;
+
+            for (indice_item, item) in secao.itens.iter().enumerate() {
+                let texto_x = if item.marcador {
+                    content_x + 16.0
+                } else {
+                    content_x
+                };
+                let largura_item = (content_right - texto_x).max(0.0);
+                if item.marcador {
+                    let ativa = item
+                        .citacoes
+                        .iter()
+                        .any(|indice| citacoes.get(*indice).map(|c| c.ativa).unwrap_or(false));
+                    let cor = if ativa {
+                        ACENTO_PRIMARIO
+                    } else {
+                        TEXTO_SECUNDARIO
+                    };
+                    painter.circle_filled(Pos2::new(content_x + 3.0, y + 10.0), 3.0, cor);
+                }
+                let tokens = tokens_do_item(&painter, item, &citacoes);
+                let altura = desenhar_tokens_inline(
+                    ui,
+                    &painter,
+                    &tokens,
+                    &citacoes,
+                    texto_x,
+                    y,
+                    largura_item,
+                    geo,
+                    pendente,
+                );
+                y += altura.max(LINHA_CORPO);
+                if indice_item + 1 < secao.itens.len() {
+                    y += 8.0;
+                }
+            }
+            if indice_secao + 1 < self.secoes.len() {
+                y += GAP_SECOES;
+            }
+        }
+    }
+
+    fn desenhar_leitor(
+        &self,
+        ui: &mut Ui,
+        ctx: &Context,
+        painter_base: &Painter,
+        geo: &mut GeometriaEstudio,
+        pendente: &mut Option<Pendente>,
+    ) {
+        let leitor = geo.leitor;
+        let painter = painter_base.with_clip_rect(painter_base.clip_rect().intersect(leitor));
+        painter.rect_filled(leitor, 0.0, FUNDO_VIEWPORT_PDF);
+        if geo.relatorio.is_some() {
+            let borda = Rect::from_min_size(
+                Pos2::new(leitor.left() - 1.0, leitor.top()),
+                Vec2::new(1.0, leitor.height()),
+            );
+            painter.rect_filled(borda, 0.0, DIVISORIA);
+        }
+
+        // Barra de ferramentas do leitor PDF.
+        let barra = geo.barra_leitor;
+        painter.rect_filled(barra, 0.0, FUNDO_CHROME);
+        let borda_barra = Rect::from_min_size(
+            Pos2::new(barra.left(), barra.bottom() - 1.0),
+            Vec2::new(barra.width(), 1.0),
+        );
+        painter.rect_filled(borda_barra, 0.0, DIVISORIA);
+
+        let barra_y = barra.center().y;
+
+        // Navegação de páginas.
+        let desabilitado_anterior = self.pagina_atual <= 1;
+        let desabilitado_proxima = self.pagina_atual >= self.total_paginas;
+        let anterior_rect = Rect::from_min_size(
+            Pos2::new(barra.left() + 16.0, barra_y - 14.0),
+            Vec2::splat(28.0),
+        );
+        let resp_anterior = ui.interact(anterior_rect, Id::new("estudio_pag_anterior"), Sense::click());
+        if resp_anterior.hovered() && !desabilitado_anterior {
+            painter.rect_filled(anterior_rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
+        }
+        let cor_anterior = if desabilitado_anterior {
+            TEXTO_DISCRETO
+        } else {
+            TEXTO_SECUNDARIO
+        };
+        desenhar_icone_chevron(&painter, anterior_rect.center(), cor_anterior, true);
+        if resp_anterior.clicked() {
+            *pendente = Some(Pendente::Anterior);
+        }
+        if resp_anterior.has_focus() {
+            desenhar_anel_foco(&painter, anterior_rect, RAIO_BOTAO);
+        }
+        geo.anterior = anterior_rect;
+
+        let rotulo_pagina = format!("{} / {}", self.pagina_atual, self.total_paginas);
+        let fonte_pagina = tema::fonte_mono(12.0);
+        let largura_pagina = largura_texto(&painter, &rotulo_pagina, fonte_pagina.clone());
+        let pagina_label_x = anterior_rect.right() + 4.0 + 4.0;
+        painter.text(
+            Pos2::new(pagina_label_x, barra_y),
+            Align2::LEFT_CENTER,
+            rotulo_pagina,
+            fonte_pagina,
+            TEXTO_PRIMARIO,
+        );
+        let proxima_rect = Rect::from_min_size(
+            Pos2::new(pagina_label_x + largura_pagina + 4.0, barra_y - 14.0),
+            Vec2::splat(28.0),
+        );
+        let resp_proxima = ui.interact(proxima_rect, Id::new("estudio_pag_proxima"), Sense::click());
+        if resp_proxima.hovered() && !desabilitado_proxima {
+            painter.rect_filled(proxima_rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
+        }
+        let cor_proxima = if desabilitado_proxima {
+            TEXTO_DISCRETO
+        } else {
+            TEXTO_SECUNDARIO
+        };
+        desenhar_icone_chevron(&painter, proxima_rect.center(), cor_proxima, false);
+        if resp_proxima.clicked() {
+            *pendente = Some(Pendente::Proxima);
+        }
+        if resp_proxima.has_focus() {
+            desenhar_anel_foco(&painter, proxima_rect, RAIO_BOTAO);
+        }
+        geo.proxima = proxima_rect;
+
+        // Grupo direito: busca, ajustar à largura e Modo foco PDF.
+        let fonte_foco = tema::fonte_ui(12.0);
+        let texto_foco = "Modo foco PDF";
+        let largura_texto_foco = largura_texto(&painter, texto_foco, fonte_foco.clone());
+        let largura_foco = 8.0 + 15.0 + 4.0 + largura_texto_foco + 8.0;
+        let foco_rect = Rect::from_min_size(
+            Pos2::new(barra.right() - 16.0 - largura_foco, barra_y - 14.0),
+            Vec2::new(largura_foco, 28.0),
+        );
+        let resp_foco = ui.interact(foco_rect, Id::new("estudio_modo_foco"), Sense::click());
+        let fundo_foco = if self.modo_foco_pdf {
+            FUNDO_VIEWPORT_PDF
+        } else if resp_foco.hovered() {
+            FUNDO_CHROME
+        } else {
+            FUNDO_PRINCIPAL
+        };
+        painter.rect_filled(foco_rect, RAIO_BOTAO, fundo_foco);
+        painter.rect_stroke(
+            foco_rect,
+            RAIO_BOTAO,
+            Stroke::new(1.0_f32, DIVISORIA),
+            StrokeKind::Inside,
+        );
+        let cor_foco = if resp_foco.hovered() || self.modo_foco_pdf {
+            TEXTO_PRIMARIO
+        } else {
+            TEXTO_SECUNDARIO
+        };
+        desenhar_icone_fullscreen(
+            &painter,
+            Pos2::new(foco_rect.left() + 8.0 + 7.5, foco_rect.center().y),
+            cor_foco,
+        );
+        painter.text(
+            Pos2::new(foco_rect.left() + 8.0 + 15.0 + 4.0, foco_rect.center().y),
+            Align2::LEFT_CENTER,
+            texto_foco,
+            fonte_foco,
+            cor_foco,
+        );
+        geo.botao_modo_foco = foco_rect;
+        if resp_foco.clicked() {
+            *pendente = Some(Pendente::AlternarFoco);
+        }
+        if resp_foco.has_focus() {
+            desenhar_anel_foco(&painter, foco_rect, RAIO_BOTAO);
+        }
+
+        let ajuste_rect = Rect::from_min_size(
+            Pos2::new(foco_rect.left() - 4.0 - 28.0, barra_y - 14.0),
+            Vec2::splat(28.0),
+        );
+        let resp_ajuste =
+            ui.interact(ajuste_rect, Id::new("estudio_ajuste_largura"), Sense::click());
+        if self.ajuste_largura || resp_ajuste.hovered() {
+            painter.rect_filled(ajuste_rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
+        }
+        let cor_ajuste = if self.ajuste_largura || resp_ajuste.hovered() {
+            TEXTO_PRIMARIO
+        } else {
+            TEXTO_SECUNDARIO
+        };
+        desenhar_icone_fit_width(&painter, ajuste_rect.center(), cor_ajuste);
+        geo.botao_ajuste_largura = ajuste_rect;
+        if resp_ajuste.clicked() {
+            *pendente = Some(Pendente::AlternarAjusteLargura);
+        }
+        if resp_ajuste.has_focus() {
+            desenhar_anel_foco(&painter, ajuste_rect, RAIO_BOTAO);
+        }
+
+        let busca_rect = Rect::from_min_size(
+            Pos2::new(ajuste_rect.left() - 4.0 - 28.0, barra_y - 14.0),
+            Vec2::splat(28.0),
+        );
+        let resp_busca = ui.interact(busca_rect, Id::new("estudio_abrir_busca"), Sense::click());
+        if self.busca_pdf_aberta || resp_busca.hovered() {
+            painter.rect_filled(busca_rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
+        }
+        let cor_busca = if self.busca_pdf_aberta || resp_busca.hovered() {
+            TEXTO_PRIMARIO
+        } else {
+            TEXTO_SECUNDARIO
+        };
+        desenhar_icone_busca(&painter, busca_rect.center(), cor_busca);
+        geo.botao_busca_pdf = busca_rect;
+        if resp_busca.clicked() {
+            *pendente = Some(Pendente::AbrirBuscaPdf);
+        }
+        if resp_busca.has_focus() {
+            desenhar_anel_foco(&painter, busca_rect, RAIO_BOTAO);
+        }
+
+        // Grupo central: zoom.
+        let rotulo_zoom = format!("{}%", self.zoom_pct);
+        let fonte_zoom = tema::fonte_mono(12.0);
+        let largura_zoom_label =
+            largura_texto(&painter, &rotulo_zoom, fonte_zoom.clone()).max(30.0) + 8.0;
+        let largura_grupo_zoom = 28.0 + largura_zoom_label + 28.0;
+        let centro_zoom = (proxima_rect.right() + busca_rect.left()) / 2.0;
+        let zoom_inicio = centro_zoom - largura_grupo_zoom / 2.0;
+        let zoom_menos_rect =
+            Rect::from_min_size(Pos2::new(zoom_inicio, barra_y - 14.0), Vec2::splat(28.0));
+        let zoom_mais_rect = Rect::from_min_size(
+            Pos2::new(zoom_inicio + 28.0 + largura_zoom_label, barra_y - 14.0),
+            Vec2::splat(28.0),
+        );
+        let resp_menos = ui.interact(zoom_menos_rect, Id::new("estudio_zoom_menos"), Sense::click());
+        if resp_menos.hovered() {
+            painter.rect_filled(zoom_menos_rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
+        }
+        desenhar_icone_menos(
+            &painter,
+            zoom_menos_rect.center(),
+            if resp_menos.hovered() {
+                TEXTO_PRIMARIO
+            } else {
+                TEXTO_SECUNDARIO
+            },
+        );
+        if resp_menos.clicked() {
+            *pendente = Some(Pendente::ZoomMenos);
+        }
+        painter.text(
+            Pos2::new(
+                zoom_menos_rect.right() + 4.0 + (largura_zoom_label - 8.0) / 2.0,
+                barra_y,
+            ),
+            Align2::CENTER_CENTER,
+            rotulo_zoom,
+            fonte_zoom,
+            TEXTO_SECUNDARIO,
+        );
+        let resp_mais = ui.interact(zoom_mais_rect, Id::new("estudio_zoom_mais"), Sense::click());
+        if resp_mais.hovered() {
+            painter.rect_filled(zoom_mais_rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
+        }
+        desenhar_icone_mais(
+            &painter,
+            zoom_mais_rect.center(),
+            if resp_mais.hovered() {
+                TEXTO_PRIMARIO
+            } else {
+                TEXTO_SECUNDARIO
+            },
+        );
+        if resp_mais.clicked() {
+            *pendente = Some(Pendente::ZoomMais);
+        }
+        geo.zoom_menos = zoom_menos_rect;
+        geo.zoom_mais = zoom_mais_rect;
+
+        // Viewport da folha.
+        let viewport = Rect::from_min_max(
+            Pos2::new(leitor.left(), barra.bottom()),
+            Pos2::new(leitor.right(), leitor.bottom()),
+        );
+        let painter_viewport = painter.with_clip_rect(painter.clip_rect().intersect(viewport));
+
+        if let Some(erro) = &self.erro_pdf {
+            geo.folha = None;
+            let linhas = quebrar_texto(
+                &painter_viewport,
+                erro,
+                &tema::fonte_ui(13.0),
+                (leitor.width() - 96.0).max(120.0),
+            );
+            let altura = linhas.len() as f32 * 20.0;
+            let mut y = viewport.center().y - altura / 2.0;
+            for linha in linhas {
+                painter_viewport.text(
+                    Pos2::new(leitor.center().x, y + 10.0),
+                    Align2::CENTER_CENTER,
+                    linha,
+                    tema::fonte_ui(13.0),
+                    TEXTO_SECUNDARIO,
+                );
+                y += 20.0;
+            }
+            return;
+        }
+
+        let fallback = self.modo_fallback
+            || self
+                .render_cache
+                .as_ref()
+                .map(|cache| cache.pagina.modo_fallback)
+                .unwrap_or(false);
+        let folha_top = if fallback {
+            barra.bottom() + 44.0
+        } else {
+            barra.bottom() + 24.0
+        };
+        let largura_disponivel = (leitor.width() - 48.0).max(120.0);
+        let largura_folha = if self.ajuste_largura {
+            largura_disponivel
+        } else {
+            let base = if self.modo_foco_pdf { 720.0 } else { LARGURA_FOLHA_PDF };
+            (base * self.zoom_pct as f32 / 110.0).min(largura_disponivel)
+        };
+
+        let imagem_renderizada = self.render_cache.as_ref().and_then(|cache| {
+            if fallback {
+                None
+            } else {
+                cache
+                    .textura
+                    .as_ref()
+                    .map(|textura| (textura.id(), &cache.pagina, &cache.pagina.destaques))
+            }
+        });
+
+        if let Some((textura_id, pagina, destaques)) = imagem_renderizada {
+            let altura_folha = if pagina.largura > 0 {
+                largura_folha * pagina.altura as f32 / pagina.largura as f32
+            } else {
+                largura_folha * 1.414
+            };
+            let folha = Rect::from_min_size(
+                Pos2::new(leitor.center().x - largura_folha / 2.0, folha_top),
+                Vec2::new(largura_folha, altura_folha),
+            );
+            geo.folha = Some(folha);
+            desenhar_sombra_folha(&painter_viewport, folha);
+            painter_viewport.rect_filled(folha, 2.0, FUNDO_FOLHA);
+            painter_viewport.image(
+                textura_id,
+                folha,
+                Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            for destaque in destaques {
+                desenhar_retangulo_destaque(&painter_viewport, folha, destaque);
+            }
+            if destaques.is_empty() {
+                if let Some(destaque) = &self.destaque {
+                    if destaque.trecho.is_none() {
+                        let texto = format!("Página sincronizada [{}]", destaque.rotulo);
+                        painter_viewport.text(
+                            Pos2::new(folha.left(), folha.top() - 12.0),
+                            Align2::LEFT_CENTER,
+                            texto,
+                            tema::fonte_mono(12.0),
+                            ACENTO_TEXTO_ATIVO,
+                        );
+                    }
+                }
+            }
+        } else if fallback {
+            if let Some(cache) = &self.render_cache {
+                let texto = cache.pagina.texto_pagina.clone().unwrap_or_default();
+                self.desenhar_folha_texto_extraido(
+                    &painter_viewport,
+                    ctx,
+                    leitor,
+                    folha_top,
+                    largura_folha,
+                    &texto,
+                    &cache.pagina.destaques,
+                    geo,
+                );
+            } else {
+                self.desenhar_folha_generica(
+                    &painter_viewport,
+                    ctx,
+                    leitor,
+                    folha_top,
+                    largura_folha,
+                    geo,
+                );
+            }
+        } else {
+            if self.origem_fixture {
+                self.desenhar_folha_fixture(
+                    &painter_viewport,
+                    ctx,
+                    leitor,
+                    folha_top,
+                    largura_folha,
+                    geo,
+                );
+            } else {
+                self.desenhar_folha_generica(
+                    &painter_viewport,
+                    ctx,
+                    leitor,
+                    folha_top,
+                    largura_folha,
+                    geo,
+                );
+            }
+        }
+
+        // Aviso discreto de modo fallback textual.
+        if fallback {
+            let texto_aviso = "Modo fallback textual ativo";
+            let fonte_aviso = tema::fonte_ui(12.0);
+            let largura_texto_aviso = largura_texto(&painter, texto_aviso, fonte_aviso.clone());
+            let largura_aviso = 12.0 + 6.0 + 6.0 + largura_texto_aviso + 12.0;
+            let aviso_rect = Rect::from_min_size(
+                Pos2::new(leitor.right() - 16.0 - largura_aviso, barra.bottom() + 8.0),
+                Vec2::new(largura_aviso, 24.0),
+            );
+            painter.rect_filled(aviso_rect, 4.0, FUNDO_CHROME);
+            painter.rect_stroke(
+                aviso_rect,
+                4.0,
+                Stroke::new(1.0_f32, DIVISORIA),
+                StrokeKind::Inside,
+            );
+            painter.circle_filled(
+                Pos2::new(aviso_rect.left() + 12.0 + 3.0, aviso_rect.center().y),
+                3.0,
+                PRIORIDADE_RELATORIO,
+            );
+            painter.text(
+                Pos2::new(aviso_rect.left() + 12.0 + 6.0 + 6.0, aviso_rect.center().y),
+                Align2::LEFT_CENTER,
+                texto_aviso,
+                fonte_aviso,
+                TEXTO_SECUNDARIO,
+            );
+            geo.aviso_fallback = Some(aviso_rect);
+        } else {
+            geo.aviso_fallback = None;
+        }
+
+        // Campo de busca interna (sobreposto ao topo do viewport).
+        if self.busca_pdf_aberta {
+            let largura_campo = 260.0_f32.min((leitor.width() - 48.0).max(120.0));
+            let campo_rect = Rect::from_min_size(
+                Pos2::new(leitor.left() + 24.0, barra.bottom() + 8.0),
+                Vec2::new(largura_campo, 32.0),
+            );
+            let painter_campo =
+                painter.with_clip_rect(painter.clip_rect().intersect(campo_rect.expand(2.0)));
+            painter_campo.rect_filled(campo_rect, RAIO_BOTAO, FUNDO_FOLHA);
+            painter_campo.rect_stroke(
+                campo_rect,
+                RAIO_BOTAO,
+                Stroke::new(
+                    if self.busca_pdf_focada { 1.5_f32 } else { 1.0_f32 },
+                    if self.busca_pdf_focada {
+                        ACENTO_PRIMARIO
+                    } else {
+                        DIVISORIA
+                    },
+                ),
+                StrokeKind::Inside,
+            );
+            desenhar_icone_busca(
+                &painter_campo,
+                Pos2::new(campo_rect.left() + 14.0, campo_rect.center().y),
+                TEXTO_SECUNDARIO,
+            );
+            let fonte_campo = tema::fonte_ui(13.0);
+            let texto_contagem = if self.busca_pdf.trim().is_empty() {
+                String::new()
+            } else if self.resultados_busca.is_empty() {
+                "Nenhum resultado".to_string()
+            } else {
+                format!(
+                    "{} de {}",
+                    self.indice_busca.min(self.resultados_busca.len() - 1) + 1,
+                    self.resultados_busca.len()
+                )
+            };
+            let largura_contagem = if texto_contagem.is_empty() {
+                0.0
+            } else {
+                largura_texto(&painter_campo, &texto_contagem, tema::fonte_ui(12.0)) + 12.0
+            };
+            let limite_texto = campo_rect.right() - 10.0 - largura_contagem;
+            let (texto_exibido, cor_exibida) = if self.busca_pdf.is_empty() {
+                ("Buscar no PDF".to_string(), TEXTO_DISCRETO)
+            } else {
+                (
+                    truncar_texto(
+                        &painter_campo,
+                        &self.busca_pdf,
+                        &fonte_campo,
+                        (limite_texto - (campo_rect.left() + 28.0)).max(0.0),
+                    ),
+                    TEXTO_PRIMARIO,
+                )
+            };
+            painter_campo.text(
+                Pos2::new(campo_rect.left() + 28.0, campo_rect.center().y),
+                Align2::LEFT_CENTER,
+                texto_exibido,
+                fonte_campo,
+                cor_exibida,
+            );
+            if !texto_contagem.is_empty() {
+                painter_campo.text(
+                    Pos2::new(campo_rect.right() - 10.0, campo_rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    texto_contagem,
+                    tema::fonte_ui(12.0),
+                    TEXTO_SECUNDARIO,
+                );
+            }
+            let resp_campo = ui.interact(campo_rect, Id::new("estudio_campo_busca"), Sense::click());
+            if resp_campo.clicked() {
+                *pendente = Some(Pendente::FocarBuscaPdf);
+            }
+            geo.campo_busca_pdf = Some(campo_rect);
+        } else {
+            geo.campo_busca_pdf = None;
+        }
+    }
+
+    fn desenhar_folha_fixture(
+        &self,
+        painter: &Painter,
+        ctx: &Context,
+        leitor: Rect,
+        folha_top: f32,
+        largura_folha: f32,
+        geo: &mut GeometriaEstudio,
+    ) {
+        let inner_width = (largura_folha - PADDING_FOLHA_X * 2.0).max(40.0);
+        let fonte_titulo = tema::fonte_editorial_para(ctx, 22.0);
+        let fonte_corpo = tema::fonte_ui(14.0);
+        let linhas_titulo = quebrar_texto(painter, FOLHA_TITULO, &fonte_titulo, inner_width);
+        let linhas_p1 = quebrar_texto(painter, FOLHA_PARAGRAFO_1, &fonte_corpo, inner_width);
+        let linhas_p2 = quebrar_texto(
+            painter,
+            &self.folha_destaque_texto,
+            &fonte_corpo,
+            inner_width,
+        );
+        let linhas_p3 = quebrar_texto(painter, FOLHA_PARAGRAFO_3, &fonte_corpo, inner_width);
+
+        let destaque = self.destaque.as_ref();
+        let tem_trecho = destaque.and_then(|d| d.trecho.as_ref()).is_some();
+        let tem_marcador = destaque.is_some() && !tem_trecho;
+
+        let altura_titulo = linhas_titulo.len() as f32 * LINHA_TITULO_FOLHA;
+        let altura_p1 = linhas_p1.len() as f32 * LINHA_CORPO;
+        let altura_bloco2 = if tem_trecho {
+            20.0 + linhas_p2.len() as f32 * LINHA_CORPO
+        } else {
+            linhas_p2.len() as f32 * LINHA_CORPO
+        };
+        let altura_p3 = linhas_p3.len() as f32 * LINHA_CORPO;
+        let content_h = altura_titulo + altura_p1 + altura_bloco2 + altura_p3 + 3.0 * 16.0;
+        let gap_cabecalho = if tem_marcador { 30.0 } else { 20.0 };
+        let altura_folha = PADDING_FOLHA_Y
+            + 25.0
+            + gap_cabecalho
+            + content_h
+            + 36.0
+            + 41.0
+            + PADDING_FOLHA_Y;
+        let folha = Rect::from_min_size(
+            Pos2::new(leitor.center().x - largura_folha / 2.0, folha_top),
+            Vec2::new(largura_folha, altura_folha),
+        );
+        geo.folha = Some(folha);
+        desenhar_sombra_folha(painter, folha);
+        painter.rect_filled(folha, 2.0, FUNDO_FOLHA);
+
+        let esquerda = folha.left() + PADDING_FOLHA_X;
+        let direita = folha.right() - PADDING_FOLHA_X;
+        let mut y = folha.top() + PADDING_FOLHA_Y;
+
+        // Cabeçalho impresso da página.
+        let pagina_impressa = (self.pagina_atual as i32 - self.offset_pdf).max(1);
+        painter.text(
+            Pos2::new(esquerda, y + 8.0),
+            Align2::LEFT_CENTER,
+            &self.cabecalho_pagina,
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+        painter.text(
+            Pos2::new(direita, y + 8.0),
+            Align2::RIGHT_CENTER,
+            pagina_impressa.to_string(),
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+        let linha_cabecalho = y + 24.0;
+        painter.line_segment(
+            [
+                Pos2::new(esquerda, linha_cabecalho),
+                Pos2::new(direita, linha_cabecalho),
+            ],
+            Stroke::new(1.0_f32, DIVISORIA),
+        );
+        y += 25.0;
+
+        if tem_marcador {
+            let destaque = destaque.expect("marcador tem destaque");
+            let texto = format!("Página sincronizada [{}]", destaque.rotulo);
+            let y_marcador = y + 6.0 + 8.0;
+            painter.circle_filled(
+                Pos2::new(esquerda + 4.0, y_marcador),
+                4.0,
+                ACENTO_PRIMARIO,
+            );
+            painter.text(
+                Pos2::new(esquerda + 8.0 + 4.0, y_marcador),
+                Align2::LEFT_CENTER,
+                texto,
+                tema::fonte_mono(12.0),
+                ACENTO_TEXTO_ATIVO,
+            );
+        }
+        y += gap_cabecalho;
+
+        // Título e primeiro parágrafo.
+        for linha in &linhas_titulo {
+            desenhar_titulo_editorial(
+                painter,
+                Pos2::new(esquerda, y + LINHA_TITULO_FOLHA / 2.0),
+                linha,
+                fonte_titulo.clone(),
+                TEXTO_PRIMARIO,
+                0.4,
+            );
+            y += LINHA_TITULO_FOLHA;
+        }
+        y += 16.0;
+        for linha in &linhas_p1 {
+            painter.text(
+                Pos2::new(esquerda, y + LINHA_CORPO / 2.0),
+                Align2::LEFT_CENTER,
+                linha,
+                fonte_corpo.clone(),
+                TEXTO_PRIMARIO,
+            );
+            y += LINHA_CORPO;
+        }
+        y += 16.0;
+
+        // Bloco de citação sincronizada / segundo parágrafo.
+        if tem_trecho {
+            let destaque = destaque.expect("destaque com trecho");
+            let rotulo = format!("Citação sincronizada [{}]", destaque.rotulo);
+            let y_label = y + 7.0;
+            painter.circle_filled(Pos2::new(esquerda + 4.0, y_label), 4.0, ACENTO_PRIMARIO);
+            painter.text(
+                Pos2::new(esquerda + 8.0 + 4.0, y_label),
+                Align2::LEFT_CENTER,
+                rotulo,
+                tema::fonte_mono(12.0),
+                ACENTO_PRIMARIO,
+            );
+            y += 20.0;
+            for linha in &linhas_p2 {
+                let largura_linha = largura_texto(painter, linha, fonte_corpo.clone());
+                let destaque_rect = Rect::from_min_size(
+                    Pos2::new(esquerda, y + 1.0),
+                    Vec2::new(largura_linha, 19.0),
+                );
+                painter.rect_filled(destaque_rect, 0.0, DESTAQUE_FOLHA);
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(esquerda, y + 20.0),
+                        Vec2::new(largura_linha, 2.0),
+                    ),
+                    0.0,
+                    ACENTO_PRIMARIO,
+                );
+                painter.text(
+                    Pos2::new(esquerda, y + LINHA_CORPO / 2.0),
+                    Align2::LEFT_CENTER,
+                    linha,
+                    fonte_corpo.clone(),
+                    TEXTO_PRIMARIO,
+                );
+                y += LINHA_CORPO;
+            }
+        } else {
+            for linha in &linhas_p2 {
+                painter.text(
+                    Pos2::new(esquerda, y + LINHA_CORPO / 2.0),
+                    Align2::LEFT_CENTER,
+                    linha,
+                    fonte_corpo.clone(),
+                    TEXTO_PRIMARIO,
+                );
+                y += LINHA_CORPO;
+            }
+        }
+        y += 16.0;
+
+        for linha in &linhas_p3 {
+            painter.text(
+                Pos2::new(esquerda, y + LINHA_CORPO / 2.0),
+                Align2::LEFT_CENTER,
+                linha,
+                fonte_corpo.clone(),
+                TEXTO_SECUNDARIO,
+            );
+            y += LINHA_CORPO;
+        }
+
+        // Rodapé discreto da folha.
+        let linha_rodape = y + 36.0;
+        painter.line_segment(
+            [
+                Pos2::new(esquerda, linha_rodape),
+                Pos2::new(direita, linha_rodape),
+            ],
+            Stroke::new(1.0_f32, DIVISORIA),
+        );
+        let rodape_y = linha_rodape + 1.0 + 24.0 + 8.0;
+        painter.text(
+            Pos2::new(esquerda, rodape_y),
+            Align2::LEFT_CENTER,
+            FOLHA_EDITORA,
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+        painter.text(
+            Pos2::new(direita, rodape_y),
+            Align2::RIGHT_CENTER,
+            format!("Folha PDF {}", self.pagina_atual),
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+    }
+
+    fn desenhar_folha_texto_extraido(
+        &self,
+        painter: &Painter,
+        ctx: &Context,
+        leitor: Rect,
+        folha_top: f32,
+        largura_folha: f32,
+        texto: &str,
+        destaques: &[RetanguloNormalizado],
+        geo: &mut GeometriaEstudio,
+    ) {
+        let inner_width = (largura_folha - PADDING_FOLHA_X * 2.0).max(40.0);
+        let fonte_corpo = tema::fonte_ui(14.0);
+        let texto_exibido = if texto.trim().is_empty() {
+            "Página sem texto extraído"
+        } else {
+            texto
+        };
+        let linhas = quebrar_texto(painter, texto_exibido, &fonte_corpo, inner_width);
+        let altura_corpo = linhas.len().max(1) as f32 * LINHA_CORPO;
+        let gap_cabecalho = if let Some(destaque) = &self.destaque {
+            if destaque.trecho.is_none() {
+                30.0
+            } else {
+                20.0
+            }
+        } else {
+            20.0
+        };
+        let altura_folha =
+            PADDING_FOLHA_Y + 25.0 + gap_cabecalho + altura_corpo + 36.0 + 41.0 + PADDING_FOLHA_Y;
+        let folha = Rect::from_min_size(
+            Pos2::new(leitor.center().x - largura_folha / 2.0, folha_top),
+            Vec2::new(largura_folha, altura_folha),
+        );
+        geo.folha = Some(folha);
+        desenhar_sombra_folha(painter, folha);
+        painter.rect_filled(folha, 2.0, FUNDO_FOLHA);
+
+        let esquerda = folha.left() + PADDING_FOLHA_X;
+        let direita = folha.right() - PADDING_FOLHA_X;
+        let mut y = folha.top() + PADDING_FOLHA_Y;
+        painter.text(
+            Pos2::new(esquerda, y + 8.0),
+            Align2::LEFT_CENTER,
+            &self.cabecalho_pagina,
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+        painter.text(
+            Pos2::new(direita, y + 8.0),
+            Align2::RIGHT_CENTER,
+            self.pagina_atual.to_string(),
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(esquerda, y + 24.0),
+                Pos2::new(direita, y + 24.0),
+            ],
+            Stroke::new(1.0_f32, DIVISORIA),
+        );
+        y += 25.0;
+
+        let mostrar_marcador = self
+            .destaque
+            .as_ref()
+            .map(|destaque| destaque.trecho.is_none())
+            .unwrap_or(false);
+        if mostrar_marcador {
+            if let Some(destaque) = &self.destaque {
+                let texto_marcador = format!("Página sincronizada [{}]", destaque.rotulo);
+                painter.circle_filled(Pos2::new(esquerda + 4.0, y + 14.0), 4.0, ACENTO_PRIMARIO);
+                painter.text(
+                    Pos2::new(esquerda + 12.0, y + 14.0),
+                    Align2::LEFT_CENTER,
+                    texto_marcador,
+                    tema::fonte_mono(12.0),
+                    ACENTO_TEXTO_ATIVO,
+                );
+            }
+        }
+        y += gap_cabecalho;
+
+        let corpo_rect = Rect::from_min_size(
+            Pos2::new(esquerda, y),
+            Vec2::new(inner_width, altura_corpo),
+        );
+        for retangulo in destaques {
+            let rect = Rect::from_min_size(
+                Pos2::new(
+                    corpo_rect.left() + retangulo.x * corpo_rect.width(),
+                    corpo_rect.top() + retangulo.y * corpo_rect.height(),
+                ),
+                Vec2::new(
+                    retangulo.w * corpo_rect.width(),
+                    retangulo.h.max(0.02) * corpo_rect.height(),
+                ),
+            );
+            painter.rect_filled(rect, 0.0, DESTAQUE_FOLHA);
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(rect.left(), rect.bottom() - 2.0),
+                    Vec2::new(rect.width(), 2.0),
+                ),
+                0.0,
+                ACENTO_PRIMARIO,
+            );
+        }
+        for linha in &linhas {
+            painter.text(
+                Pos2::new(esquerda, y + LINHA_CORPO / 2.0),
+                Align2::LEFT_CENTER,
+                linha,
+                fonte_corpo.clone(),
+                TEXTO_PRIMARIO,
+            );
+            y += LINHA_CORPO;
+        }
+
+        let linha_rodape = y + 36.0;
+        painter.line_segment(
+            [
+                Pos2::new(esquerda, linha_rodape),
+                Pos2::new(direita, linha_rodape),
+            ],
+            Stroke::new(1.0_f32, DIVISORIA),
+        );
+        let rodape_y = linha_rodape + 33.0;
+        painter.text(
+            Pos2::new(esquerda, rodape_y),
+            Align2::LEFT_CENTER,
+            "Texto extraído",
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+        painter.text(
+            Pos2::new(direita, rodape_y),
+            Align2::RIGHT_CENTER,
+            format!("Folha PDF {}", self.pagina_atual),
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+        let _ = ctx;
+    }
+
+    fn desenhar_folha_generica(
+        &self,
+        painter: &Painter,
+        ctx: &Context,
+        leitor: Rect,
+        folha_top: f32,
+        largura_folha: f32,
+        geo: &mut GeometriaEstudio,
+    ) {
+        let inner_width = (largura_folha - PADDING_FOLHA_X * 2.0).max(40.0);
+        let fonte_titulo = tema::fonte_editorial_para(ctx, 22.0);
+        let fonte_corpo = tema::fonte_ui(14.0);
+        let titulo = if self.capitulo.trim().is_empty() {
+            "Página do PDF".to_string()
+        } else {
+            self.capitulo.clone()
+        };
+        let mut textos = Vec::new();
+        if self.origem_fixture {
+            textos.push(FOLHA_PARAGRAFO_1.to_string());
+        } else {
+            for secao in &self.secoes {
+                for item in &secao.itens {
+                    if !item.texto.trim().is_empty() {
+                        textos.push(item.texto.clone());
+                    }
+                }
+            }
+            if textos.is_empty() {
+                textos.push("Conteúdo da página do PDF".to_string());
+            }
+        }
+        let corpo = textos.join(" ");
+        let linhas_titulo = quebrar_texto(painter, &titulo, &fonte_titulo, inner_width);
+        let linhas_corpo = quebrar_texto(painter, &corpo, &fonte_corpo, inner_width);
+        let altura_titulo = linhas_titulo.len() as f32 * LINHA_TITULO_FOLHA;
+        let altura_corpo = linhas_corpo.len() as f32 * LINHA_CORPO;
+        let altura_folha = PADDING_FOLHA_Y
+            + 25.0
+            + 20.0
+            + altura_titulo
+            + 16.0
+            + altura_corpo
+            + 36.0
+            + 41.0
+            + PADDING_FOLHA_Y;
+        let folha = Rect::from_min_size(
+            Pos2::new(leitor.center().x - largura_folha / 2.0, folha_top),
+            Vec2::new(largura_folha, altura_folha),
+        );
+        geo.folha = Some(folha);
+        desenhar_sombra_folha(painter, folha);
+        painter.rect_filled(folha, 2.0, FUNDO_FOLHA);
+
+        let esquerda = folha.left() + PADDING_FOLHA_X;
+        let direita = folha.right() - PADDING_FOLHA_X;
+        let mut y = folha.top() + PADDING_FOLHA_Y;
+        painter.text(
+            Pos2::new(esquerda, y + 8.0),
+            Align2::LEFT_CENTER,
+            &self.cabecalho_pagina,
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+        painter.text(
+            Pos2::new(direita, y + 8.0),
+            Align2::RIGHT_CENTER,
+            self.pagina_atual.to_string(),
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(esquerda, y + 24.0),
+                Pos2::new(direita, y + 24.0),
+            ],
+            Stroke::new(1.0_f32, DIVISORIA),
+        );
+        y += 25.0 + 20.0;
+
+        for linha in &linhas_titulo {
+            desenhar_titulo_editorial(
+                painter,
+                Pos2::new(esquerda, y + LINHA_TITULO_FOLHA / 2.0),
+                linha,
+                fonte_titulo.clone(),
+                TEXTO_PRIMARIO,
+                0.4,
+            );
+            y += LINHA_TITULO_FOLHA;
+        }
+        y += 16.0;
+        for linha in &linhas_corpo {
+            painter.text(
+                Pos2::new(esquerda, y + LINHA_CORPO / 2.0),
+                Align2::LEFT_CENTER,
+                linha,
+                fonte_corpo.clone(),
+                TEXTO_PRIMARIO,
+            );
+            y += LINHA_CORPO;
+        }
+        let linha_rodape = y + 36.0;
+        painter.line_segment(
+            [
+                Pos2::new(esquerda, linha_rodape),
+                Pos2::new(direita, linha_rodape),
+            ],
+            Stroke::new(1.0_f32, DIVISORIA),
+        );
+        painter.text(
+            Pos2::new(esquerda, linha_rodape + 33.0),
+            Align2::LEFT_CENTER,
+            format!("Folha PDF {}", self.pagina_atual),
+            tema::fonte_mono(12.0),
+            TEXTO_SECUNDARIO,
+        );
+    }
+}
+
+fn desenhar_sombra_folha(painter: &Painter, folha: Rect) {
+    let sombra_1 = Rect::from_min_size(
+        Pos2::new(folha.left() - 1.0, folha.top() + 1.0),
+        folha.size() + Vec2::new(2.0, 2.0),
+    );
+    painter.rect_filled(
+        sombra_1,
+        3.0,
+        Color32::from_rgba_unmultiplied(28, 25, 23, 10),
+    );
+    let sombra_2 = Rect::from_min_size(
+        Pos2::new(folha.left(), folha.top() + 2.0),
+        folha.size() + Vec2::new(0.0, 2.0),
+    );
+    painter.rect_filled(
+        sombra_2,
+        3.0,
+        Color32::from_rgba_unmultiplied(28, 25, 23, 8),
+    );
+}
+
+fn desenhar_retangulo_destaque(
+    painter: &Painter,
+    pagina: Rect,
+    retangulo: &RetanguloNormalizado,
+) {
+    let rect = Rect::from_min_size(
+        Pos2::new(
+            pagina.left() + retangulo.x * pagina.width(),
+            pagina.top() + retangulo.y * pagina.height(),
+        ),
+        Vec2::new(
+            retangulo.w * pagina.width(),
+            retangulo.h.max(0.02) * pagina.height(),
+        ),
+    );
+    painter.rect_filled(rect, 0.0, DESTAQUE_FOLHA);
+    painter.rect_filled(
+        Rect::from_min_size(
+            Pos2::new(rect.left(), rect.bottom() - 2.0),
+            Vec2::new(rect.width(), 2.0),
+        ),
+        0.0,
+        ACENTO_PRIMARIO,
+    );
+}
+
+struct TokenInline {
+    texto: String,
+    fonte: FontId,
+    cor: Color32,
+    negrito: bool,
+    espaco_antes: bool,
+    chip: Option<(usize, f32)>,
+}
+
+impl TokenInline {
+    fn chip(indice: usize, largura: f32) -> Self {
+        Self {
+            texto: String::new(),
+            fonte: tema::fonte_ui(12.0),
+            cor: ACENTO_TEXTO_ATIVO,
+            negrito: false,
+            espaco_antes: true,
+            chip: Some((indice, largura)),
+        }
+    }
+}
+
+fn largura_chip(painter: &Painter, citacao: &CitacaoEstudio) -> f32 {
+    let galeria = painter.layout_no_wrap(
+        citacao.rotulo.clone(),
+        tema::fonte_mono(12.0),
+        Color32::PLACEHOLDER,
+    );
+    12.0 + galeria.size().x + if citacao.sincronizada { 4.0 + 12.0 } else { 0.0 }
+}
+
+fn tokens_do_item(
+    painter: &Painter,
+    item: &ItemRelatorio,
+    citacoes: &[CitacaoEstudio],
+) -> Vec<TokenInline> {
+    let mut texto = item.texto.trim().to_string();
+    let mut pontuacao_final = None;
+    if !item.citacoes.is_empty() {
+        if let Some(ultimo) = texto.chars().last() {
+            if matches!(ultimo, '.' | '?' | '!' | ';' | ':') {
+                pontuacao_final = Some(ultimo);
+                texto.pop();
+                while texto.ends_with(char::is_whitespace) {
+                    texto.pop();
+                }
+            }
+        }
+    }
+    let palavras: Vec<&str> = texto.split_whitespace().collect();
+    let mut tokens = Vec::with_capacity(palavras.len() + item.citacoes.len() + 1);
+    for (indice, palavra) in palavras.iter().enumerate() {
+        let primeira = indice == 0;
+        let mut fonte = tema::fonte_ui(14.0);
+        let mut negrito = false;
+        if primeira && item.mono_inicial {
+            fonte = tema::fonte_mono(12.0);
+        }
+        if primeira && item.enfase_inicial {
+            negrito = true;
+        }
+        tokens.push(TokenInline {
+            texto: (*palavra).to_string(),
+            fonte,
+            cor: TEXTO_PRIMARIO,
+            negrito,
+            espaco_antes: indice > 0,
+            chip: None,
+        });
+    }
+    if !item.citacoes.is_empty() {
+        for &indice in &item.citacoes {
+            if let Some(citacao) = citacoes.get(indice) {
+                let largura = largura_chip(painter, citacao);
+                tokens.push(TokenInline::chip(indice, largura));
+            }
+        }
+        if let Some(pontuacao) = pontuacao_final {
+            tokens.push(TokenInline {
+                texto: pontuacao.to_string(),
+                fonte: tema::fonte_ui(14.0),
+                cor: TEXTO_PRIMARIO,
+                negrito: false,
+                espaco_antes: false,
+                chip: None,
+            });
+        }
+    }
+    tokens
+}
+
+struct TokenPosicionado {
+    token: TokenInline,
+    dx: f32,
+}
+
+fn desenhar_tokens_inline(
+    ui: &mut Ui,
+    painter: &Painter,
+    tokens: &[TokenInline],
+    citacoes: &[CitacaoEstudio],
+    x0: f32,
+    y0: f32,
+    largura_max: f32,
+    geo: &mut GeometriaEstudio,
+    pendente: &mut Option<Pendente>,
+) -> f32 {
+    if tokens.is_empty() || largura_max <= 0.0 {
+        return LINHA_CORPO;
+    }
+    let fonte_espaco = tema::fonte_ui(14.0);
+    let largura_espaco = largura_texto(painter, " ", fonte_espaco);
+    let mut linhas: Vec<Vec<TokenPosicionado>> = vec![Vec::new()];
+    let mut x = 0.0_f32;
+    for token in tokens {
+        let largura = if let Some((_, largura)) = token.chip {
+            largura
+        } else {
+            let base = largura_texto(painter, &token.texto, token.fonte.clone());
+            if token.negrito {
+                base + 0.45
+            } else {
+                base
+            }
+        };
+        let espaco = if x > 0.0 && token.espaco_antes {
+            largura_espaco
+        } else {
+            0.0
+        };
+        if x > 0.0 && x + espaco + largura > largura_max + 0.5 {
+            linhas.push(Vec::new());
+            x = 0.0;
+        }
+        let espaco_real = if x > 0.0 && token.espaco_antes {
+            largura_espaco
+        } else {
+            0.0
+        };
+        let dx = x + espaco_real;
+        x = dx + largura;
+        if let Some(linha) = linhas.last_mut() {
+            linha.push(TokenPosicionado {
+                token: TokenInline {
+                    texto: token.texto.clone(),
+                    fonte: token.fonte.clone(),
+                    cor: token.cor,
+                    negrito: token.negrito,
+                    espaco_antes: token.espaco_antes,
+                    chip: token.chip,
+                },
+                dx,
+            });
+        }
+    }
+
+    for (indice_linha, linha) in linhas.iter().enumerate() {
+        let line_top = y0 + indice_linha as f32 * LINHA_CORPO;
+        let centro_y = line_top + LINHA_CORPO / 2.0;
+        for posicionado in linha {
+            if let Some((indice_citacao, largura)) = posicionado.token.chip {
+                let Some(citacao) = citacoes.get(indice_citacao) else {
+                    continue;
+                };
+                let rect = Rect::from_min_size(
+                    Pos2::new(x0 + posicionado.dx, centro_y - 10.0),
+                    Vec2::new(largura, 20.0),
+                );
+                if geo.chips.len() <= indice_citacao {
+                    geo.chips.resize(indice_citacao + 1, rect_vazio());
+                }
+                geo.chips[indice_citacao] = rect;
+                let resp = ui.interact(
+                    rect,
+                    Id::new(("estudio_chip_citacao", indice_citacao)),
+                    Sense::click(),
+                );
+                let (fundo, cor_texto) = if citacao.ativa {
+                    (ACENTO_PRIMARIO, FUNDO_FOLHA)
+                } else if resp.hovered() {
+                    (ACENTO_FUNDO_SUAVE, ACENTO_HOVER)
+                } else {
+                    (ACENTO_FUNDO_SUAVE, ACENTO_TEXTO_ATIVO)
+                };
+                painter.rect_filled(rect, 4.0, fundo);
+                let fonte_chip = tema::fonte_mono(12.0);
+                let galeria = painter.layout_no_wrap(citacao.rotulo.clone(), fonte_chip, cor_texto);
+                let pos_texto = Pos2::new(
+                    rect.left() + 6.0,
+                    centro_y - galeria.size().y / 2.0,
+                );
+                let largura_texto_chip = galeria.size().x;
+                painter.galley(pos_texto, galeria, cor_texto);
+                if citacao.sincronizada {
+                    desenhar_icone_sync_alt(
+                        painter,
+                        Pos2::new(
+                            rect.left() + 6.0 + largura_texto_chip + 4.0 + 6.0,
+                            centro_y,
+                        ),
+                        cor_texto,
+                    );
+                }
+                if resp.clicked() {
+                    *pendente = Some(Pendente::Sincronizar(indice_citacao));
+                }
+                if resp.has_focus() {
+                    desenhar_anel_foco(painter, rect, 4.0);
+                }
+            } else {
+                let galeria = painter.layout_no_wrap(
+                    posicionado.token.texto.clone(),
+                    posicionado.token.fonte.clone(),
+                    posicionado.token.cor,
+                );
+                let posicao = Pos2::new(
+                    x0 + posicionado.dx,
+                    centro_y - galeria.size().y / 2.0,
+                );
+                painter.galley(posicao, galeria.clone(), posicionado.token.cor);
+                if posicionado.token.negrito {
+                    painter.galley(
+                        posicao + Vec2::new(0.45, 0.0),
+                        galeria,
+                        posicionado.token.cor,
+                    );
+                }
+            }
+        }
+    }
+
+    linhas.len() as f32 * LINHA_CORPO
+}
+
+fn desenhar_anel_foco(painter: &Painter, rect: Rect, raio: f32) {
+    painter.rect_stroke(
+        rect.expand(2.0),
+        raio + 2.0,
+        Stroke::new(2.0_f32, ACENTO_PRIMARIO),
+        StrokeKind::Outside,
+    );
+}
+
+// Reforça levemente o traço da Newsreader Regular para se aproximar dos
+// pesos 500/600 do protótipo sem trocar a família editorial do tema.
+fn desenhar_titulo_editorial(
+    painter: &Painter,
+    posicao: Pos2,
+    texto: &str,
+    fonte: FontId,
+    cor: Color32,
+    reforco: f32,
+) {
+    painter.text(posicao, Align2::LEFT_CENTER, texto, fonte.clone(), cor);
+    if reforco > 0.0 {
+        painter.text(
+            posicao + Vec2::new(reforco, 0.0),
+            Align2::LEFT_CENTER,
+            texto,
+            fonte,
+            cor,
+        );
+    }
+}
+
+fn largura_texto(painter: &Painter, texto: &str, fonte: FontId) -> f32 {
+    painter
+        .layout_no_wrap(texto.to_owned(), fonte, Color32::PLACEHOLDER)
+        .size()
+        .x
+}
+
+fn truncar_texto(painter: &Painter, texto: &str, fonte: &FontId, largura_max: f32) -> String {
+    if largura_max <= 0.0 {
+        return String::new();
+    }
+    if largura_texto(painter, texto, fonte.clone()) <= largura_max {
+        return texto.to_string();
+    }
+    let mut resultado = texto.to_string();
+    while !resultado.is_empty() {
+        resultado.pop();
+        let candidato = format!("{}…", resultado.trim_end());
+        if largura_texto(painter, &candidato, fonte.clone()) <= largura_max {
+            return candidato;
+        }
+    }
+    "…".to_string()
+}
+
+fn quebrar_texto(
+    painter: &Painter,
+    texto: &str,
+    fonte: &FontId,
+    largura_max: f32,
+) -> Vec<String> {
+    if largura_max <= 0.0 {
+        return Vec::new();
+    }
+    let mut linhas: Vec<String> = Vec::new();
+    for palavra in texto.split_whitespace() {
+        if linhas.is_empty() {
+            linhas.push(palavra.to_string());
+            continue;
+        }
+        let candidato = format!("{} {}", linhas.last().expect("linha"), palavra);
+        if largura_texto(painter, &candidato, fonte.clone()) <= largura_max {
+            *linhas.last_mut().expect("linha") = candidato;
+        } else {
+            linhas.push(palavra.to_string());
+        }
+    }
+    linhas
+}
+
+// Ícones vetoriais simples, alinhados aos ícones Material do protótipo.
+
+fn desenhar_icone_unfold_more(painter: &Painter, centro: Pos2, cor: Color32) {
+    let stroke = Stroke::new(1.3_f32, cor);
+    painter.line_segment(
+        [
+            Pos2::new(centro.x - 4.0, centro.y - 4.0),
+            Pos2::new(centro.x, centro.y - 7.5),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x, centro.y - 7.5),
+            Pos2::new(centro.x + 4.0, centro.y - 4.0),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x - 4.0, centro.y + 4.0),
+            Pos2::new(centro.x, centro.y + 7.5),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x, centro.y + 7.5),
+            Pos2::new(centro.x + 4.0, centro.y + 4.0),
+        ],
+        stroke,
+    );
+}
+
+fn desenhar_icone_arrow_forward(painter: &Painter, centro: Pos2, cor: Color32) {
+    let stroke = Stroke::new(1.3_f32, cor);
+    painter.line_segment(
+        [
+            Pos2::new(centro.x - 7.0, centro.y),
+            Pos2::new(centro.x + 7.0, centro.y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x + 2.5, centro.y - 4.5),
+            Pos2::new(centro.x + 7.0, centro.y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x + 2.5, centro.y + 4.5),
+            Pos2::new(centro.x + 7.0, centro.y),
+        ],
+        stroke,
+    );
+}
+
+fn desenhar_icone_chevron(painter: &Painter, centro: Pos2, cor: Color32, esquerda: bool) {
+    let stroke = Stroke::new(1.6_f32, cor);
+    let sinal = if esquerda { -1.0 } else { 1.0 };
+    painter.line_segment(
+        [
+            Pos2::new(centro.x - 3.0 * sinal, centro.y - 5.0),
+            Pos2::new(centro.x + 2.5 * sinal, centro.y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x + 2.5 * sinal, centro.y),
+            Pos2::new(centro.x - 3.0 * sinal, centro.y + 5.0),
+        ],
+        stroke,
+    );
+}
+
+fn desenhar_icone_busca(painter: &Painter, centro: Pos2, cor: Color32) {
+    let stroke = Stroke::new(1.5_f32, cor);
+    painter.circle_stroke(
+        Pos2::new(centro.x - 1.0, centro.y - 1.0),
+        4.5,
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x + 2.3, centro.y + 2.3),
+            Pos2::new(centro.x + 5.5, centro.y + 5.5),
+        ],
+        stroke,
+    );
+}
+
+fn desenhar_icone_fit_width(painter: &Painter, centro: Pos2, cor: Color32) {
+    let stroke = Stroke::new(1.3_f32, cor);
+    painter.line_segment(
+        [
+            Pos2::new(centro.x - 7.0, centro.y),
+            Pos2::new(centro.x + 7.0, centro.y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x - 4.0, centro.y - 3.0),
+            Pos2::new(centro.x - 7.0, centro.y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x - 4.0, centro.y + 3.0),
+            Pos2::new(centro.x - 7.0, centro.y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x + 4.0, centro.y - 3.0),
+            Pos2::new(centro.x + 7.0, centro.y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x + 4.0, centro.y + 3.0),
+            Pos2::new(centro.x + 7.0, centro.y),
+        ],
+        stroke,
+    );
+}
+
+fn desenhar_icone_fullscreen(painter: &Painter, centro: Pos2, cor: Color32) {
+    let stroke = Stroke::new(1.3_f32, cor);
+    let l = centro.x - 5.5;
+    let r = centro.x + 5.5;
+    let t = centro.y - 5.5;
+    let b = centro.y + 5.5;
+    let canto = 3.0;
+    for (x, y, dx, dy) in [
+        (l, t, 1.0, 1.0),
+        (r, t, -1.0, 1.0),
+        (l, b, 1.0, -1.0),
+        (r, b, -1.0, -1.0),
+    ] {
+        painter.line_segment(
+            [Pos2::new(x, y), Pos2::new(x + canto * dx, y)],
+            stroke,
+        );
+        painter.line_segment(
+            [Pos2::new(x, y), Pos2::new(x, y + canto * dy)],
+            stroke,
+        );
+    }
+}
+
+fn desenhar_icone_menos(painter: &Painter, centro: Pos2, cor: Color32) {
+    painter.line_segment(
+        [
+            Pos2::new(centro.x - 5.0, centro.y),
+            Pos2::new(centro.x + 5.0, centro.y),
+        ],
+        Stroke::new(1.5_f32, cor),
+    );
+}
+
+fn desenhar_icone_mais(painter: &Painter, centro: Pos2, cor: Color32) {
+    let stroke = Stroke::new(1.5_f32, cor);
+    painter.line_segment(
+        [
+            Pos2::new(centro.x - 5.0, centro.y),
+            Pos2::new(centro.x + 5.0, centro.y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x, centro.y - 5.0),
+            Pos2::new(centro.x, centro.y + 5.0),
+        ],
+        stroke,
+    );
+}
+
+fn desenhar_icone_sync_alt(painter: &Painter, centro: Pos2, cor: Color32) {
+    let stroke = Stroke::new(1.2_f32, cor);
+    // Setas opostas curtas representando sincronização.
+    painter.line_segment(
+        [
+            Pos2::new(centro.x - 5.0, centro.y - 2.5),
+            Pos2::new(centro.x + 4.0, centro.y - 2.5),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x + 4.0, centro.y - 2.5),
+            Pos2::new(centro.x + 1.8, centro.y - 4.6),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x + 5.0, centro.y + 2.5),
+            Pos2::new(centro.x - 4.0, centro.y + 2.5),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(centro.x - 4.0, centro.y + 2.5),
+            Pos2::new(centro.x - 1.8, centro.y + 4.6),
+        ],
+        stroke,
+    );
+}
+
+// Mantém o tipo de retorno explícito usado por helpers de layout.
