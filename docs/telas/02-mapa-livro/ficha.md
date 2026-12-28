@@ -29,7 +29,7 @@ Dados da captura: livro `Fundamentals of Software Architecture (2ª ed.)`, autor
 - Controles de janela nativos do Windows no modo janela normal | adaptação de sistema operacional.
 
 ## Comparação
-2026-12-28 | agy (gemini-4-neon, medium) | abertas: alta 0, média 0, baixa 4
+2026-12-28 | agy (gemini-4-neon, medium) | abertas: alta 0, média 0, baixa 4 (revalidado após R1 em 6c15b78; app.png bit-a-bit idêntico)
 - baixa | peso Regular das fontes locais (Newsreader/Inter da base 2.3) versus semibold/medium sintético do protótipo.
 - baixa | aproximação vetorial dos ícones Material Symbols (`unfold_more`, `quiz`, `arrow_forward`).
 - baixa | offset do PDF em `#8C857B` conforme a ficha (contraste levemente menor que `#57534E` do HTML).
