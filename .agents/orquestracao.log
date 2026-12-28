@@ -38,3 +38,4 @@
 2026-12-28 | revisão corrigir-cards-biblioteca R1: 1 achados, 1 corrigidos, 0 justificados | revisão | ok (cargo test) | - | 1 | codex 01a2be4a-55f2-7a32-8e3b-a7d8a85a7b7d | claude
 2026-12-28 | revisão corrigir-cards-biblioteca R2: 1 achados, 0 corrigidos, 1 justificados | revisão | ok (cargo test) | - | 2 | codex 01a2be52-7395-7771-87a5-19b0353a1670 | claude
 2026-12-28 | incluir-pdfium fatia única | aceita | ok (cargo test) | - | 1 | pi | claude
+2026-12-28 | revisão incluir-pdfium R1: 4 achados, 3 corrigidos, 1 justificados | revisão | ok (cargo test) | - | 1 | codex ctx_e1a051682a90 | claude

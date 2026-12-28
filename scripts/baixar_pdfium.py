@@ -25,6 +25,7 @@ URL_PACOTE = "https://github.com/bblanchon/pdfium-binaries/releases/download/chr
 SHA256_PACOTE = "0b08b606792a6cc593426efdefc6622611bce446d9e0270743846956ea1554ca"
 SHA256_DLL = "6b963c2be9cacbaa0c0c7f4bf6d20d2fd16729ebdaa9989978b0f7b119c1c1cb"
 TIMEOUT_SEGUNDOS = 60
+LIMITE_PACOTE = 10 * 1024 * 1024
 
 RAIZ = Path(__file__).resolve().parent.parent
 PASTA_DESTINO = RAIZ / "assets" / "pdfium"
@@ -72,7 +73,7 @@ def baixar_pacote() -> bytes:
     )
     try:
         with urllib.request.urlopen(requisicao, timeout=TIMEOUT_SEGUNDOS) as resposta:
-            return resposta.read()
+            return resposta.read(LIMITE_PACOTE)
     except Exception as erro:
         raise ErroDownload(f"falha ao baixar o pacote do PDFium: {erro}") from erro
 
@@ -167,9 +168,10 @@ def executar() -> int:
 
     gravar_arquivos(
         [
+            # A DLL vem primeiro: se estiver em uso, a troca falha antes de mudar o resto.
+            (CAMINHO_DLL, dll),
             (CAMINHO_LICENCA_PDFIUM, licenca_pdfium),
             (CAMINHO_LICENCA_PACOTE, licenca_pacote),
-            (CAMINHO_DLL, dll),
         ]
     )
     print("PDFium instalado em assets/pdfium/pdfium.dll.")

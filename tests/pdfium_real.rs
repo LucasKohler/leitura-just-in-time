@@ -271,6 +271,15 @@ fn candidatos_inexistentes_devolvem_fallback_depois_de_carregar_biblioteca() {
         );
         assert_eq!(fallback.total_paginas(), 2);
 
+        let falsa = dir.path().join(NOME_BIBLIOTECA_PDFIUM);
+        fs::write(&falsa, b"nao e uma biblioteca").unwrap();
+        let com_falsa = abrir_pdf_com_candidatos(&pdf, None, &[falsa])
+            .expect("biblioteca inválida deveria cair no fallback");
+        assert!(
+            com_falsa.modo_fallback(),
+            "biblioteca de outro caminho não pode ser trocada pela já carregada"
+        );
+
         let vazio = abrir_pdf_com_candidatos(&pdf, None, &[])
             .expect("candidatos vazios deveriam cair no fallback");
         assert!(vazio.modo_fallback(), "candidatos vazios deveriam usar fallback");

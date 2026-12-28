@@ -70,7 +70,7 @@ fn iniciar_worker_pdfium() -> Result<Mutex<Sender<ComandoPdfium>>, String> {
     std::thread::Builder::new()
         .name("pdfium-worker".to_string())
         .spawn(move || {
-            let mut pdfium: Option<&'static Pdfium> = None;
+            let mut pdfium: Option<(PathBuf, &'static Pdfium)> = None;
             let mut documentos: HashMap<u64, PdfDocument<'static>> = HashMap::new();
             let mut proximo_id: u64 = 1;
 
@@ -96,11 +96,21 @@ fn iniciar_worker_pdfium() -> Result<Mutex<Sender<ComandoPdfium>>, String> {
                             ));
                             continue;
                         }
-                        let biblioteca = match pdfium {
-                            Some(biblioteca) => biblioteca,
+                        let biblioteca = match &pdfium {
+                            // Só cabe uma biblioteca por processo: recusa o pedido que aponta para outra.
+                            Some((origem, biblioteca)) => {
+                                if !candidatos.iter().any(|c| caminho_biblioteca(c) == *origem) {
+                                    let _ = resposta.send(Err(format!(
+                                        "PDFium já carregado de {}",
+                                        origem.display()
+                                    )));
+                                    continue;
+                                }
+                                *biblioteca
+                            }
                             None => match carregar_pdfium(&candidatos) {
-                                Ok(biblioteca) => {
-                                    pdfium = Some(biblioteca);
+                                Ok((origem, biblioteca)) => {
+                                    pdfium = Some((origem, biblioteca));
                                     biblioteca
                                 }
                                 Err(erro) => {
@@ -233,7 +243,7 @@ fn caminho_biblioteca(candidato: &Path) -> PathBuf {
     }
 }
 
-fn carregar_pdfium(candidatos: &[PathBuf]) -> Result<&'static Pdfium, String> {
+fn carregar_pdfium(candidatos: &[PathBuf]) -> Result<(PathBuf, &'static Pdfium), String> {
     let mut erros = Vec::new();
     for candidato in candidatos {
         let caminho = caminho_biblioteca(candidato);
@@ -243,7 +253,7 @@ fn carregar_pdfium(candidatos: &[PathBuf]) -> Result<&'static Pdfium, String> {
         match Pdfium::bind_to_library(&caminho) {
             Ok(bindings) => {
                 let pdfium: &'static Pdfium = Box::leak(Box::new(Pdfium::new(bindings)));
-                return Ok(pdfium);
+                return Ok((caminho, pdfium));
             }
             Err(erro) => erros.push(format!("{}: {erro}", caminho.display())),
         }
