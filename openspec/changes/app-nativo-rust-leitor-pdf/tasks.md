@@ -53,28 +53,28 @@
 
 ## Onda 4
 
-- [ ] 4.1 [worker] Tela `02-mapa-livro` (mapa do livro, tabela de capítulos com prioridades 🔴/🟡/⚪ e índice de conceitos pesquisável)
+- [x] 4.1 [worker] Tela `02-mapa-livro` (mapa do livro, tabela de capítulos com prioridades 🔴/🟡/⚪ e índice de conceitos pesquisável)
   - ALVOS: `src/ui/telas/mapa.rs`, `tests/tela_mapa.rs`
   - DEPENDE DE: 3.1
   - REF: `docs/telas/02-mapa-livro/screen.png`, `docs/telas/02-mapa-livro/code.html`, `docs/telas/02-mapa-livro/ficha.md`, `openspec/changes/app-nativo-rust-leitor-pdf/specs/mapa-e-relatorios/spec.md`
   - TESTES: cabeçalho do livro, offset do PDF (ou aviso quando ausente), botão primário `Abrir leitor`, tabela de capítulos com prioridade/páginas/estado, painel direito "Índice de conceitos" com busca ao vivo e destinos múltiplos clicáveis, captura `.capturas/02-mapa-livro.png` em `1440x900`.
   - VALIDADOR: `cargo test` e `cargo test --test tela_mapa`
 
-- [ ] 4.2 [worker] Tela `03-estudio-pdf` (relatório Markdown com citações clicáveis lado a lado ao leitor de PDF integrado com busca)
+- [x] 4.2 [worker] Tela `03-estudio-pdf` (relatório Markdown com citações clicáveis lado a lado ao leitor de PDF integrado com busca)
   - ALVOS: `src/ui/telas/estudio.rs`, `tests/tela_estudio.rs`
   - DEPENDE DE: 2.2, 3.1
   - REF: `docs/telas/03-estudio-pdf/screen.png`, `docs/telas/03-estudio-pdf/code.html`, `docs/telas/03-estudio-pdf/ficha.md`, `openspec/changes/app-nativo-rust-leitor-pdf/specs/leitor-pdf-integrado/spec.md`
   - TESTES: sidebar de capítulos (220px) com abas `Mapa / Leitura / Fixação`, renderização do relatório com chips clicáveis (`p. 47`, `p. 52–55 ⇄`, `PDF N`), rodapé sincronizado + `Praticar fixação`, painel direito com barra do PDF (`61 / 422`, zoom `110%`, busca interna, largura, `Modo foco PDF`), aviso discreto quando em fallback textual, destaque sincronizado (trecho localizado ou cabeçalho de página sincronizada), captura `.capturas/03-estudio-pdf.png` em `1440x900`.
   - VALIDADOR: `cargo test` e `cargo test --test tela_estudio`
 
-- [ ] 4.3 [worker] Tela `04-fixacao-pdf` (3 perguntas de fixação interativas lado a lado ao leitor de PDF integrado)
+- [x] 4.3 [worker] Tela `04-fixacao-pdf` (3 perguntas de fixação interativas lado a lado ao leitor de PDF integrado)
   - ALVOS: `src/ui/telas/fixacao.rs`, `tests/tela_fixacao.rs`
   - DEPENDE DE: 2.2, 3.1
   - REF: `docs/telas/04-fixacao-pdf/screen.png`, `docs/telas/04-fixacao-pdf/code.html`, `docs/telas/04-fixacao-pdf/ficha.md`, `openspec/changes/app-nativo-rust-leitor-pdf/specs/perguntas-fixacao/spec.md`
   - TESTES: cabeçalho com progresso `N de 3 respondidas`, pergunta respondida com feedback e `Aprofundar conceito →`, pergunta ativa com textarea, `Revelar gabarito` (sem marcar respondida) e `Verificar resposta` (validando resposta vazia), chip `p. 51 ⇄` sincronizando o PDF ao lado sem revelar gabarito, captura `.capturas/04-fixacao-pdf.png` em `1440x900`.
   - VALIDADOR: `cargo test` e `cargo test --test tela_fixacao`
 
-- [ ] 4.4 [worker] Tela `05-enviar-livro` (envio de novos livros PDF/EPUB com seletor nativo, objetivo, perfil de compressão e offset)
+- [x] 4.4 [worker] Tela `05-enviar-livro` (envio de novos livros PDF/EPUB com seletor nativo, objetivo, perfil de compressão e offset)
   - ALVOS: `src/ui/telas/enviar.rs`, `tests/tela_enviar.rs`
   - DEPENDE DE: 3.1
   - REF: `docs/telas/05-enviar-livro/screen.png`, `docs/telas/05-enviar-livro/code.html`, `docs/telas/05-enviar-livro/ficha.md`, `openspec/changes/app-nativo-rust-leitor-pdf/specs/biblioteca-e-ingestao/spec.md`

@@ -17,3 +17,15 @@
 2026-12-27 | 3.1 | aceita | ok (cargo test; cargo test --test tela_biblioteca) | - | 1 | pi ctx_6d69777852d6 | agy
 2026-12-27 | revisão 3.1 R1: 8 achados, 5 corrigidos, 3 justificados | revisão | ok (cargo test; cargo test --test tela_biblioteca) | - | 1 | codex ctx_f0997f75f23b | agy
 2026-12-28 | revisão 3.1 R2: 3 achados, 0 corrigidos, 3 justificados | revisão | ok (cargo test; cargo test --test tela_biblioteca) | - | 2 | codex ctx_5e242ade821c | agy
+2026-12-28 | 4.1 | aceita | ok (cargo test --test tela_mapa) | - | 1 | pi ctx_63d260038b6e | agy
+2026-12-28 | 4.4 | aceita | ok (cargo test --test tela_enviar) | - | 1 | pi ctx_03485606bb24 | agy
+2026-12-28 | 4.2 | aceita | ok (cargo test --test tela_estudio) | - | 1 | pi ctx_2e67fc7b814f | agy
+2026-12-28 | 4.3 | aceita | ok (cargo test --test tela_fixacao) | - | 1 | pi ctx_eefb320cff11 | agy
+2026-12-28 | revisão 4.4 R1: 8 achados, 6 corrigidos, 2 justificados | revisão | ok (cargo test --test tela_enviar) | - | 1 | codex ctx_e6e812791647 | agy
+2026-12-28 | revisão 4.1 R1: 5 achados, 5 corrigidos, 0 justificados | revisão | ok (cargo test --test tela_mapa) | - | 1 | codex ctx_5b861d6f2f2e | agy
+2026-12-28 | revisão 4.4 R2: 7 achados, 1 corrigidos, 6 justificados | revisão | ok (cargo test --test tela_enviar) | - | 2 | codex ctx_503866c859e5 | agy
+2026-12-28 | revisão 4.1 R2: 5 achados, 1 corrigidos, 4 justificados | revisão | ok (cargo test --test tela_mapa) | - | 2 | codex ctx_e0335a258e9a | agy
+2026-12-28 | revisão 4.2 R1: 10 achados, 10 corrigidos, 0 justificados | revisão | ok (cargo test --test tela_estudio) | - | 1 | codex ctx_5ed6df741463 | agy
+2026-12-28 | revisão 4.2 R2: 6 achados, 0 corrigidos, 6 justificados | revisão | ok (cargo test --test tela_estudio) | - | 2 | codex ctx_5c86a1aeb4dc | agy
+2026-12-28 | revisão 4.3 R1: 11 achados, 11 corrigidos, 0 justificados | revisão | ok (cargo test --test tela_fixacao) | - | 1 | codex ctx_bdcf59ad0723 | agy
+2026-12-28 | revisão 4.3 R2: 8 achados, 0 corrigidos, 8 justificados | revisão | ok (cargo test --test tela_fixacao) | - | 2 | codex ctx_a36192a159ef | agy
