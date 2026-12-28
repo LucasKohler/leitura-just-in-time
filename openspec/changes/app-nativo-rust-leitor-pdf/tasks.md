@@ -21,21 +21,21 @@
 
 ## Onda 2
 
-- [ ] 2.1 [worker] Biblioteca local, ingestão atômica de livros PDF/EPUB e persistência de estado (`.leitura-estado.json`)
+- [x] 2.1 [worker] Biblioteca local, ingestão atômica de livros PDF/EPUB e persistência de estado (`.leitura-estado.json`)
   - ALVOS: `src/biblioteca.rs`, `src/ingestao.rs`, `src/estado.rs`, `tests/ingestao_estado.rs`
   - DEPENDE DE: 1.1
   - REF: `openspec/changes/app-nativo-rust-leitor-pdf/design.md`, `openspec/changes/app-nativo-rust-leitor-pdf/specs/biblioteca-e-ingestao/spec.md`, `openspec/changes/app-nativo-rust-leitor-pdf/specs/perguntas-fixacao/spec.md`, `CLAUDE.md`
   - TESTES: resolução da raiz da biblioteca (`--raiz`, `LEITURA_JIT_ROOT`, cwd, ancestrais), descoberta em `livros/` e `relatorios/` (PDF presente, ausente e pré-existente sem mapa com caminho para criar mapa sem sobrescrever), filtros (`Biblioteca`, `Em leitura`, `Concluídos`), busca rápida `Ctrl+K`, ingestão atômica PDF/EPUB com extração de `.txt` (`\f`), `objetivo.md`, `00-mapa.md` marcado como `Rascunho inicial` e rollback em erro de escrita, e persistência em `.leitura-estado.json` com respostas indexadas por hash do enunciado.
   - VALIDADOR: `cargo test`
 
-- [ ] 2.2 [worker] Motor de PDF integrado (`PdfiumMotor` dinâmico + `FallbackTextoMotor` transparente), busca textual e leitor de capítulos EPUB
+- [x] 2.2 [worker] Motor de PDF integrado (`PdfiumMotor` dinâmico + `FallbackTextoMotor` transparente), busca textual e leitor de capítulos EPUB
   - ALVOS: `src/pdf/mod.rs`, `src/pdf/pdfium.rs`, `src/pdf/fallback.rs`, `src/pdf/epub.rs`, `tests/motor_pdf.rs`
   - DEPENDE DE: 1.1
   - REF: `openspec/changes/app-nativo-rust-leitor-pdf/design.md`, `openspec/changes/app-nativo-rust-leitor-pdf/specs/leitor-pdf-integrado/spec.md`
   - TESTES: trait `MotorPdf` com busca textual (`buscar_texto`) e destaques normalizados, ordem de busca de PDFium (`PDFIUM_LIB_PATH`, diretório do executável, `assets/pdfium/`), fallback editorial transparente (`modo_fallback = true`) sem pânico quando PDFium está ausente, clamping de páginas (`1..=total`), zoom/escala e leitura/busca em `.epub` de teste.
   - VALIDADOR: `cargo test`
 
-- [ ] 2.3 [worker] Base visual Editorial Reading Studio: fontes embutidas, paleta de cores, chrome desktop e componentes compartilhados
+- [x] 2.3 [worker] Base visual Editorial Reading Studio: fontes embutidas, paleta de cores, chrome desktop e componentes compartilhados
   - ALVOS: `assets/fonts/**`, `src/ui/mod.rs`, `src/ui/tema.rs`, `src/ui/chrome.rs`, `src/ui/componentes.rs`, `src/ui/fixtures.rs`, `tests/tema_tokens.rs`
   - DEPENDE DE: 1.1
   - REF: `docs/telas/DESIGN.md`, `docs/telas/01-biblioteca/ficha.md`, `openspec/changes/app-nativo-rust-leitor-pdf/specs/captura-visual-nativa/spec.md`
