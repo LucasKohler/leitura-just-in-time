@@ -3,6 +3,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use leitura_just_in_time::pdf::epub::LeitorEpub;
+use leitura_just_in_time::pdf::fallback::FallbackTextoMotor;
 use leitura_just_in_time::pdf::pdfium::candidatos_biblioteca_pdfium;
 use leitura_just_in_time::pdf::{
     abrir_pdf, clamp_escala, clamp_pagina, MotorPdf,
@@ -49,11 +50,19 @@ fn criar_pdf_minimo(caminho: &Path, paginas: usize) {
         .expect("gravar pdf temporário");
 }
 
-fn criar_epub_minimo(caminho: &Path) {
+fn criar_epub_com_arquivos(caminho: &Path, arquivos: &[(&str, &str)]) {
     let arquivo = File::create(caminho).expect("criar epub temporário");
     let mut zip = zip::ZipWriter::new(arquivo);
     let opcoes = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (nome, conteudo) in arquivos {
+        zip.start_file(*nome, opcoes).expect("iniciar arquivo do epub");
+        zip.write_all(conteudo.as_bytes())
+            .expect("escrever arquivo do epub");
+    }
+    zip.finish().expect("finalizar epub");
+}
 
+fn criar_epub_minimo(caminho: &Path) {
     let arquivos: [(&str, &str); 5] = [
         (
             "META-INF/container.xml",
@@ -109,12 +118,7 @@ fn criar_epub_minimo(caminho: &Path) {
         ),
     ];
 
-    for (nome, conteudo) in arquivos {
-        zip.start_file(nome, opcoes).expect("iniciar arquivo do epub");
-        zip.write_all(conteudo.as_bytes())
-            .expect("escrever arquivo do epub");
-    }
-    zip.finish().expect("finalizar epub");
+    criar_epub_com_arquivos(caminho, &arquivos);
 }
 
 fn forcar_ambiente_sem_pdfium(dir: &Path) {
@@ -209,13 +213,12 @@ fn clamping_de_pagina_e_escala() {
     assert_eq!(clamp_escala(10.0), 3.0);
 
     let dir = TempDir::new().unwrap();
-    forcar_ambiente_sem_pdfium(dir.path());
     let pdf = dir.path().join("clamp.pdf");
     criar_pdf_minimo(&pdf, 3);
     let txt = dir.path().join("clamp.txt");
     std::fs::write(&txt, "Primeira página\x0CSegunda página\x0CTerceira página").unwrap();
 
-    let motor = abrir_pdf(&pdf, Some(&txt)).unwrap();
+    let motor = FallbackTextoMotor::abrir(&pdf, Some(&txt)).unwrap();
     let primeira = motor.renderizar_pagina(0, 1.0, None).unwrap();
     assert!(primeira.texto_pagina.as_deref().unwrap().contains("Primeira"));
     let ultima = motor.renderizar_pagina(3 + 10, 1.0, None).unwrap();
@@ -232,7 +235,6 @@ fn clamping_de_pagina_e_escala() {
 #[test]
 fn fallback_txt_extrai_busca_e_destaca_so_quando_encontra() {
     let dir = TempDir::new().unwrap();
-    forcar_ambiente_sem_pdfium(dir.path());
     let pdf = dir.path().join("livro.pdf");
     criar_pdf_minimo(&pdf, 2);
     let txt = dir.path().join("livro.txt");
@@ -242,7 +244,7 @@ fn fallback_txt_extrai_busca_e_destaca_so_quando_encontra() {
     )
     .unwrap();
 
-    let motor = abrir_pdf(&pdf, Some(&txt)).expect("abrir com txt");
+    let motor = FallbackTextoMotor::abrir(&pdf, Some(&txt)).expect("abrir com txt");
     assert!(motor.modo_fallback());
     assert_eq!(motor.total_paginas(), 2);
 
@@ -335,4 +337,138 @@ fn leitor_epub_extrai_capitulos_navega_e_busca() {
     assert_eq!(render.rgba.len(), render.largura * render.altura * 4);
     let sem_termo = motor.renderizar_pagina(1, 1.0, None).unwrap();
     assert!(sem_termo.destaques.is_empty());
+}
+
+const CONTAINER_XML_VALIDO: &str = r#"<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>"#;
+
+fn xhtml_simples(titulo: &str, corpo: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <head><title>{titulo}</title></head>
+  <body><h1>{titulo}</h1><p>{corpo}</p></body>
+</html>"#
+    )
+}
+
+#[test]
+fn leitor_epub_href_percent_encoded_e_fallback_literal() {
+    let dir = TempDir::new().unwrap();
+    let caminho = dir.path().join("percent.epub");
+    let opf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <manifest>
+    <item id="cap1" href="Cap%201.xhtml" media-type="application/xhtml+xml"/>
+    <item id="cap2" href="Cap%C3%ADtulo%202.xhtml" media-type="application/xhtml+xml"/>
+    <item id="cap3" href="Cap%20Literal.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="cap1"/>
+    <itemref idref="cap2"/>
+    <itemref idref="cap3"/>
+  </spine>
+</package>"#;
+    let cap1 = xhtml_simples("Capítulo Espaço", "Conteúdo com espaço.");
+    let cap2 = xhtml_simples("Capítulo Acento", "Conteúdo com acento.");
+    let cap3 = xhtml_simples("Capítulo Literal", "Conteúdo literal.");
+    let arquivos: Vec<(&str, &str)> = vec![
+        ("META-INF/container.xml", CONTAINER_XML_VALIDO),
+        ("OEBPS/content.opf", opf),
+        ("OEBPS/Cap 1.xhtml", &cap1),
+        ("OEBPS/Capítulo 2.xhtml", &cap2),
+        ("OEBPS/Cap%20Literal.xhtml", &cap3),
+    ];
+    criar_epub_com_arquivos(&caminho, &arquivos);
+
+    let leitor = LeitorEpub::abrir(&caminho).expect("abrir epub com href percent-encoded");
+    assert_eq!(leitor.total_capitulos(), 3);
+    assert!(leitor.capitulo(1).unwrap().texto.contains("Conteúdo com espaço."));
+    assert!(leitor.capitulo(2).unwrap().texto.contains("Conteúdo com acento."));
+    assert!(leitor.capitulo(3).unwrap().texto.contains("Conteúdo literal."));
+}
+
+#[test]
+fn leitor_epub_rejeita_container_xml_malformado_depois_do_rootfile() {
+    let dir = TempDir::new().unwrap();
+    let caminho = dir.path().join("malformado.epub");
+    let container_malformado = r#"<?xml version="1.0"?>
+<container>
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf"/>
+  </rootfiles>
+</errado>"#;
+    let opf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <manifest><item id="cap1" href="cap1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="cap1"/></spine>
+</package>"#;
+    let cap1 = xhtml_simples("Capítulo", "Texto.");
+    let arquivos: Vec<(&str, &str)> = vec![
+        ("META-INF/container.xml", container_malformado),
+        ("OEBPS/content.opf", opf),
+        ("OEBPS/cap1.xhtml", &cap1),
+    ];
+    criar_epub_com_arquivos(&caminho, &arquivos);
+
+    let erro = LeitorEpub::abrir(&caminho).expect_err("container.xml malformado deve falhar");
+    assert!(erro.contains("container.xml"), "erro inesperado: {erro}");
+}
+
+#[test]
+fn fallback_txt_trunca_secoes_alem_do_total_do_pdf() {
+    let dir = TempDir::new().unwrap();
+    let pdf = dir.path().join("dois.pdf");
+    criar_pdf_minimo(&pdf, 2);
+    let txt = dir.path().join("dois.txt");
+    std::fs::write(
+        &txt,
+        "Página 1\x0CPágina 2\x0CPágina 3 inventada\x0CPágina 4 inventada",
+    )
+    .unwrap();
+
+    let motor = FallbackTextoMotor::abrir(&pdf, Some(&txt)).expect("abrir com txt extra");
+    assert_eq!(motor.total_paginas(), 2);
+    let ultima = motor.renderizar_pagina(99, 1.0, None).unwrap();
+    let texto = ultima.texto_pagina.as_deref().unwrap();
+    assert!(texto.contains("Página 2"));
+    assert!(!texto.contains("inventada"));
+    assert!(motor.buscar_texto("inventada").is_empty());
+}
+
+#[test]
+fn busca_com_muitas_ocorrencias_e_sigma_final() {
+    let dir = TempDir::new().unwrap();
+    let pdf = dir.path().join("muitas.pdf");
+    criar_pdf_minimo(&pdf, 1);
+    let txt = dir.path().join("muitas.txt");
+    let mut conteudo = String::new();
+    for indice in 0..5000 {
+        if indice > 0 {
+            conteudo.push(' ');
+        }
+        conteudo.push_str("arquitetura");
+    }
+    conteudo.push_str("\nTexto grego: ΟΣ δοκιμή.");
+    std::fs::write(&txt, conteudo).unwrap();
+
+    let motor = FallbackTextoMotor::abrir(&pdf, Some(&txt)).expect("abrir com muitas ocorrências");
+    let ocorrencias = motor.buscar_texto("ArQuItEtUrA");
+    assert_eq!(ocorrencias.len(), 5000);
+    assert_eq!(ocorrencias.first().unwrap().pagina_1based, 1);
+    assert!(ocorrencias
+        .last()
+        .unwrap()
+        .trecho
+        .to_lowercase()
+        .contains("arquitetura"));
+    assert!(ocorrencias.iter().all(|o| !o.trecho.is_empty()));
+
+    let gregas = motor.buscar_texto("ΟΣ");
+    assert_eq!(gregas.len(), 1, "sigma final deve casar com a mesma conversão");
+    assert!(gregas[0].trecho.contains("ΟΣ"));
 }

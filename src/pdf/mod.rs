@@ -103,7 +103,10 @@ pub(crate) fn ocorrencias_trechos(texto: &str, consulta: &str) -> Vec<String> {
     if consulta.is_empty() || texto.is_empty() {
         return Vec::new();
     }
-    let consulta_lower = consulta.to_lowercase();
+    let mut consulta_lower = String::with_capacity(consulta.len());
+    for caractere in consulta.chars() {
+        consulta_lower.extend(caractere.to_lowercase());
+    }
     if consulta_lower.is_empty() {
         return Vec::new();
     }
@@ -119,17 +122,16 @@ pub(crate) fn ocorrencias_trechos(texto: &str, consulta: &str) -> Vec<String> {
     mapa.push((texto_lower.len(), texto.len()));
 
     let inicio_original = |pos_lower: usize| -> usize {
-        mapa.iter()
-            .rev()
-            .find(|(pos, _)| *pos <= pos_lower)
-            .map(|(_, original)| *original)
-            .unwrap_or(0)
+        let indice = mapa.partition_point(|(pos, _)| *pos <= pos_lower);
+        if indice == 0 {
+            0
+        } else {
+            mapa[indice - 1].1
+        }
     };
     let fim_original = |pos_lower: usize| -> usize {
-        mapa.iter()
-            .find(|(pos, _)| *pos >= pos_lower)
-            .map(|(_, original)| *original)
-            .unwrap_or(texto.len())
+        let indice = mapa.partition_point(|(pos, _)| *pos < pos_lower);
+        mapa.get(indice).map(|(_, original)| *original).unwrap_or(texto.len())
     };
 
     let mut trechos = Vec::new();

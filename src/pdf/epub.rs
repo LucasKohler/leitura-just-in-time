@@ -42,8 +42,7 @@ impl LeitorEpub {
             let href = pacote.manifest.get(idref).ok_or_else(|| {
                 format!("spine referencia item ausente no manifest: {idref}")
             })?;
-            let caminho_item = resolver_caminho(base_opf, href);
-            let conteudo = ler_arquivo_zip(&mut zip, &caminho_item)?;
+            let conteudo = ler_item_zip(&mut zip, base_opf, href)?;
             let indice = indice_zero + 1;
             let extraido = extrair_xhtml(&conteudo, &format!("Capítulo {indice}"))?;
             let titulo = if extraido.titulo.is_empty() {
@@ -138,6 +137,59 @@ fn ler_arquivo_zip(zip: &mut ZipArchive<File>, nome: &str) -> Result<String, Str
     Ok(conteudo)
 }
 
+fn ler_item_zip(
+    zip: &mut ZipArchive<File>,
+    base_opf: &str,
+    href: &str,
+) -> Result<String, String> {
+    let href_limpo = href.split('#').next().unwrap_or(href);
+    let href_limpo = href_limpo.split('?').next().unwrap_or(href_limpo);
+    let decodificado = percent_decodificar(href_limpo);
+    let caminho_decodificado = resolver_caminho(base_opf, &decodificado);
+    let mut caminhos = vec![caminho_decodificado.clone()];
+    let caminho_literal = resolver_caminho(base_opf, href_limpo);
+    if caminho_literal != caminho_decodificado {
+        caminhos.push(caminho_literal);
+    }
+    let mut ultimo_erro = None;
+    for caminho in caminhos {
+        match ler_arquivo_zip(zip, &caminho) {
+            Ok(conteudo) => return Ok(conteudo),
+            Err(erro) => ultimo_erro = Some(erro),
+        }
+    }
+    Err(ultimo_erro.unwrap_or_else(|| format!("arquivo ausente no EPUB: {href}")))
+}
+
+fn percent_decodificar(texto: &str) -> String {
+    fn valor_hexadecimal(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    let bytes = texto.as_bytes();
+    let mut saida = Vec::with_capacity(bytes.len());
+    let mut indice = 0usize;
+    while indice < bytes.len() {
+        if bytes[indice] == b'%' && indice + 2 < bytes.len() {
+            if let (Some(alto), Some(baixo)) =
+                (valor_hexadecimal(bytes[indice + 1]), valor_hexadecimal(bytes[indice + 2]))
+            {
+                saida.push((alto << 4) | baixo);
+                indice += 3;
+                continue;
+            }
+        }
+        saida.push(bytes[indice]);
+        indice += 1;
+    }
+    String::from_utf8(saida).unwrap_or_else(|_| texto.to_string())
+}
+
 fn nome_local(tag: &str) -> String {
     tag.rsplit(':').next().unwrap_or(tag).to_ascii_lowercase()
 }
@@ -163,13 +215,15 @@ fn atributo(tag: &BytesStart<'_>, nome_procurado: &str) -> Option<String> {
 fn extrair_container_xml(xml: &str) -> Result<String, String> {
     let mut reader = Reader::from_str(xml);
     let mut buffer = Vec::new();
+    let mut caminho_encontrado = None;
     loop {
         match reader.read_event_into(&mut buffer) {
             Ok(Event::Start(tag)) | Ok(Event::Empty(tag)) => {
-                if nome_tag(&tag) == "rootfile" {
+                if caminho_encontrado.is_none() && nome_tag(&tag) == "rootfile" {
                     if let Some(caminho) = atributo(&tag, "full-path") {
-                        if !caminho.trim().is_empty() {
-                            return Ok(caminho);
+                        let caminho = caminho.trim().to_string();
+                        if !caminho.is_empty() {
+                            caminho_encontrado = Some(caminho);
                         }
                     }
                 }
@@ -180,7 +234,7 @@ fn extrair_container_xml(xml: &str) -> Result<String, String> {
         }
         buffer.clear();
     }
-    Err("container.xml sem rootfile full-path".to_string())
+    caminho_encontrado.ok_or_else(|| "container.xml sem rootfile full-path".to_string())
 }
 
 struct PacoteOpf {

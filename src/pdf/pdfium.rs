@@ -2,11 +2,13 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 
-use pdfium_render::prelude::{PdfDocument, PdfRenderConfig, Pdfium};
+use pdfium_render::prelude::{
+    PdfDocument, PdfPage, PdfRenderConfig, PdfSearchDirection, PdfSearchOptions, Pdfium,
+};
 
 use crate::pdf::{
-    buscar_em_paginas, clamp_escala, clamp_pagina, retangulos_destaque, MotorPdf,
-    OcorrenciaBusca, PaginaRenderizada,
+    buscar_em_paginas, clamp_escala, clamp_pagina, MotorPdf, OcorrenciaBusca,
+    PaginaRenderizada, RetanguloNormalizado,
 };
 
 #[cfg(target_os = "windows")]
@@ -69,65 +71,68 @@ impl PdfiumMotor {
         let (tx_inicio, rx_inicio) =
             mpsc::channel::<Result<(usize, Vec<String>), String>>();
 
-        std::thread::spawn(move || {
-            let pdfium = match carregar_pdfium(&candidatos_worker) {
-                Ok(pdfium) => pdfium,
-                Err(erro) => {
-                    let _ = tx_inicio.send(Err(erro));
+        let _worker = std::thread::Builder::new()
+            .name("pdfium-worker".to_string())
+            .spawn(move || {
+                let pdfium = match carregar_pdfium(&candidatos_worker) {
+                    Ok(pdfium) => pdfium,
+                    Err(erro) => {
+                        let _ = tx_inicio.send(Err(erro));
+                        return;
+                    }
+                };
+                let documento = match pdfium.load_pdf_from_file(&caminho_worker, None) {
+                    Ok(documento) => documento,
+                    Err(erro) => {
+                        let _ = tx_inicio.send(Err(format!(
+                            "falha ao carregar PDF {}: {erro}",
+                            caminho_worker.display()
+                        )));
+                        return;
+                    }
+                };
+                let total_paginas = documento.pages().len() as usize;
+                let mut textos = Vec::with_capacity(total_paginas);
+                for indice in 0..total_paginas {
+                    let texto = documento
+                        .pages()
+                        .get(indice as u16)
+                        .ok()
+                        .map(|pagina| {
+                            pagina
+                                .text()
+                                .map(|texto| texto.all())
+                                .unwrap_or_default()
+                        })
+                        .unwrap_or_default();
+                    textos.push(texto);
+                }
+                if tx_inicio.send(Ok((total_paginas, textos))).is_err() {
                     return;
                 }
-            };
-            let documento = match pdfium.load_pdf_from_file(&caminho_worker, None) {
-                Ok(documento) => documento,
-                Err(erro) => {
-                    let _ = tx_inicio.send(Err(format!(
-                        "falha ao carregar PDF {}: {erro}",
-                        caminho_worker.display()
-                    )));
-                    return;
-                }
-            };
-            let total_paginas = documento.pages().len() as usize;
-            let mut textos = Vec::with_capacity(total_paginas);
-            for indice in 0..total_paginas {
-                let texto = documento
-                    .pages()
-                    .get(indice as u16)
-                    .ok()
-                    .map(|pagina| {
-                        pagina
-                            .text()
-                            .map(|texto| texto.all())
-                            .unwrap_or_default()
-                    })
-                    .unwrap_or_default();
-                textos.push(texto);
-            }
-            if tx_inicio.send(Ok((total_paginas, textos))).is_err() {
-                return;
-            }
-            for comando in rx_comando {
-                match comando {
-                    ComandoPdfium::Renderizar {
-                        pagina_1based,
-                        escala,
-                        texto_pagina,
-                        termo_destaque,
-                        resposta,
-                    } => {
-                        let resultado = renderizar_no_worker(
-                            &documento,
-                            total_paginas,
+                for comando in rx_comando {
+                    match comando {
+                        ComandoPdfium::Renderizar {
                             pagina_1based,
                             escala,
                             texto_pagina,
-                            termo_destaque.as_deref(),
-                        );
-                        let _ = resposta.send(resultado);
+                            termo_destaque,
+                            resposta,
+                        } => {
+                            let resultado = renderizar_no_worker(
+                                &documento,
+                                total_paginas,
+                                pagina_1based,
+                                escala,
+                                texto_pagina,
+                                termo_destaque.as_deref(),
+                            );
+                            let _ = resposta.send(resultado);
+                        }
                     }
                 }
-            }
-        });
+            })
+            .map_err(|erro| format!("não foi possível iniciar thread do PDFium: {erro}"))?;
 
         let (total_paginas, textos) = rx_inicio
             .recv()
@@ -192,7 +197,7 @@ fn renderizar_no_worker(
             rgba.len()
         ));
     }
-    let destaques = retangulos_destaque(&texto_pagina, termo_destaque);
+    let destaques = destaques_pdfium(&pagina_pdf, termo_destaque);
     Ok(PaginaRenderizada {
         largura,
         altura,
@@ -201,6 +206,47 @@ fn renderizar_no_worker(
         modo_fallback: false,
         destaques,
     })
+}
+
+fn destaques_pdfium(
+    pagina_pdf: &PdfPage<'_>,
+    termo_destaque: Option<&str>,
+) -> Vec<RetanguloNormalizado> {
+    let termo = match termo_destaque.map(str::trim) {
+        Some(termo) if !termo.is_empty() => termo,
+        _ => return Vec::new(),
+    };
+    let largura_pagina = pagina_pdf.width().value;
+    let altura_pagina = pagina_pdf.height().value;
+    if largura_pagina <= 0.0 || altura_pagina <= 0.0 {
+        return Vec::new();
+    }
+    let texto = match pagina_pdf.text() {
+        Ok(texto) => texto,
+        Err(_) => return Vec::new(),
+    };
+    let busca = match texto.search(termo, &PdfSearchOptions::default()) {
+        Ok(busca) => busca,
+        Err(_) => return Vec::new(),
+    };
+    let mut destaques = Vec::new();
+    for resultado in busca.iter(PdfSearchDirection::SearchForward) {
+        for segmento in resultado.iter() {
+            let rect = segmento.bounds();
+            let esquerda = (rect.left().value / largura_pagina).clamp(0.0, 1.0);
+            let direita = (rect.right().value / largura_pagina).clamp(0.0, 1.0);
+            let base = (rect.bottom().value / altura_pagina).clamp(0.0, 1.0);
+            let topo = (rect.top().value / altura_pagina).clamp(0.0, 1.0);
+            let x = esquerda.min(direita);
+            let w = (direita - esquerda).abs().min(1.0 - x);
+            let y = (1.0 - topo.max(base)).clamp(0.0, 1.0);
+            let h = (topo - base).abs().min(1.0 - y);
+            if w > 0.0 && h > 0.0 {
+                destaques.push(RetanguloNormalizado { x, y, w, h });
+            }
+        }
+    }
+    destaques
 }
 
 impl MotorPdf for PdfiumMotor {

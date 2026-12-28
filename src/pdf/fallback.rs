@@ -41,6 +41,9 @@ impl FallbackTextoMotor {
             if paginas.len() > 1 && paginas.last().map(|p| p.is_empty()).unwrap_or(false) {
                 paginas.pop();
             }
+            if !texto_pdf.is_empty() && paginas.len() > texto_pdf.len() {
+                paginas.truncate(texto_pdf.len());
+            }
             if paginas.len() < texto_pdf.len() {
                 let total = texto_pdf.len();
                 paginas.resize(total, String::new());
