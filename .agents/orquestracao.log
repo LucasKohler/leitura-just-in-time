@@ -40,3 +40,4 @@
 2026-12-28 | incluir-pdfium fatia única | aceita | ok (cargo test) | - | 1 | pi | claude
 2026-12-28 | revisão incluir-pdfium R1: 4 achados, 3 corrigidos, 1 justificados | revisão | ok (cargo test) | - | 1 | codex ctx_e1a051682a90 | claude
 2026-12-28 | avulsa ícone do app | aceita | ok (cargo test) | - | 1 | claude | claude
+2026-12-28 | revisão incluir-pdfium R2: 2 achados, 0 corrigidos, 2 justificados | revisão | ok (cargo test) | - | 2 | codex ctx_995fb0019da7 | claude
