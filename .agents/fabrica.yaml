@@ -1,0 +1,6 @@
+# Configuração da fábrica para o Leitura Just-in-Time.
+risco:
+gerados:
+  - target/**
+provas:
+  .: cargo test

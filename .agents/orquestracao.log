@@ -1,0 +1,36 @@
+2026-12-27 | 1.2 | pendente | não rodou (sem Cargo.toml antes da 1.1; CI verde no PR #2) | caminho protegido .agents/validadores.txt aguarda merge do Lucas no PR #2; sem Cargo.toml antes da 1.1 | 1 | pi ctx_2b70f3ed22fb | agy
+2026-12-27 | revisão .agents/validadores.txt R1: 1 achados, 0 corrigidos, 1 justificados | revisão | ok (CI validar PR #2) | - | 1 | codex ctx_62f7c5c0b8ad | agy
+2026-12-27 | 1.1 | aceita | ok (cargo test) | - | 1 | pi ctx_28c9f211c1d9 | agy
+2026-12-27 | 1.1-ci | aceita | ok (cargo test) | - | 2 | pi ctx_f8efbec53f18 | agy
+2026-12-27 | revisão Cargo.toml/src/tests R1: 9 achados, 9 corrigidos, 0 justificados | revisão | ok (cargo test) | - | 1 | codex ctx_017f2b9e9334 | agy
+2026-12-27 | revisão Cargo.toml/src/tests R2: 5 achados, 0 corrigidos, 3 justificados | revisão | ok (cargo test) | - | 2 | codex ctx_06a9e9847237 | agy
+2026-12-27 | 2.2 | aceita | ok (cargo test) | - | 1 | pi ctx_db8ebf008b57 | agy
+2026-12-27 | 2.1 | rejeitada | ok (cargo test) | registrar_resposta gravava verificada=false em vez de true (spec perguntas-fixacao) | 1 | pi ctx_08d21357ecee | agy
+2026-12-27 | 2.3 | aceita | ok (cargo test) | - | 1 | pi ctx_05ff2d18d8fd | agy
+2026-12-27 | 2.1 | aceita | ok (cargo test) | - | 2 | pi ctx_90734fbaa230 | agy
+2026-12-27 | revisão 2.2 R1: 8 achados, 8 corrigidos, 0 justificados | revisão | ok (cargo test) | - | 1 | codex ctx_a7178e902faf | agy
+2026-12-27 | revisão 2.2 R2: 5 achados, 0 corrigidos, 5 justificados | revisão | ok (cargo test) | - | 2 | codex ctx_713eb4061d91 | agy
+2026-12-27 | revisão 2.3 R1: 6 achados, 6 corrigidos, 0 justificados | revisão | ok (cargo test) | - | 1 | codex ctx_caf648859b55 | agy
+2026-12-27 | revisão 2.3 R2: 3 achados, 0 corrigidos, 3 justificados | revisão | ok (cargo test) | - | 2 | codex ctx_349297a30396 | agy
+2026-12-27 | revisão 2.1 R1: 12 achados, 12 corrigidos, 0 justificados | revisão | ok (cargo test) | - | 1 | codex ctx_55d38dfda4b8 | agy
+2026-12-27 | revisão 2.1 R2: 10 achados, 0 corrigidos, 10 justificados | revisão | ok (cargo test) | - | 2 | codex ctx_1f8dc9e41657 | agy
+2026-12-27 | 3.1 | aceita | ok (cargo test; cargo test --test tela_biblioteca) | - | 1 | pi ctx_6d69777852d6 | agy
+2026-12-27 | revisão 3.1 R1: 8 achados, 5 corrigidos, 3 justificados | revisão | ok (cargo test; cargo test --test tela_biblioteca) | - | 1 | codex ctx_f0997f75f23b | agy
+2026-12-28 | revisão 3.1 R2: 3 achados, 0 corrigidos, 3 justificados | revisão | ok (cargo test; cargo test --test tela_biblioteca) | - | 2 | codex ctx_5e242ade821c | agy
+2026-12-28 | 4.1 | aceita | ok (cargo test --test tela_mapa) | - | 1 | pi ctx_63d260038b6e | agy
+2026-12-28 | 4.4 | aceita | ok (cargo test --test tela_enviar) | - | 1 | pi ctx_03485606bb24 | agy
+2026-12-28 | 4.2 | aceita | ok (cargo test --test tela_estudio) | - | 1 | pi ctx_2e67fc7b814f | agy
+2026-12-28 | 4.3 | aceita | ok (cargo test --test tela_fixacao) | - | 1 | pi ctx_eefb320cff11 | agy
+2026-12-28 | revisão 4.4 R1: 8 achados, 6 corrigidos, 2 justificados | revisão | ok (cargo test --test tela_enviar) | - | 1 | codex ctx_e6e812791647 | agy
+2026-12-28 | revisão 4.1 R1: 5 achados, 5 corrigidos, 0 justificados | revisão | ok (cargo test --test tela_mapa) | - | 1 | codex ctx_5b861d6f2f2e | agy
+2026-12-28 | revisão 4.4 R2: 7 achados, 1 corrigidos, 6 justificados | revisão | ok (cargo test --test tela_enviar) | - | 2 | codex ctx_503866c859e5 | agy
+2026-12-28 | revisão 4.1 R2: 5 achados, 1 corrigidos, 4 justificados | revisão | ok (cargo test --test tela_mapa) | - | 2 | codex ctx_e0335a258e9a | agy
+2026-12-28 | revisão 4.2 R1: 10 achados, 10 corrigidos, 0 justificados | revisão | ok (cargo test --test tela_estudio) | - | 1 | codex ctx_5ed6df741463 | agy
+2026-12-28 | revisão 4.2 R2: 6 achados, 0 corrigidos, 6 justificados | revisão | ok (cargo test --test tela_estudio) | - | 2 | codex ctx_5c86a1aeb4dc | agy
+2026-12-28 | revisão 4.3 R1: 11 achados, 11 corrigidos, 0 justificados | revisão | ok (cargo test --test tela_fixacao) | - | 1 | codex ctx_bdcf59ad0723 | agy
+2026-12-28 | revisão 4.3 R2: 8 achados, 0 corrigidos, 8 justificados | revisão | ok (cargo test --test tela_fixacao) | - | 2 | codex ctx_a36192a159ef | agy
+2026-12-28 | 5.1 | rejeitada | ok (cargo test) | resolver_raiz_aplicativo nao le a variavel LEITURA_JIT_ROOT especificada no design.md | 1 | pi ctx_daeb5cb595a1 | agy
+2026-12-28 | 5.1 | aceita | ok (cargo test) | - | 2 | pi ctx_78d2e7270c1c | agy
+2026-12-28 | revisão 5.1 R1: 10 achados, 10 corrigidos, 0 justificados | revisão | ok (cargo test) | - | 1 | codex ctx_456a6f0612ae | agy
+2026-12-28 | revisão 5.1 R2: 7 achados, 0 corrigidos, 7 justificados | revisão | ok (cargo test) | - | 2 | codex ctx_bdf3803aed72 | agy
+2026-12-28 | 1.2 | aceita | ok (cargo test) | - | 1 | pi ctx_2b70f3ed22fb | agy
