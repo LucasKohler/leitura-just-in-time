@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use leitura_just_in_time::captura;
 use leitura_just_in_time::estado::{self, EstadoLocal};
-use leitura_just_in_time::modelos::{Prioridade, RelatorioCapitulo};
+use leitura_just_in_time::modelos::{PerguntaFixacao, Prioridade, RelatorioCapitulo};
 use leitura_just_in_time::parsers::relatorio::parse_relatorio;
 use leitura_just_in_time::pdf::{
     MotorPdf, OcorrenciaBusca, PaginaRenderizada, RetanguloNormalizado,
@@ -137,6 +137,108 @@ impl MotorPdf for MotorFake {
     fn buscar_texto(&self, _consulta: &str) -> Vec<OcorrenciaBusca> {
         Vec::new()
     }
+}
+
+struct MotorFallback {
+    total: usize,
+    textos: Vec<String>,
+    destaques_vazios: bool,
+    consultas: Mutex<Vec<String>>,
+    ocorrencias: Vec<OcorrenciaBusca>,
+}
+
+impl MotorFallback {
+    fn novo(total: usize, textos: Vec<String>) -> Self {
+        Self {
+            total,
+            textos,
+            destaques_vazios: false,
+            consultas: Mutex::new(Vec::new()),
+            ocorrencias: Vec::new(),
+        }
+    }
+}
+
+impl MotorPdf for MotorFallback {
+    fn total_paginas(&self) -> usize {
+        self.total
+    }
+
+    fn modo_fallback(&self) -> bool {
+        true
+    }
+
+    fn renderizar_pagina(
+        &self,
+        pagina_1based: usize,
+        escala: f32,
+        termo_destaque: Option<&str>,
+    ) -> Result<PaginaRenderizada, String> {
+        let largura = (200.0 * escala).round().max(1.0) as usize;
+        let altura = (280.0 * escala).round().max(1.0) as usize;
+        let rgba = vec![255u8; largura * altura * 4];
+        let texto = self
+            .textos
+            .get(pagina_1based.saturating_sub(1))
+            .cloned()
+            .unwrap_or_default();
+        let destaques = if self.destaques_vazios || termo_destaque.is_none() {
+            Vec::new()
+        } else {
+            vec![RetanguloNormalizado {
+                x: 0.08,
+                y: 0.12,
+                w: 0.6,
+                h: 0.04,
+            }]
+        };
+        Ok(PaginaRenderizada {
+            largura,
+            altura,
+            rgba,
+            texto_pagina: if texto.trim().is_empty() {
+                None
+            } else {
+                Some(texto)
+            },
+            modo_fallback: true,
+            destaques,
+        })
+    }
+
+    fn buscar_texto(&self, consulta: &str) -> Vec<OcorrenciaBusca> {
+        if let Ok(mut consultas) = self.consultas.lock() {
+            consultas.push(consulta.to_string());
+        }
+        self.ocorrencias
+            .iter()
+            .filter(|ocorrencia| {
+                ocorrencia
+                    .trecho
+                    .to_lowercase()
+                    .contains(&consulta.to_lowercase())
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+fn mover_roda(
+    tela: &mut TelaFixacao,
+    ctx: &egui::Context,
+    pos: Pos2,
+    delta: egui::Vec2,
+) -> Vec<String> {
+    let _ = executar(tela, ctx, vec![Event::PointerMoved(pos)]);
+    executar(
+        tela,
+        ctx,
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            modifiers: Modifiers::default(),
+        }],
+    )
 }
 
 #[test]
@@ -644,4 +746,554 @@ fn captura_04_fixacao_pdf_1440x900_com_dados_da_fixture() {
         pixels_destaque > 500,
         "trecho destacado no PDF deveria aparecer ({pixels_destaque})"
     );
+}
+
+#[test]
+fn fallback_textual_desenha_texto_e_aviso_na_folha() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut textos = vec![String::new(); 100];
+    textos[64] = "Conteúdo textual extraído da folha 65 sobre características implícitas."
+        .to_string();
+    let motor = Arc::new(MotorFallback::novo(100, textos));
+    let mut tela = TelaFixacao::da_fixture().com_motor(motor);
+    let textos = aquecer(&mut tela, &ctx);
+    let unido = textos.join(" ");
+    assert!(
+        unido.contains("Conteúdo textual extraído da folha 65 sobre características implícitas."),
+        "texto do fallback deveria ser desenhado na folha: {unido}"
+    );
+    assert!(
+        unido.contains(fixacao::AVISO_FALLBACK_PDF),
+        "aviso discreto de fallback deveria aparecer: {unido}"
+    );
+    assert!(tela.modo_fallback_pdf);
+    assert!(tela
+        .texto_pagina_pdf
+        .as_deref()
+        .unwrap_or_default()
+        .contains("Conteúdo textual extraído"));
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.botao_proxima_pagina.center());
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    let unido = textos.join(" ");
+    assert!(
+        unido.contains("Sem texto extraído nesta página."),
+        "página de fallback sem texto deveria explicitar a ausência: {unido}"
+    );
+    assert!(unido.contains(fixacao::AVISO_FALLBACK_PDF));
+}
+
+#[test]
+fn chip_sem_coordenadas_exibe_marcador_de_pagina_sincronizada() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let textos = vec!["Texto da folha de referência.".to_string(); 100];
+    let mut motor = MotorFallback::novo(100, textos);
+    motor.destaques_vazios = true;
+    let mut tela = TelaFixacao::da_fixture().com_motor(Arc::new(motor));
+    let _ = aquecer(&mut tela, &ctx);
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.botao_proxima_pagina.center());
+    assert_eq!(tela.pdf.pagina_atual, 66);
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    assert!(
+        !textos.join(" ").contains(fixacao::MARCADOR_PAGINA_SINCRONIZADA),
+        "página sem sincronização não deve mostrar marcador"
+    );
+
+    let geo = tela.geometria();
+    let chip = geo.perguntas[1].chip_pagina.expect("chip p. 51");
+    clicar(&mut tela, &ctx, chip.center());
+    assert_eq!(tela.pdf.pagina_atual, 65);
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    let unido = textos.join(" ");
+    assert!(
+        unido.contains(fixacao::MARCADOR_PAGINA_SINCRONIZADA),
+        "salto sem coordenadas deveria mostrar marcador no topo da folha: {unido}"
+    );
+    assert!(unido.contains("folha 65"), "marcador deveria citar a folha: {unido}");
+}
+
+#[test]
+fn relatorio_nao_exibe_pontos_de_gabarito_na_folha_antes_de_revelar() {
+    let md = r#"# Cap. 4 — Características Arquiteturais
+
+## Ideia central
+
+Arquitetura é sobre trade-offs entre características.
+
+## Perguntas de fixação
+
+1. Pergunta um sobre trade-offs? (p. 20)
+   - resposta: trade-offs escolhem qual característica priorizar
+2. Pergunta dois sobre características implícitas? (p. 30)
+   - resposta: características implícitas não aparecem nos requisitos
+3. Pergunta três sobre fitness functions? (p. 40)
+   - resposta: fitness functions automatizam a verificação estrutural
+"#;
+    let relatorio = parse_relatorio(md, Some(14));
+    let mut tela = TelaFixacao::de_relatorio_com_contexto(
+        &relatorio,
+        &EstadoLocal::default(),
+        "Livro Teste",
+        "livro-teste",
+        "04",
+    );
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let textos = aquecer(&mut tela, &ctx);
+    let unido = textos.join(" ");
+    let pontos_q2 = "características implícitas não aparecem nos requisitos";
+    assert!(
+        !unido.contains(pontos_q2),
+        "pontos de gabarito não podem vazar na abertura: {unido}"
+    );
+    assert_ne!(tela.pdf.destaque_texto, pontos_q2);
+
+    let geo = tela.geometria();
+    let chip_q3 = geo.perguntas[2].chip_pagina.expect("chip p. 40");
+    clicar(&mut tela, &ctx, chip_q3.center());
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    let unido = textos.join(" ");
+    let pontos_q3 = "fitness functions automatizam a verificação estrutural";
+    assert!(
+        !unido.contains(pontos_q3),
+        "clique no chip não pode mostrar gabarito da pergunta 3: {unido}"
+    );
+    assert!(
+        !unido.contains(pontos_q2),
+        "clique no chip não pode mostrar gabarito da pergunta 2: {unido}"
+    );
+    assert_ne!(tela.pdf.destaque_texto, pontos_q3);
+}
+
+#[test]
+fn revelar_gabarito_sem_pontos_exibe_aviso_e_nao_reutiliza_conteudo() {
+    let md = r#"# Cap. 4 — Sem gabarito extraído
+
+## Ideia central
+
+Texto de apoio do capítulo.
+
+## Perguntas de fixação
+
+1. Explique o conceito sem gabarito extraído? (p. 20)
+"#;
+    let mut relatorio = parse_relatorio(md, Some(14));
+    relatorio.perguntas[0].pontos_gabarito.clear();
+    let mut tela = TelaFixacao::de_relatorio_com_contexto(
+        &relatorio,
+        &EstadoLocal::default(),
+        "Livro Teste",
+        "livro-teste",
+        "04",
+    );
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let _ = aquecer(&mut tela, &ctx);
+
+    let geo = tela.geometria();
+    let textarea = geo.perguntas[0].textarea.expect("textarea ativa");
+    clicar(&mut tela, &ctx, textarea.center());
+    let resposta = "RESPOSTA DIGITADA QUE NÃO É GABARITO";
+    let _ = executar(&mut tela, &ctx, vec![Event::Text(resposta.to_string())]);
+    assert_eq!(tela.perguntas[0].resposta, resposta);
+    let destaque_antes = tela.pdf.destaque_texto.clone();
+
+    let geo = tela.geometria();
+    let revelar = geo.perguntas[0].botao_revelar.expect("botão Revelar gabarito");
+    clicar(&mut tela, &ctx, revelar.center());
+
+    assert!(tela.perguntas[0].gabarito_revelado);
+    assert!(
+        tela.perguntas[0].pontos_gabarito.is_empty(),
+        "gabarito ausente não pode ser preenchido com resposta ou destaque"
+    );
+    assert_eq!(tela.pdf.destaque_texto, destaque_antes);
+    assert!(!tela.pdf.destaque_texto.contains(resposta));
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    let unido = textos.join(" ");
+    assert!(
+        unido.contains(fixacao::AVISO_GABARITO_AUSENTE),
+        "aviso explícito de gabarito não extraído deveria aparecer: {unido}"
+    );
+}
+
+#[test]
+fn rolagem_vertical_alcanca_perguntas_abaixo_de_900px() {
+    let mut md = String::from(
+        "# Cap. 4 — Teste de rolagem\n\n## Ideia central\n\nTexto de apoio.\n\n## Perguntas de fixação\n\n",
+    );
+    for indice in 1..=10 {
+        md.push_str(&format!(
+            "{indice}. Pergunta longa {indice} sobre trade-offs, características implícitas e decisões arquiteturais em serviços distribuídos? (p. {})\n   - resposta: ponto de gabarito {indice}\n",
+            20 + indice
+        ));
+    }
+    let relatorio = parse_relatorio(&md, Some(14));
+    let mut tela = TelaFixacao::de_relatorio_com_contexto(
+        &relatorio,
+        &EstadoLocal::default(),
+        "Livro Teste",
+        "livro-teste",
+        "04",
+    );
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let _ = aquecer(&mut tela, &ctx);
+    let geo0 = tela.geometria();
+    assert_eq!(tela.scroll_perguntas, 0.0);
+    assert!(
+        geo0.scroll_perguntas_max > 0.0,
+        "10 perguntas deveriam exceder a altura visível (max={})",
+        geo0.scroll_perguntas_max
+    );
+    let ultimo_y_antes = geo0.perguntas.last().unwrap().rect.top();
+
+    let posicao = Pos2::new(geo0.central.center().x, geo0.central.top() + 200.0);
+    let _ = mover_roda(&mut tela, &ctx, posicao, egui::vec2(0.0, -5000.0));
+    assert!(tela.scroll_perguntas > 0.0);
+    let geo1 = tela.geometria();
+    let ultima = geo1.perguntas.last().unwrap().rect;
+    assert!(ultima.top() < ultimo_y_antes);
+    assert!(
+        ultima.bottom() <= geo1.central.bottom() + 1.0,
+        "última pergunta deveria ficar alcançável após rolar: bottom={} central_bottom={}",
+        ultima.bottom(),
+        geo1.central.bottom()
+    );
+}
+
+#[test]
+fn zoom_amplia_folha_com_scroll_e_ajustar_largura_ajusta_ao_viewport() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaFixacao::da_fixture();
+    let _ = aquecer(&mut tela, &ctx);
+    let geo0 = tela.geometria();
+    assert_eq!(tela.scroll_pdf, 0.0);
+    assert_eq!(tela.scroll_pdf_x, 0.0);
+    assert_eq!(geo0.scroll_pdf_max, 0.0);
+
+    clicar(&mut tela, &ctx, geo0.botao_ajustar_largura.center());
+    let geo_fit = tela.geometria();
+    assert!(tela.pdf.ajustar_largura);
+    let largura_esperada = (geo_fit.viewport_pdf.width() - 48.0).max(120.0);
+    assert!(
+        (geo_fit.folha_pdf.width() - largura_esperada).abs() <= 0.5,
+        "ajustar largura deveria preencher o viewport: folha={} esperado={}",
+        geo_fit.folha_pdf.width(),
+        largura_esperada
+    );
+    assert!(geo_fit.folha_pdf.width() > 500.5);
+
+    clicar(&mut tela, &ctx, geo_fit.botao_ajustar_largura.center());
+    let geo_back = tela.geometria();
+    assert!(!tela.pdf.ajustar_largura);
+    assert!((geo_back.folha_pdf.width() - 500.0).abs() <= 0.5);
+
+    tela.pdf.zoom_pct = 200;
+    let _ = executar(&mut tela, &ctx, Vec::new());
+    let geo200 = tela.geometria();
+    assert!(
+        geo200.folha_pdf.width() > geo200.viewport_pdf.width(),
+        "zoom 200% deveria ampliar a folha além da largura do painel"
+    );
+    assert!(geo200.scroll_pdf_x_max > 0.0);
+    assert!(geo200.scroll_pdf_max > 0.0);
+    let topo_antes = geo200.folha_pdf.top();
+    let esquerda_antes = geo200.folha_pdf.left();
+    let _ = mover_roda(
+        &mut tela,
+        &ctx,
+        geo200.viewport_pdf.center(),
+        egui::vec2(-300.0, -400.0),
+    );
+    assert!(tela.scroll_pdf > 0.0, "roda deveria rolar o painel PDF verticalmente");
+    assert!(tela.scroll_pdf_x > 0.0, "roda horizontal deveria rolar a folha ampliada");
+    let geo_scroll = tela.geometria();
+    assert!(geo_scroll.folha_pdf.top() < topo_antes);
+    assert!(geo_scroll.folha_pdf.left() < esquerda_antes);
+}
+
+#[test]
+fn relatorio_sem_offset_desabilita_salto_por_pagina_impressa() {
+    let md = r#"# Cap. 4 — Offset ausente
+
+## Perguntas de fixação
+
+1. Pergunta sem offset conhecido? (p. 20)
+   - resposta: ponto de referência
+"#;
+    let relatorio = parse_relatorio(md, None);
+    let mut tela = TelaFixacao::de_relatorio_com_contexto(
+        &relatorio,
+        &EstadoLocal::default(),
+        "Livro Teste",
+        "livro-teste",
+        "04",
+    );
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let textos = aquecer(&mut tela, &ctx);
+    let unido = textos.join(" ");
+    assert_eq!(tela.offset_pdf, None);
+    assert!(tela.perguntas[0].pagina_pdf_alvo.is_none());
+    assert_eq!(tela.perguntas[0].rotulo_pagina, "p. 20");
+    assert!(!unido.contains("34 / 422"));
+    assert!(!unido.contains("35 / 422"));
+
+    let geo = tela.geometria();
+    assert!(geo.perguntas[0].chip_pagina.is_some());
+    let pagina_antes = tela.pdf.pagina_atual;
+    tela.ultima_acao = None;
+    clicar(
+        &mut tela,
+        &ctx,
+        geo.perguntas[0].chip_pagina.unwrap().center(),
+    );
+    assert_eq!(tela.pdf.pagina_atual, pagina_antes);
+    assert_eq!(tela.ultima_acao, None);
+}
+
+#[test]
+fn pergunta_sem_citacao_nao_inventa_chip() {
+    let relatorio = RelatorioCapitulo {
+        titulo: "Cap. 5 — Sem citação".to_string(),
+        numero: Some(5),
+        prioridade: None,
+        offset_pdf: Some(14),
+        blocos: Vec::new(),
+        perguntas: vec![PerguntaFixacao {
+            numero: 1,
+            hash_enunciado: "sem-citacao".to_string(),
+            enunciado: "Explique o conceito sem referência de página?".to_string(),
+            citacao: None,
+            pontos_gabarito: vec!["ponto de gabarito".to_string()],
+        }],
+    };
+    let mut tela = TelaFixacao::de_relatorio(&relatorio, &EstadoLocal::default());
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let textos = aquecer(&mut tela, &ctx);
+    let unido = textos.join(" ");
+    assert!(!unido.contains("p. 15"), "não deve inventar chip p. 15: {unido}");
+    let geo = tela.geometria();
+    assert!(
+        geo.perguntas[0].chip_pagina.is_none(),
+        "pergunta sem citação não pode ter chip de página"
+    );
+    assert!(tela.perguntas[0].rotulo_pagina.is_empty());
+}
+
+#[test]
+fn chip_pagina_clampa_para_total_de_folhas() {
+    let md = r#"# Cap. 6 — Clamp de página
+
+## Perguntas de fixação
+
+1. Primeira pergunta? (p. 1)
+   - resposta: a
+2. Segunda pergunta fora do intervalo? (PDF 120)
+   - resposta: b
+"#;
+    let relatorio = parse_relatorio(md, None);
+    let motor = Arc::new(MotorFake::novo(100));
+    let mut tela = TelaFixacao::de_relatorio_com_contexto(
+        &relatorio,
+        &EstadoLocal::default(),
+        "Livro Teste",
+        "livro-teste",
+        "06",
+    )
+    .com_motor(motor);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let _ = aquecer(&mut tela, &ctx);
+    assert_eq!(tela.pdf.total_paginas, 100);
+    assert_eq!(tela.perguntas[1].pagina_pdf_alvo, Some(120));
+
+    let geo = tela.geometria();
+    let chip = geo.perguntas[1].chip_pagina.expect("chip da pergunta 2");
+    tela.ultima_acao = None;
+    clicar(&mut tela, &ctx, chip.center());
+    assert_eq!(tela.pdf.pagina_atual, 100);
+    assert_eq!(tela.pdf.pagina_impressa, 100);
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoFixacao::SincronizarPdf {
+            pergunta: 1,
+            pagina_impressa: 100,
+            pagina_pdf: 100,
+        })
+    );
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    let unido = textos.join(" ");
+    assert!(unido.contains("100 / 100"), "contador deve mostrar 100 / 100: {unido}");
+}
+
+#[test]
+fn modo_foco_oculta_perguntas_e_expande_leitor() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaFixacao::da_fixture();
+    let _ = aquecer(&mut tela, &ctx);
+    let geo_normal = tela.geometria();
+    let largura_viewport_normal = geo_normal.viewport_pdf.width();
+    let painel_left_normal = geo_normal.painel_pdf.left();
+
+    clicar(&mut tela, &ctx, geo_normal.botao_modo_foco.center());
+    assert!(tela.pdf.modo_foco);
+    assert_eq!(tela.ultima_acao, Some(AcaoFixacao::ModoFocoPdf));
+    let geo_foco = tela.geometria();
+    assert!(geo_foco.central.width() <= 0.1);
+    assert_eq!(geo_foco.painel_pdf.left(), fixacao::LARGURA_SIDEBAR);
+    assert_eq!(geo_foco.painel_pdf.width(), 1440.0 - fixacao::LARGURA_SIDEBAR);
+    assert!(geo_foco.viewport_pdf.width() > largura_viewport_normal);
+    assert!(geo_foco.painel_pdf.left() < painel_left_normal);
+    assert!(geo_foco.perguntas.is_empty());
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    let unido = textos.join(" ");
+    assert!(!unido.contains("Revelar gabarito"));
+    assert!(!unido.contains("1 de 3 respondidas"));
+
+    clicar(&mut tela, &ctx, geo_foco.botao_modo_foco.center());
+    assert!(!tela.pdf.modo_foco);
+    assert_eq!(tela.ultima_acao, Some(AcaoFixacao::ModoFocoPdf));
+    let geo_restaurado = tela.geometria();
+    assert!((geo_restaurado.painel_pdf.left() - painel_left_normal).abs() <= 0.5);
+    assert_eq!(geo_restaurado.perguntas.len(), 3);
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    assert!(textos.join(" ").contains("Revelar gabarito"));
+}
+
+#[test]
+fn busca_interna_chama_motor_e_navega_para_folha() {
+    let md = r#"# Cap. 4 — Busca
+
+## Perguntas de fixação
+
+1. Pergunta com referência? (p. 10)
+   - resposta: ponto de gabarito
+"#;
+    let relatorio = parse_relatorio(md, Some(14));
+    let mut motor = MotorFallback::novo(100, vec!["texto de busca".to_string(); 100]);
+    motor.destaques_vazios = true;
+    motor.ocorrencias = vec![OcorrenciaBusca {
+        pagina_1based: 77,
+        trecho: "trecho encontrado sobre trade-offs".to_string(),
+    }];
+    let consultas = Arc::new(Mutex::new(Vec::new()));
+    let motor = Arc::new(MotorBusca { inner: motor, consultas: consultas.clone() });
+    let mut tela = TelaFixacao::de_relatorio_com_contexto(
+        &relatorio,
+        &EstadoLocal::default(),
+        "Livro Teste",
+        "livro-teste",
+        "04",
+    )
+    .com_motor(motor);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let _ = aquecer(&mut tela, &ctx);
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.botao_buscar_pdf.center());
+    assert!(tela.pdf.busca_aberta);
+    let geo = tela.geometria();
+    assert!(geo.campo_busca_pdf.is_some());
+
+    let textos = executar(&mut tela, &ctx, vec![Event::Text("trade".to_string())]);
+    assert_eq!(consultas.lock().unwrap().as_slice(), &["trade".to_string()]);
+    assert_eq!(tela.pdf.busca_resultados.len(), 1);
+    let unido = textos.join(" ");
+    assert!(
+        unido.contains("trecho encontrado sobre trade-offs"),
+        "resultado da busca deveria aparecer: {unido}"
+    );
+    let geo = tela.geometria();
+    let resultado = geo.resultados_busca_pdf[0];
+    clicar(&mut tela, &ctx, resultado.center());
+    assert_eq!(tela.pdf.pagina_atual, 77);
+    assert!(!tela.pdf.busca_aberta);
+}
+
+struct MotorBusca {
+    inner: MotorFallback,
+    consultas: Arc<Mutex<Vec<String>>>,
+}
+
+impl MotorPdf for MotorBusca {
+    fn total_paginas(&self) -> usize {
+        self.inner.total_paginas()
+    }
+
+    fn modo_fallback(&self) -> bool {
+        true
+    }
+
+    fn renderizar_pagina(
+        &self,
+        pagina_1based: usize,
+        escala: f32,
+        termo_destaque: Option<&str>,
+    ) -> Result<PaginaRenderizada, String> {
+        self.inner
+            .renderizar_pagina(pagina_1based, escala, termo_destaque)
+    }
+
+    fn buscar_texto(&self, consulta: &str) -> Vec<OcorrenciaBusca> {
+        self.consultas.lock().unwrap().push(consulta.to_string());
+        self.inner.buscar_texto(consulta)
+    }
+}
+
+#[test]
+fn contador_de_pagina_permite_editar_e_pular_direto() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaFixacao::da_fixture();
+    let _ = aquecer(&mut tela, &ctx);
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.rotulo_pagina.center());
+    assert!(tela.foco_pagina_pdf);
+    assert_eq!(tela.pdf.pagina_editando.as_deref(), Some(""));
+
+    let _ = executar(&mut tela, &ctx, vec![Event::Text("120".to_string())]);
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }],
+    );
+    assert_eq!(tela.pdf.pagina_atual, 120);
+    assert_eq!(tela.pdf.pagina_impressa, 106);
+    assert!(tela.pdf.pagina_editando.is_none());
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    assert!(textos.join(" ").contains("120 / 422"));
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.rotulo_pagina.center());
+    let _ = executar(&mut tela, &ctx, vec![Event::Text("9999".to_string())]);
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }],
+    );
+    assert_eq!(tela.pdf.pagina_atual, 422);
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    assert!(textos.join(" ").contains("422 / 422"));
 }
