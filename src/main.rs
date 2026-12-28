@@ -5,6 +5,8 @@ use leitura_just_in_time::app::{
 };
 use leitura_just_in_time::ui::tema;
 
+const ICONE_PNG: &[u8] = include_bytes!("../assets/icone/icone.png");
+
 fn raiz_cli() -> Option<PathBuf> {
     let mut argumentos = std::env::args().skip(1);
     while let Some(argumento) = argumentos.next() {
@@ -26,11 +28,13 @@ fn raiz_cli() -> Option<PathBuf> {
 }
 
 fn main() -> eframe::Result<()> {
+    let icone = eframe::icon_data::from_png_bytes(ICONE_PNG).expect("ícone embutido é um PNG válido");
     let cli = raiz_cli();
     let raiz = resolver_raiz_aplicativo(cli.as_deref());
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITULO_JANELA)
+            .with_icon(icone)
             .with_inner_size([LARGURA_JANELA, ALTURA_JANELA])
             .with_min_inner_size([960.0, 640.0]),
         ..Default::default()
