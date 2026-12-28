@@ -28,8 +28,10 @@ Dados da captura: formulário centralizado (`max-w-[640px]`), arquivo selecionad
 
 ## Diferenças aceitas
 - O botão `Gerar mapa` executa o pipeline local de ingestão (copia o livro, extrai sumário/capítulos/páginas quando disponíveis no PDF/EPUB, grava `objetivo.md` e `00-mapa.md` estruturado no padrão do projeto) sem depender de chave de API externa; o mapa gerado já pode ser aberto na tela `02-mapa-livro` e enriquecido posteriormente pelo fluxo de IA do projeto | escopo offline-first do app nativo.
+- Topo sem os três círculos e sem o ícone de ajustes, que não faziam nada; o caminho começa por `Biblioteca`, e cada parte, o menu e o nome do livro na lateral clicam | pedido do Lucas (spec `fluxo-leitura`).
 
 ## Comparação
+2026-12-28 | claude | topo refeito pela spec `fluxo-leitura`; app.png refeito em 1440x900 e telas conferidas com os livros reais em 960x640 e 1918x1064
 2026-12-28 | agy (gemini-4-neon, medium) | abertas: alta 0, média 0, baixa 2 (revalidado após R1 em 2e94ea0; app.png bit-a-bit idêntico)
 - baixa | peso Regular das fontes locais (Newsreader/Inter da base 2.3) versus 600/500 do protótipo.
 - baixa | aproximação vetorial dos ícones Material Symbols (`description`, `arrow_back`).

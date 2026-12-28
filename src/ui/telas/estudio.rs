@@ -72,6 +72,7 @@ pub enum AcaoEstudio {
     SincronizarCitacao { indice: usize, pagina_pdf: u32 },
     BuscarNoPdf(String),
     AbrirLeitor,
+    TrocarLivro(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +145,9 @@ pub struct GeometriaEstudio {
     pub botao_praticar: Option<Rect>,
     pub link_fixacao: Option<Rect>,
     pub botao_abrir_pdf: Option<Rect>,
+    pub seletor_livro: Rect,
+    pub lista_livros: Option<Rect>,
+    pub itens_livros: Vec<Rect>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +176,7 @@ struct CacheRender {
 
 pub struct TelaEstudio {
     pub livro: String,
+    pub livro_slug: String,
     pub breadcrumb: Vec<String>,
     pub texto_busca: String,
     pub abas: [&'static str; 3],
@@ -202,6 +207,11 @@ pub struct TelaEstudio {
     pub destaque: Option<DestaquePdf>,
     pub citacao_ativa: Option<usize>,
     pub ultima_acao: Option<AcaoEstudio>,
+    pub lateral_visivel: bool,
+    pub livros: Vec<(String, String)>,
+    pub seletor_livro_aberto: bool,
+    pub scroll_lista_livros: f32,
+    pub ultimo_topo: chrome::RespostaTopo,
     origem_fixture: bool,
     cabecalho_pagina: String,
     folha_destaque_texto: String,
@@ -419,17 +429,23 @@ fn limpar_rotulos_citacoes(texto: &str, rotulos: &[String]) -> String {
     limpo.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn geometria_base(tela: Rect, modo_foco: bool, quantidade_capitulos: usize) -> GeometriaEstudio {
+fn geometria_base(
+    tela: Rect,
+    modo_foco: bool,
+    quantidade_capitulos: usize,
+    lateral_visivel: bool,
+) -> GeometriaEstudio {
     let chrome = Rect::from_min_size(Pos2::new(tela.left(), tela.top()), Vec2::new(tela.width(), ALTURA_CHROME));
+    let largura_sidebar = if lateral_visivel { LARGURA_SIDEBAR } else { 0.0 };
     let sidebar = Rect::from_min_max(
         Pos2::new(tela.left(), chrome.bottom()),
-        Pos2::new(tela.left() + LARGURA_SIDEBAR, tela.bottom()),
+        Pos2::new(tela.left() + largura_sidebar, tela.bottom()),
     );
 
     let largura_relatorio = if modo_foco {
         0.0
     } else {
-        LARGURA_RELATORIO_1440.min((tela.width() - LARGURA_SIDEBAR - 240.0).max(320.0))
+        LARGURA_RELATORIO_1440.min((tela.width() - largura_sidebar - 240.0).max(320.0))
     };
     let relatorio = if modo_foco {
         None
@@ -455,43 +471,52 @@ fn geometria_base(tela: Rect, modo_foco: bool, quantidade_capitulos: usize) -> G
     let inner_x = sidebar.left() + 8.0;
     let inner_top = sidebar.top() + 12.0;
     let inner_width = LARGURA_SIDEBAR - 16.0;
-    let selector = Rect::from_min_size(Pos2::new(inner_x, inner_top), Vec2::new(inner_width, 28.0));
-    let tabs_track = Rect::from_min_size(
-        Pos2::new(inner_x, selector.bottom() + 16.0),
-        Vec2::new(inner_width, 32.0),
-    );
-    let padding_abas = 3.0;
-    let largura_aba = (tabs_track.width() - padding_abas * 2.0) / 3.0;
-    let abas = [
-        Rect::from_min_size(
-            Pos2::new(tabs_track.left() + padding_abas, tabs_track.top() + padding_abas),
-            Vec2::new(largura_aba, 26.0),
-        ),
-        Rect::from_min_size(
-            Pos2::new(
-                tabs_track.left() + padding_abas + largura_aba,
-                tabs_track.top() + padding_abas,
+    let (selector, abas, capitulos) = if lateral_visivel {
+        let selector = Rect::from_min_size(Pos2::new(inner_x, inner_top), Vec2::new(inner_width, 28.0));
+        let tabs_track = Rect::from_min_size(
+            Pos2::new(inner_x, selector.bottom() + 16.0),
+            Vec2::new(inner_width, 32.0),
+        );
+        let padding_abas = 3.0;
+        let largura_aba = (tabs_track.width() - padding_abas * 2.0) / 3.0;
+        let abas = [
+            Rect::from_min_size(
+                Pos2::new(tabs_track.left() + padding_abas, tabs_track.top() + padding_abas),
+                Vec2::new(largura_aba, 26.0),
             ),
-            Vec2::new(largura_aba, 26.0),
-        ),
-        Rect::from_min_size(
-            Pos2::new(
-                tabs_track.left() + padding_abas + largura_aba * 2.0,
-                tabs_track.top() + padding_abas,
+            Rect::from_min_size(
+                Pos2::new(
+                    tabs_track.left() + padding_abas + largura_aba,
+                    tabs_track.top() + padding_abas,
+                ),
+                Vec2::new(largura_aba, 26.0),
             ),
-            Vec2::new(largura_aba, 26.0),
-        ),
-    ];
-    let mut capitulos = Vec::with_capacity(quantidade_capitulos);
-    for indice in 0..quantidade_capitulos {
-        capitulos.push(Rect::from_min_size(
-            Pos2::new(
-                inner_x,
-                tabs_track.bottom() + 16.0 + indice as f32 * 32.0,
+            Rect::from_min_size(
+                Pos2::new(
+                    tabs_track.left() + padding_abas + largura_aba * 2.0,
+                    tabs_track.top() + padding_abas,
+                ),
+                Vec2::new(largura_aba, 26.0),
             ),
-            Vec2::new(inner_width, 30.0),
-        ));
-    }
+        ];
+        let mut capitulos = Vec::with_capacity(quantidade_capitulos);
+        for indice in 0..quantidade_capitulos {
+            capitulos.push(Rect::from_min_size(
+                Pos2::new(
+                    inner_x,
+                    tabs_track.bottom() + 16.0 + indice as f32 * 32.0,
+                ),
+                Vec2::new(inner_width, 30.0),
+            ));
+        }
+        (selector, abas, capitulos)
+    } else {
+        (
+            Rect::ZERO,
+            [Rect::ZERO; 3],
+            (0..quantidade_capitulos).map(|_| Rect::ZERO).collect(),
+        )
+    };
 
     let folha_largura = if modo_foco { 720.0 } else { LARGURA_FOLHA_PDF };
     let folha_esquerda = leitor.center().x - folha_largura / 2.0;
@@ -551,12 +576,15 @@ fn geometria_base(tela: Rect, modo_foco: bool, quantidade_capitulos: usize) -> G
         botao_praticar: None,
         link_fixacao: None,
         botao_abrir_pdf: None,
+        seletor_livro: selector,
+        lista_livros: None,
+        itens_livros: Vec::new(),
     }
 }
 
 pub fn geometria_1440() -> GeometriaEstudio {
     let tela = Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0));
-    geometria_base(tela, false, 8)
+    geometria_base(tela, false, 8, true)
 }
 
 impl TelaEstudio {
@@ -655,6 +683,7 @@ impl TelaEstudio {
 
         let tela = Self {
             livro: fixture.livro.to_string(),
+            livro_slug: "fundamentals-of-software-architecture".to_string(),
             breadcrumb: fixture
                 .breadcrumb
                 .iter()
@@ -689,6 +718,11 @@ impl TelaEstudio {
             destaque,
             citacao_ativa,
             ultima_acao: None,
+            lateral_visivel: true,
+            livros: Vec::new(),
+            seletor_livro_aberto: false,
+            scroll_lista_livros: 0.0,
+            ultimo_topo: chrome::RespostaTopo::default(),
             origem_fixture: true,
             cabecalho_pagina: fixture.pdf.cabecalho_pagina.to_string(),
             folha_destaque_texto: fixture.pdf.destaque_texto.to_string(),
@@ -701,6 +735,7 @@ impl TelaEstudio {
                 Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)),
                 false,
                 mapa.capitulos.len(),
+                true,
             ),
         };
         let mut tela = tela;
@@ -708,6 +743,7 @@ impl TelaEstudio {
             Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)),
             false,
             tela.capitulos.len(),
+            true,
         )
         .capitulos;
         tela
@@ -954,7 +990,8 @@ impl TelaEstudio {
 
         let mut tela = Self {
             livro,
-            breadcrumb: vec![String::new(), titulo.clone()],
+            livro_slug: String::new(),
+            breadcrumb: vec!["Biblioteca".to_string(), String::new(), titulo.clone()],
             texto_busca: "Buscar no livro".to_string(),
             abas: ABAS_ESTUDIO,
             aba_ativa: AbaEstudio::Leitura,
@@ -995,6 +1032,11 @@ impl TelaEstudio {
             destaque: None,
             citacao_ativa: None,
             ultima_acao: None,
+            lateral_visivel: true,
+            livros: Vec::new(),
+            seletor_livro_aberto: false,
+            scroll_lista_livros: 0.0,
+            ultimo_topo: chrome::RespostaTopo::default(),
             origem_fixture: false,
             cabecalho_pagina: titulo.clone(),
             folha_destaque_texto: String::new(),
@@ -1007,9 +1049,14 @@ impl TelaEstudio {
                 Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)),
                 false,
                 1,
+                true,
             ),
         };
-        tela.breadcrumb[0] = tela.livro.clone();
+        tela.breadcrumb = vec![
+            "Biblioteca".to_string(),
+            tela.livro.clone(),
+            tela.capitulo.clone(),
+        ];
         tela
     }
 
@@ -1356,21 +1403,30 @@ impl TelaEstudio {
 
     pub fn mostrar(&mut self, ctx: &Context) {
         tema::aplicar_tema(ctx);
-        self.processar_entrada_busca_pdf(ctx);
+        chrome::tratar_escape_seletor(ctx, &mut self.seletor_livro_aberto);
+        let seletor_estava_aberto = self.seletor_livro_aberto;
+        if !seletor_estava_aberto {
+            self.processar_entrada_busca_pdf(ctx);
+        }
         self.garantir_renderizacao_motor(ctx);
 
         let tela_rect = ctx.screen_rect();
-        let mut geo = geometria_base(tela_rect, self.modo_foco_pdf, self.capitulos.len());
-        geo.chips.resize(self.citacoes.len(), rect_vazio());
-        let mut pendente: Option<Pendente> = None;
-
-        let breadcrumb: Vec<&str> = self.breadcrumb.iter().map(String::as_str).collect();
+        let breadcrumb_owned: Vec<String> = if self.breadcrumb.is_empty() {
+            vec![
+                "Biblioteca".to_string(),
+                self.livro.clone(),
+                self.capitulo.clone(),
+            ]
+        } else {
+            self.breadcrumb.clone()
+        };
+        let breadcrumb: Vec<&str> = breadcrumb_owned.iter().map(String::as_str).collect();
         let texto_busca = if self.texto_busca.trim().is_empty() {
             "Buscar no livro"
         } else {
             self.texto_busca.as_str()
         };
-        chrome::desenhar_barra_superior(
+        let resposta = chrome::desenhar_barra_superior_com_lateral(
             ctx,
             &ConfigChrome {
                 breadcrumb: &breadcrumb,
@@ -1379,12 +1435,28 @@ impl TelaEstudio {
                 acao_direita: None,
                 largura_busca: Some(LARGURA_BUSCA_CHROME),
             },
+            self.lateral_visivel,
         );
+        if resposta.acao == Some(chrome::AcaoTopo::AlternarLateral) {
+            self.lateral_visivel = !self.lateral_visivel;
+            if !self.lateral_visivel {
+                self.seletor_livro_aberto = false;
+            }
+        }
+        self.ultimo_topo = resposta;
 
-        {
-            let tela_ref: &TelaEstudio = self;
+        let mut geo = geometria_base(
+            tela_rect,
+            self.modo_foco_pdf,
+            self.capitulos.len(),
+            self.lateral_visivel,
+        );
+        geo.chips.resize(self.citacoes.len(), rect_vazio());
+        let mut pendente: Option<Pendente> = None;
+
+        if self.lateral_visivel {
             chrome::desenhar_sidebar_base(ctx, LARGURA_SIDEBAR, |ui| {
-                tela_ref.desenhar_sidebar(ui, &mut geo, &mut pendente);
+                self.desenhar_sidebar(ui, &mut geo, &mut pendente);
             });
         }
 
@@ -1401,14 +1473,43 @@ impl TelaEstudio {
                 });
         }
 
+        if self.lateral_visivel && self.seletor_livro_aberto && self.livros.len() > 1 {
+            if let Some(slug) = chrome::mostrar_lista_livros(
+                ctx,
+                tela_rect,
+                geo.seletor_livro,
+                &self.livros,
+                &self.livro_slug,
+                &mut self.seletor_livro_aberto,
+                &mut self.scroll_lista_livros,
+                seletor_estava_aberto,
+            ) {
+                self.ultima_acao = Some(AcaoEstudio::TrocarLivro(slug));
+            }
+        }
+        if self.lateral_visivel && self.seletor_livro_aberto && self.livros.len() > 1 {
+            let layout = chrome::layout_lista_livros(
+                geo.seletor_livro,
+                tela_rect,
+                self.livros.len(),
+                self.scroll_lista_livros,
+            );
+            geo.lista_livros = Some(layout.lista);
+            geo.itens_livros = layout.itens;
+        } else {
+            geo.lista_livros = None;
+            geo.itens_livros.clear();
+        }
         self.ultima_geometria = geo;
-        if let Some(pendente) = pendente {
-            self.aplicar_pendente(pendente);
+        if !seletor_estava_aberto && !self.seletor_livro_aberto {
+            if let Some(pendente) = pendente {
+                self.aplicar_pendente(pendente);
+            }
         }
     }
 
     fn desenhar_sidebar(
-        &self,
+        &mut self,
         ui: &mut Ui,
         geo: &mut GeometriaEstudio,
         pendente: &mut Option<Pendente>,
@@ -1417,43 +1518,29 @@ impl TelaEstudio {
         let area = ui.max_rect();
         painter.rect_filled(area, 0.0, FUNDO_CHROME);
 
-        let inner_x = area.left();
-        let inner_top = area.top();
-        let inner_width = area.width();
-
         // Seletor compacto do livro.
-        let seletor = Rect::from_min_size(Pos2::new(inner_x, inner_top), Vec2::new(inner_width, 28.0));
-        painter.rect_filled(seletor, 6.0, FUNDO_PRINCIPAL);
-        painter.rect_stroke(
+        let seletor = geo.seletor_livro;
+        if self.livros.len() <= 1 {
+            self.seletor_livro_aberto = false;
+        }
+        let retorno_seletor = chrome::botao_seletor_livro(
+            ui,
+            Id::new("estudio_seletor_livro"),
             seletor,
-            6.0,
-            Stroke::new(1.0_f32, DIVISORIA),
-            StrokeKind::Inside,
-        );
-        let fonte_seletor = tema::fonte_ui(13.0);
-        let titulo_truncado = truncar_texto(
-            &painter,
             &self.livro,
-            &fonte_seletor,
-            (seletor.width() - 16.0 - 15.0 - 4.0).max(0.0),
+            None,
+            self.livros.len() > 1,
+            self.seletor_livro_aberto,
         );
-        painter.text(
-            Pos2::new(seletor.left() + 8.0, seletor.center().y),
-            Align2::LEFT_CENTER,
-            titulo_truncado,
-            fonte_seletor,
-            TEXTO_PRIMARIO,
-        );
-        desenhar_icone_unfold_more(
-            &painter,
-            Pos2::new(seletor.right() - 8.0 - 7.5, seletor.center().y),
-            TEXTO_SECUNDARIO,
-        );
+        if retorno_seletor.alternar {
+            self.seletor_livro_aberto = !self.seletor_livro_aberto;
+            self.scroll_lista_livros = 0.0;
+        }
 
         // Seletor segmentado Mapa / Leitura / Fixação.
         let trilho = Rect::from_min_size(
-            Pos2::new(inner_x, seletor.bottom() + 16.0),
-            Vec2::new(inner_width, 32.0),
+            Pos2::new(seletor.left(), seletor.bottom() + 16.0),
+            Vec2::new(seletor.width(), 32.0),
         );
         painter.rect_filled(trilho, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
         let abas = geo.abas;
@@ -3480,38 +3567,6 @@ fn quebrar_texto(
 }
 
 // Ícones vetoriais simples, alinhados aos ícones Material do protótipo.
-
-fn desenhar_icone_unfold_more(painter: &Painter, centro: Pos2, cor: Color32) {
-    let stroke = Stroke::new(1.3_f32, cor);
-    painter.line_segment(
-        [
-            Pos2::new(centro.x - 4.0, centro.y - 4.0),
-            Pos2::new(centro.x, centro.y - 7.5),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            Pos2::new(centro.x, centro.y - 7.5),
-            Pos2::new(centro.x + 4.0, centro.y - 4.0),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            Pos2::new(centro.x - 4.0, centro.y + 4.0),
-            Pos2::new(centro.x, centro.y + 7.5),
-        ],
-        stroke,
-    );
-    painter.line_segment(
-        [
-            Pos2::new(centro.x, centro.y + 7.5),
-            Pos2::new(centro.x + 4.0, centro.y + 4.0),
-        ],
-        stroke,
-    );
-}
 
 fn desenhar_icone_arrow_forward(painter: &Painter, centro: Pos2, cor: Color32) {
     let stroke = Stroke::new(1.3_f32, cor);

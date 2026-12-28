@@ -445,6 +445,8 @@ pub struct TelaBiblioteca {
     pub total_livros_locais: String,
     pub versao: String,
     pub recentes: Vec<usize>,
+    pub lateral_visivel: bool,
+    pub ultimo_topo: chrome::RespostaTopo,
     area_principal: Rect,
 }
 
@@ -481,6 +483,8 @@ impl Clone for TelaBiblioteca {
             total_livros_locais: self.total_livros_locais.clone(),
             versao: self.versao.clone(),
             recentes: self.recentes.clone(),
+            lateral_visivel: self.lateral_visivel,
+            ultimo_topo: self.ultimo_topo.clone(),
             area_principal: self.area_principal,
         }
     }
@@ -520,6 +524,8 @@ impl TelaBiblioteca {
             total_livros_locais: fixture.total_livros_locais.to_string(),
             versao: fixture.versao.to_string(),
             recentes,
+            lateral_visivel: true,
+            ultimo_topo: chrome::RespostaTopo::default(),
             area_principal: area_principal_padrao(),
         }
     }
@@ -575,6 +581,8 @@ impl TelaBiblioteca {
             total_livros_locais,
             versao: fixture.versao.to_string(),
             recentes,
+            lateral_visivel: true,
+            ultimo_topo: chrome::RespostaTopo::default(),
             area_principal: area_principal_padrao(),
         }
     }
@@ -692,7 +700,7 @@ impl TelaBiblioteca {
             self.busca.clone()
         };
         let breadcrumb: Vec<&str> = self.breadcrumb.iter().map(String::as_str).collect();
-        chrome::desenhar_barra_superior(
+        let resposta = chrome::desenhar_barra_superior_com_lateral(
             ctx,
             &ConfigChrome {
                 breadcrumb: &breadcrumb,
@@ -701,11 +709,18 @@ impl TelaBiblioteca {
                 acao_direita: None,
                 largura_busca: Some(LARGURA_BUSCA),
             },
+            self.lateral_visivel,
         );
+        if resposta.acao == Some(chrome::AcaoTopo::AlternarLateral) {
+            self.lateral_visivel = !self.lateral_visivel;
+        }
+        self.ultimo_topo = resposta;
 
-        chrome::desenhar_sidebar_base(ctx, tema::LARGURA_SIDEBAR_PRINCIPAL, |ui| {
-            self.desenhar_sidebar(ui);
-        });
+        if self.lateral_visivel {
+            chrome::desenhar_sidebar_base(ctx, tema::LARGURA_SIDEBAR_PRINCIPAL, |ui| {
+                self.desenhar_sidebar(ui);
+            });
+        }
 
         egui::CentralPanel::default()
             .frame(
@@ -719,7 +734,7 @@ impl TelaBiblioteca {
             });
 
         if self.busca_focada {
-            let rect = rect_busca_chrome(tela_rect);
+            let rect = rect_busca_chrome(tela_rect, self.ultimo_topo.busca);
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
                 Id::new("bib_foco_busca"),
@@ -734,7 +749,7 @@ impl TelaBiblioteca {
     }
 
     fn processar_entrada_busca(&mut self, ctx: &Context, tela: Rect) {
-        let rect_busca = rect_busca_chrome(tela);
+        let rect_busca = rect_busca_chrome(tela, self.ultimo_topo.busca);
         let (ctrl_k, clique_busca, clique_fora, eventos) = ctx.input(|entrada| {
             let ctrl_k_estado = entrada.modifiers.ctrl && entrada.key_pressed(Key::K);
             let ctrl_k_evento = entrada.events.iter().any(|evento| {
@@ -1259,9 +1274,11 @@ fn mensagem_filtro_vazio(filtro: FiltroBiblioteca, busca: &str) -> (String, Stri
     }
 }
 
-fn rect_busca_chrome(tela: Rect) -> Rect {
-    let direita_ajustes = tela.right() - 16.0 - 28.0;
-    let limite = direita_ajustes - 8.0;
+fn rect_busca_chrome(tela: Rect, real: Option<Rect>) -> Rect {
+    if let Some(rect) = real {
+        return rect;
+    }
+    let limite = tela.right() - 16.0;
     let minimo = tela.left() + 118.0;
     let largura = LARGURA_BUSCA.min((limite - minimo).max(0.0));
     Rect::from_min_size(

@@ -342,7 +342,7 @@ fn fixture_exibe_cabecalho_contador_perguntas_e_leitor_pdf() {
 
     for esperado in [
         "Fundamentals of Software Architecture",
-        "Cap. 4 — Fixação",
+        "Cap. 4 — Características Arquiteturais",
         "Mapa",
         "Leitura",
         "Fixação",
@@ -721,7 +721,7 @@ fn captura_04_fixacao_pdf_1440x900_com_dados_da_fixture() {
     assert_eq!(imagem.dimensions(), (1440, 900));
 
     let pixel = |x: u32, y: u32| imagem.get_pixel(x, y).0;
-    assert_eq!(pixel(500, 20), [0xF4, 0xF1, 0xEA, 0xFF]);
+    assert_eq!(pixel(950, 20), [0xF4, 0xF1, 0xEA, 0xFF]);
     assert_eq!(pixel(100, 860), [0xF4, 0xF1, 0xEA, 0xFF]);
     assert_eq!(pixel(219, 500), [0xE2, 0xDD, 0xD3, 0xFF]);
     assert_eq!(pixel(500, 880), [0xFA, 0xF8, 0xF5, 0xFF]);

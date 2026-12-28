@@ -120,6 +120,7 @@ pub enum AcaoFixacao {
         pagina_pdf: u32,
     },
     ModoFocoPdf,
+    TrocarLivro(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -154,6 +155,8 @@ pub struct GeometriaFixacao {
     pub lista: Rect,
     pub perguntas: Vec<GeometriaPergunta>,
     pub seletor_livro: Rect,
+    pub lista_livros: Option<Rect>,
+    pub itens_livros: Vec<Rect>,
     pub abas: Vec<Rect>,
     pub capitulos: Vec<Rect>,
     pub botao_pagina_anterior: Rect,
@@ -189,6 +192,8 @@ impl GeometriaFixacao {
             lista: zero,
             perguntas: Vec::new(),
             seletor_livro: zero,
+            lista_livros: None,
+            itens_livros: Vec::new(),
             abas: Vec::new(),
             capitulos: Vec::new(),
             botao_pagina_anterior: zero,
@@ -245,6 +250,11 @@ pub struct TelaFixacao {
     pub capitulo_selecionado: Option<u32>,
     pub indice_ativa: Option<usize>,
     pub ultima_acao: Option<AcaoFixacao>,
+    pub lateral_visivel: bool,
+    pub livros: Vec<(String, String)>,
+    pub seletor_livro_aberto: bool,
+    pub scroll_lista_livros: f32,
+    pub ultimo_topo: chrome::RespostaTopo,
     pub foco_resposta: Option<usize>,
     pub offset_pdf: Option<i32>,
     pub motor_pdf: Option<Arc<dyn MotorPdf>>,
@@ -297,6 +307,11 @@ impl Clone for TelaFixacao {
             capitulo_selecionado: self.capitulo_selecionado,
             indice_ativa: self.indice_ativa,
             ultima_acao: self.ultima_acao.clone(),
+            lateral_visivel: self.lateral_visivel,
+            livros: self.livros.clone(),
+            seletor_livro_aberto: self.seletor_livro_aberto,
+            scroll_lista_livros: self.scroll_lista_livros,
+            ultimo_topo: self.ultimo_topo.clone(),
             foco_resposta: self.foco_resposta,
             offset_pdf: self.offset_pdf,
             motor_pdf: self.motor_pdf.clone(),
@@ -662,6 +677,11 @@ impl TelaFixacao {
             capitulo_selecionado: selecionado,
             indice_ativa,
             ultima_acao: None,
+            lateral_visivel: true,
+            livros: Vec::new(),
+            seletor_livro_aberto: false,
+            scroll_lista_livros: 0.0,
+            ultimo_topo: chrome::RespostaTopo::default(),
             foco_resposta: None,
             offset_pdf: Some(OFFSET_PDF_PADRAO),
             motor_pdf: None,
@@ -906,12 +926,14 @@ impl TelaFixacao {
             busca_resultados: Vec::new(),
             pagina_editando: None,
         };
+        let breadcrumb = vec![
+            "Biblioteca".to_string(),
+            livro.to_string(),
+            capitulo.clone(),
+            "Fixação".to_string(),
+        ];
         Self {
-            breadcrumb: fixture
-                .breadcrumb
-                .iter()
-                .map(|item| item.to_string())
-                .collect(),
+            breadcrumb,
             texto_busca: fixture.texto_busca.to_string(),
             livro: livro.to_string(),
             livro_slug: livro_slug.to_string(),
@@ -931,6 +953,11 @@ impl TelaFixacao {
             capitulo_selecionado: relatorio.numero,
             indice_ativa,
             ultima_acao: None,
+            lateral_visivel: true,
+            livros: Vec::new(),
+            seletor_livro_aberto: false,
+            scroll_lista_livros: 0.0,
+            ultimo_topo: chrome::RespostaTopo::default(),
             foco_resposta: None,
             offset_pdf: offset,
             motor_pdf: None,
@@ -998,11 +1025,22 @@ impl TelaFixacao {
 
     pub fn mostrar(&mut self, ctx: &Context) {
         tema::aplicar_tema(ctx);
+        chrome::tratar_escape_seletor(ctx, &mut self.seletor_livro_aberto);
+        let seletor_estava_aberto = self.seletor_livro_aberto;
         let tela_rect = ctx.screen_rect();
         let texto_busca = self.texto_busca.clone();
-        let breadcrumb_owned: Vec<String> = self.breadcrumb.clone();
+        let breadcrumb_owned: Vec<String> = if self.breadcrumb.is_empty() {
+            vec![
+                "Biblioteca".to_string(),
+                self.livro.clone(),
+                self.capitulo.clone(),
+                "Fixação".to_string(),
+            ]
+        } else {
+            self.breadcrumb.clone()
+        };
         let breadcrumb: Vec<&str> = breadcrumb_owned.iter().map(String::as_str).collect();
-        chrome::desenhar_barra_superior(
+        let resposta = chrome::desenhar_barra_superior_com_lateral(
             ctx,
             &ConfigChrome {
                 breadcrumb: &breadcrumb,
@@ -1011,11 +1049,21 @@ impl TelaFixacao {
                 acao_direita: None,
                 largura_busca: Some(LARGURA_BUSCA),
             },
+            self.lateral_visivel,
         );
+        if resposta.acao == Some(chrome::AcaoTopo::AlternarLateral) {
+            self.lateral_visivel = !self.lateral_visivel;
+            if !self.lateral_visivel {
+                self.seletor_livro_aberto = false;
+            }
+        }
+        self.ultimo_topo = resposta;
 
-        chrome::desenhar_sidebar_base(ctx, LARGURA_SIDEBAR, |ui| {
-            self.desenhar_sidebar(ui);
-        });
+        if self.lateral_visivel {
+            chrome::desenhar_sidebar_base(ctx, LARGURA_SIDEBAR, |ui| {
+                self.desenhar_sidebar(ui);
+            });
+        }
 
         egui::CentralPanel::default()
             .frame(
@@ -1027,12 +1075,16 @@ impl TelaFixacao {
                 let area = ui.max_rect();
                 let painter = ui.painter().clone();
                 let mut geo = self.calcular_geometria(ctx, &painter, tela_rect, area);
-                if self.processar_scroll(ctx, &geo) {
+                if !self.seletor_livro_aberto && self.processar_scroll(ctx, &geo) {
                     geo = self.calcular_geometria(ctx, &painter, tela_rect, area);
                 }
                 let campo_busca_antes = geo.campo_busca_pdf.is_some();
                 let resultados_busca_antes = geo.resultados_busca_pdf.len();
-                let mudou = self.processar_interacoes(ui, ctx, &geo);
+                let mudou = if self.seletor_livro_aberto {
+                    false
+                } else {
+                    self.processar_interacoes(ui, ctx, &geo)
+                };
                 if mudou {
                     geo = self.calcular_geometria(ctx, &painter, tela_rect, area);
                     if let Some(campo) = geo.campo_busca_pdf {
@@ -1058,6 +1110,35 @@ impl TelaFixacao {
                 self.ultima_geometria = geo.clone();
                 self.desenhar_principal(ui, ctx, &geo);
             });
+
+        if self.lateral_visivel && self.seletor_livro_aberto && self.livros.len() > 1 {
+            let seletor = self.ultima_geometria.seletor_livro;
+            if let Some(slug) = chrome::mostrar_lista_livros(
+                ctx,
+                tela_rect,
+                seletor,
+                &self.livros,
+                &self.livro_slug,
+                &mut self.seletor_livro_aberto,
+                &mut self.scroll_lista_livros,
+                seletor_estava_aberto,
+            ) {
+                self.ultima_acao = Some(AcaoFixacao::TrocarLivro(slug));
+            }
+        }
+        if self.lateral_visivel && self.seletor_livro_aberto && self.livros.len() > 1 {
+            let layout = chrome::layout_lista_livros(
+                self.ultima_geometria.seletor_livro,
+                tela_rect,
+                self.livros.len(),
+                self.scroll_lista_livros,
+            );
+            self.ultima_geometria.lista_livros = Some(layout.lista);
+            self.ultima_geometria.itens_livros = layout.itens;
+        } else {
+            self.ultima_geometria.lista_livros = None;
+            self.ultima_geometria.itens_livros.clear();
+        }
     }
 
     fn desenhar_sidebar(&mut self, ui: &mut Ui) {
@@ -1069,43 +1150,22 @@ impl TelaFixacao {
         let (seletor, abas, capitulos) = layout_sidebar_area(inner, self.capitulos.len());
         let painter = ui.painter().clone();
         let hover = ui.ctx().pointer_hover_pos();
-
-        let resp_seletor = ui.interact(seletor, Id::new("fix_sidebar_livro"), Sense::click());
-        let fundo_seletor = if resp_seletor.hovered() {
-            FUNDO_VIEWPORT_PDF
-        } else {
-            FUNDO_PRINCIPAL
-        };
-        painter.rect_filled(seletor, RAIO_BOTAO, fundo_seletor);
-        painter.rect_stroke(
-            seletor,
-            RAIO_BOTAO,
-            Stroke::new(1.0_f32, DIVISORIA),
-            StrokeKind::Inside,
-        );
-        let fonte_livro = tema::fonte_ui(12.0);
-        let icone_unfold = Rect::from_min_size(
-            Pos2::new(seletor.right() - 8.0 - 15.0, seletor.center().y - 7.5),
-            Vec2::splat(15.0),
-        );
-        let linhas_livro = quebrar_texto(
-            &painter,
-            &self.livro,
-            &fonte_livro,
-            seletor.width() - 8.0 - 8.0 - 4.0 - 15.0,
-            1,
-            true,
-        );
-        if let Some(linha) = linhas_livro.first() {
-            painter.text(
-                Pos2::new(seletor.left() + 8.0, seletor.center().y),
-                Align2::LEFT_CENTER,
-                linha,
-                fonte_livro,
-                TEXTO_PRIMARIO,
-            );
+        if self.livros.len() <= 1 {
+            self.seletor_livro_aberto = false;
         }
-        desenhar_unfold_more(&painter, icone_unfold, TEXTO_SECUNDARIO);
+        let retorno_seletor = chrome::botao_seletor_livro(
+            ui,
+            Id::new("fix_sidebar_livro"),
+            seletor,
+            &self.livro,
+            None,
+            self.livros.len() > 1,
+            self.seletor_livro_aberto,
+        );
+        if retorno_seletor.alternar {
+            self.seletor_livro_aberto = !self.seletor_livro_aberto;
+            self.scroll_lista_livros = 0.0;
+        }
 
         let container_abas = Rect::from_min_size(
             Pos2::new(seletor.left(), seletor.bottom() + 16.0),
@@ -1207,9 +1267,10 @@ impl TelaFixacao {
     ) -> GeometriaFixacao {
         let tela = Rect::from_min_size(Pos2::ZERO, screen.size());
         let chrome = Rect::from_min_size(Pos2::ZERO, Vec2::new(tela.width(), tema::ALTURA_CHROME));
+        let largura_sidebar = if self.lateral_visivel { LARGURA_SIDEBAR } else { 0.0 };
         let sidebar = Rect::from_min_max(
             Pos2::new(0.0, tema::ALTURA_CHROME),
-            Pos2::new(LARGURA_SIDEBAR, tela.bottom()),
+            Pos2::new(largura_sidebar, tela.bottom()),
         );
         let central_largura = if self.pdf.modo_foco {
             0.0
@@ -1217,8 +1278,8 @@ impl TelaFixacao {
             tela.width() * PROPORCAO_PAINEL_CENTRAL
         };
         let central = Rect::from_min_max(
-            Pos2::new(LARGURA_SIDEBAR, tema::ALTURA_CHROME),
-            Pos2::new(LARGURA_SIDEBAR + central_largura, tela.bottom()),
+            Pos2::new(largura_sidebar, tema::ALTURA_CHROME),
+            Pos2::new(largura_sidebar + central_largura, tela.bottom()),
         );
         let painel_pdf = Rect::from_min_max(
             Pos2::new(central.right(), tema::ALTURA_CHROME),
@@ -1233,12 +1294,33 @@ impl TelaFixacao {
             painel_pdf.max,
         );
 
-        let inner_sidebar = Rect::from_min_max(
-            Pos2::new(sidebar.left() + 8.0, sidebar.top() + 16.0),
-            Pos2::new(sidebar.right() - 8.0, sidebar.bottom() - 12.0),
-        );
-        let (seletor_livro, abas, capitulos) =
-            layout_sidebar_area(inner_sidebar, self.capitulos.len());
+        let (seletor_livro, abas, capitulos) = if self.lateral_visivel {
+            let inner_sidebar = Rect::from_min_max(
+                Pos2::new(sidebar.left() + 8.0, sidebar.top() + 16.0),
+                Pos2::new(sidebar.right() - 8.0, sidebar.bottom() - 12.0),
+            );
+            layout_sidebar_area(inner_sidebar, self.capitulos.len())
+        } else {
+            (
+                Rect::ZERO,
+                [Rect::ZERO; 3],
+                (0..self.capitulos.len()).map(|_| Rect::ZERO).collect(),
+            )
+        };
+        let (lista_livros, itens_livros) = if self.lateral_visivel
+            && self.seletor_livro_aberto
+            && self.livros.len() > 1
+        {
+            let layout = chrome::layout_lista_livros(
+                seletor_livro,
+                tela,
+                self.livros.len(),
+                self.scroll_lista_livros,
+            );
+            (Some(layout.lista), layout.itens)
+        } else {
+            (None, Vec::new())
+        };
 
         let content_left = central.left() + PADDING_CENTRAL_X;
         let content_right = central.right() - PADDING_CENTRAL_X;
@@ -1795,6 +1877,8 @@ impl TelaFixacao {
             lista,
             perguntas: perguntas_geo,
             seletor_livro,
+            lista_livros,
+            itens_livros,
             abas: abas.to_vec(),
             capitulos,
             botao_pagina_anterior,
@@ -4195,28 +4279,6 @@ fn desenhar_pagina_editorial(
         &pdf.folha_rodape,
         fonte_mono,
         TEXTO_SECUNDARIO,
-    );
-}
-
-fn desenhar_unfold_more(painter: &Painter, rect: Rect, cor: Color32) {
-    let cx = rect.center().x;
-    let cy = rect.center().y;
-    let stroke = Stroke::new(1.25_f32, cor);
-    painter.line_segment(
-        [Pos2::new(cx - 4.0, cy - 1.5), Pos2::new(cx, cy - 5.0)],
-        stroke,
-    );
-    painter.line_segment(
-        [Pos2::new(cx, cy - 5.0), Pos2::new(cx + 4.0, cy - 1.5)],
-        stroke,
-    );
-    painter.line_segment(
-        [Pos2::new(cx - 4.0, cy + 1.5), Pos2::new(cx, cy + 5.0)],
-        stroke,
-    );
-    painter.line_segment(
-        [Pos2::new(cx, cy + 5.0), Pos2::new(cx + 4.0, cy + 1.5)],
-        stroke,
     );
 }
 

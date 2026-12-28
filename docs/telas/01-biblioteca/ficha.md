@@ -30,8 +30,10 @@ Dados da captura: 4 livros locais (Fundamentals of Software Architecture 2ª ed.
 - Controles de janela nativos do Windows (minimizar/maximizar/fechar à direita) substituem os 3 círculos estilo macOS do mockup no modo janela nativa; na captura headless mantém-se o chrome do protótipo | adaptação de sistema operacional (Windows).
 - `Abrir leitor` e `Mapa` aparecem em todos os cards, não só no destacado, e o card inteiro abre o leitor | escondidos até o hover, os botões piscavam e não recebiam o clique fora de 1440x900 (correção pedida pelo Lucas em 2026-12-28).
 - Em janela com menos de 1224px de largura a grade usa menos colunas, com card de no mínimo 220px e capa de até 171px de altura | os botões se sobreporiam na janela mínima (960x640).
+- Topo sem os três círculos e sem o ícone de ajustes, que não faziam nada; o caminho começa por `Biblioteca`, e cada parte, o menu e o nome do livro na lateral clicam | pedido do Lucas (spec `fluxo-leitura`).
 
 ## Comparação
+2026-12-28 | claude | topo refeito pela spec `fluxo-leitura`; app.png refeito em 1440x900 e telas conferidas com os livros reais em 960x640 e 1918x1064
 2026-12-28 | Claude | abertas: alta 0, média 0, baixa 3 (correção dos cards; captura em 1440x900 e biblioteca real conferida em 1920x1057 e 960x640; revalidado após a R1 do Codex, que só mudou a área de clique: captura idêntica)
 2026-12-28 | agy | abertas: alta 0, média 0, baixa 3 (revalidado após correções R1 Codex; captura idêntica ao commit anterior)
 - baixa | Peso tipográfico mais leve nos títulos e botões (base visual 2.3 embute apenas variantes Regular de Newsreader, Inter e JetBrains Mono em `assets/fonts/`).
