@@ -1,0 +1,383 @@
+<!DOCTYPE html><html lang="pt-BR"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=1440, initial-scale=1.0">
+  <title>Perguntas de Fixação e Consulta no PDF — Leitura Just-in-Time</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="14f3c0c9f3daddd4===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface-chrome': '#F4F1EA',
+        'surface': '#FAF8F5',
+        'surface-elevated': '#FFFFFF',
+        'surface-viewport': '#ECE8DF',
+        'outline-variant': '#E2DDD3',
+        'on-surface': '#1C1917',
+        'on-surface-variant': '#57534E',
+        'outline': '#8C857B',
+        'primary': '#B84A27',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#9E3C1D',
+        'primary-container': '#F7EAE5',
+        'on-primary-container': '#8C3215',
+        'priority-original': '#C2410C',
+        'priority-report': '#B45309',
+        'priority-reference': '#A8A29E',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+      },
+      fontFamily: {
+        'headline': ['"Newsreader"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '-0.015em', fontWeight: '500' }],
+        'body-lg': ['15px', { lineHeight: '24px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '400' }],
+        'mono-xs': ['12px', { lineHeight: '14px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .pdf-page-shadow {
+      box-shadow: 0 1px 3px rgba(28, 25, 23, 0.06);
+    }
+    .pdf-sync-highlight {
+      background-color: rgba(253, 230, 138, 0.45);
+      border-bottom: 2px solid #B84A27;
+      padding-bottom: 1px;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary-container">
+
+  <div class="min-h-screen flex flex-col bg-surface">
+
+    <!-- Chrome Superior Nativo -->
+    <header class="h-10 bg-surface-chrome border-b border-outline-variant px-gutter-md flex items-center justify-between shrink-0 select-none">
+      <div class="flex items-center gap-gutter-md">
+        <div class="flex items-center gap-gutter-sm" aria-hidden="true">
+          <span class="w-2.5 h-2.5 rounded-full bg-outline-variant"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-outline-variant"></span>
+          <span class="w-2.5 h-2.5 rounded-full bg-outline-variant"></span>
+        </div>
+        <button type="button" aria-label="Colapsar barra lateral" class="inline-flex items-center justify-center w-6 h-6 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[16px]">dock_to_left</span>
+        </button>
+        <nav aria-label="Caminho atual" class="flex items-center gap-gutter-sm">
+          <span data-design-text-token="label-md" class="font-body text-label-md text-on-surface-variant">Fundamentals of Software Architecture</span>
+          <span class="material-symbols-outlined text-[14px] text-on-surface-variant">chevron_right</span>
+          <span data-design-text-token="label-md" class="font-body text-label-md text-on-surface">Cap. 4 — Fixação</span>
+        </nav>
+      </div>
+
+      <div class="flex items-center gap-gutter-sm">
+        <button type="button" class="flex items-center justify-between gap-gutter-md h-7 px-gutter-sm rounded bg-surface-viewport text-on-surface-variant hover:text-on-surface transition-colors duration-state-change w-80">
+          <span class="flex items-center gap-gutter-xs min-w-0">
+            <span class="material-symbols-outlined text-[15px] shrink-0">search</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">Buscar no livro</span>
+          </span>
+          <kbd data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface-variant bg-surface px-1.5 py-0.5 rounded-sm border border-outline-variant shrink-0">Ctrl+K</kbd>
+        </button>
+        <button type="button" aria-label="Configurações do aplicativo" class="inline-flex items-center justify-center w-7 h-7 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[16px]">tune</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Layout em 3 Painéis -->
+    <div class="flex-1 flex min-h-0">
+
+      <!-- Painel Esquerdo Colapsável (220px, #F4F1EA) -->
+      <aside class="w-[220px] shrink-0 bg-surface-chrome border-r border-outline-variant flex flex-col py-gutter-md px-gutter-sm gap-gutter-md">
+        <button type="button" class="w-full flex items-center justify-between gap-gutter-xs px-gutter-sm py-1.5 rounded bg-surface border border-outline-variant text-left hover:bg-surface-viewport transition-colors duration-state-change">
+          <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface truncate">Fundamentals of Software Architecture</span>
+          <span class="material-symbols-outlined text-[15px] text-on-surface-variant shrink-0">unfold_more</span>
+        </button>
+
+        <!-- Alternador de modo (Fixação ativo) -->
+        <div class="grid grid-cols-3 bg-surface-viewport p-0.5 rounded" role="tablist" aria-label="Modo de visualização">
+          <button type="button" role="tab" aria-selected="false" class="py-1 rounded-sm text-center text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
+            <span data-design-text-token="label-sm" class="font-body text-label-sm">Mapa</span>
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="py-1 rounded-sm text-center text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
+            <span data-design-text-token="label-sm" class="font-body text-label-sm">Leitura</span>
+          </button>
+          <button type="button" role="tab" aria-selected="true" class="py-1 rounded-sm bg-surface text-on-surface text-center">
+            <span data-design-text-token="label-sm" class="font-body text-label-sm">Fixação</span>
+          </button>
+        </div>
+
+        <!-- Lista compacta de capítulos -->
+        <nav aria-label="Capítulos do livro" class="flex flex-col gap-0.5 overflow-y-auto">
+          <a href="#" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+            <span class="w-2 h-2 rounded-full bg-priority-report shrink-0"></span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">Cap. 1 — Introdução</span>
+          </a>
+          <a href="#" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+            <span class="w-2 h-2 rounded-full bg-priority-report shrink-0"></span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">Cap. 2 — Pensamento Arquitetural</span>
+          </a>
+          <a href="#" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+            <span class="w-2 h-2 rounded-full bg-priority-original shrink-0"></span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">Cap. 3 — Modularidade</span>
+          </a>
+          <a href="#" aria-current="page" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded bg-primary-container text-on-primary-container">
+            <span class="w-2 h-2 rounded-full bg-priority-original shrink-0"></span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">Cap. 4 — Características Arquiteturais</span>
+          </a>
+          <a href="#" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+            <span class="w-2 h-2 rounded-full bg-priority-original shrink-0"></span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">Cap. 5 — Identificando Características</span>
+          </a>
+          <a href="#" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+            <span class="w-2 h-2 rounded-full bg-priority-report shrink-0"></span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">Cap. 6 — Medindo e Governando</span>
+          </a>
+          <a href="#" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+            <span class="w-2 h-2 rounded-full bg-priority-reference shrink-0"></span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">Cap. 7 — Escopo das Características</span>
+          </a>
+          <a href="#" class="flex items-center gap-gutter-sm px-gutter-sm py-1.5 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+            <span class="w-2 h-2 rounded-full bg-priority-original shrink-0"></span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">Cap. 8 — Pensamento Baseado em Componentes</span>
+          </a>
+        </nav>
+      </aside>
+
+      <!-- Painel Central (~46%, #FAF8F5 — Perguntas de Fixação) -->
+      <section aria-label="Perguntas de fixação" class="basis-[46%] min-w-0 bg-surface border-r border-outline-variant overflow-y-auto px-gutter-xl py-gutter-lg flex flex-col gap-gutter-lg">
+
+        <!-- Cabeçalho -->
+        <div class="flex flex-col gap-gutter-xs pb-gutter-md border-b border-outline-variant">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface text-balance">Fixação — Cap. 4: Características Arquiteturais</h1>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant shrink-0 tabular-nums">1 de 3 respondidas</span>
+          </div>
+        </div>
+
+        <!-- Lista das 3 perguntas separadas por divisórias finas de 1px -->
+        <div class="divide-y divide-outline-variant flex flex-col">
+
+          <!-- Pergunta 1 (Respondida / feedback aberto) -->
+          <article class="pb-gutter-lg flex flex-col gap-gutter-sm">
+            <div class="flex items-start justify-between gap-gutter-md">
+              <h2 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-on-surface text-pretty">
+                Por que otimizar simultaneamente escalabilidade e desempenho costuma gerar trade-offs em sistemas distribuídos?
+              </h2>
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant shrink-0">Respondida</span>
+            </div>
+
+            <!-- Resposta curta do leitor em bloco limpo -->
+            <div class="bg-surface-chrome rounded px-gutter-md py-gutter-sm flex flex-col gap-1">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">Sua resposta</span>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface text-pretty">
+                Escalar horizontalmente adiciona saltos de rede, balanceamento e sincronização de estado entre nós, o que pode aumentar a latência de cada requisição individual.
+              </p>
+            </div>
+
+            <!-- Feedback conciso -->
+            <div class="flex flex-col gap-gutter-xs pt-1">
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface text-pretty">
+                <strong>Acerto central:</strong> você identificou o custo de coordenação entre nós. O livro reforça ainda que estratégias de particionamento e replicação favorecem vazão global, mas frequentemente penalizam a latência de leitura consistente.
+              </p>
+              <div class="flex items-center justify-between pt-1">
+                <button type="button" class="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-primary-container text-on-primary-container font-mono text-mono-xs tabular-nums hover:underline">
+                  p. 53
+                </button>
+                <button type="button" class="inline-flex items-center gap-1 text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm" class="font-body text-label-sm">Aprofundar conceito</span>
+                  <span class="material-symbols-outlined text-[15px]">arrow_forward</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Pergunta 2 (Ativa / em foco) -->
+          <article class="py-gutter-lg flex flex-col gap-gutter-md">
+            <div class="flex items-start justify-between gap-gutter-md">
+              <h2 data-design-text-token="headline-sm" class="font-headline text-headline-sm text-on-surface text-pretty">
+                Qual a diferença prática entre uma característica arquitetural implícita e uma explícita ao definir um novo serviço em .NET?
+              </h2>
+              <button type="button" aria-pressed="true" class="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-primary text-on-primary font-mono text-mono-xs tabular-nums">
+                <span>p. 51</span>
+                <span class="material-symbols-outlined text-[12px]">sync_alt</span>
+              </button>
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="answer-q2" data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface">Sua resposta</label>
+              <textarea id="answer-q2" rows="3" placeholder="Explique com suas palavras como cada uma aparece na decisão do serviço..." class="w-full rounded bg-surface-elevated border border-outline-variant px-gutter-md py-gutter-sm font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-1 focus:ring-primary resize-none"></textarea>
+            </div>
+
+            <div class="flex items-center justify-between gap-gutter-md">
+              <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center px-gutter-md h-8 rounded border border-outline-variant bg-surface text-on-surface hover:bg-surface-chrome transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span data-design-text-token="label-md" class="font-body text-label-md">Revelar gabarito</span>
+              </button>
+
+              <!-- Único botão primário preenchido da tela -->
+              <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center px-gutter-md h-8 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span data-design-text-token="label-md" class="font-body text-label-md">Verificar resposta</span>
+              </button>
+            </div>
+          </article>
+
+          <!-- Pergunta 3 (Próxima — compacta) -->
+          <article class="pt-gutter-lg flex items-center justify-between gap-gutter-md cursor-pointer group">
+            <div class="flex flex-col gap-1 min-w-0">
+              <h2 data-design-text-token="body-md" class="font-body text-body-md text-on-surface group-hover:text-on-primary-container transition-colors duration-state-change text-pretty">
+                Como uma Fitness Function garante que uma característica estrutural não se degrade com o tempo?
+              </h2>
+              <div>
+                <span class="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-primary-container text-on-primary-container font-mono text-mono-xs tabular-nums">p. 59</span>
+              </div>
+            </div>
+            <span class="material-symbols-outlined text-[18px] text-on-surface-variant group-hover:text-on-surface shrink-0">expand_more</span>
+          </article>
+
+        </div>
+
+      </section>
+
+      <!-- Painel Direito (~40%, fundo #ECE8DF — Leitor de PDF Nativo) -->
+      <section aria-label="Leitor de PDF integrado" class="flex-1 min-w-0 bg-surface-viewport flex flex-col">
+
+        <!-- Barra de ferramentas enxuta do leitor PDF (40px) -->
+        <div class="h-10 shrink-0 bg-surface-chrome border-b border-outline-variant px-gutter-md flex items-center justify-between">
+          <div class="flex items-center gap-gutter-xs">
+            <button type="button" aria-label="Página anterior" class="inline-flex items-center justify-center w-7 h-7 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]">chevron_left</span>
+            </button>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface tabular-nums px-gutter-xs">65 / 422</span>
+            <button type="button" aria-label="Próxima página" class="inline-flex items-center justify-center w-7 h-7 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]">chevron_right</span>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-gutter-xs">
+            <button type="button" aria-label="Diminuir zoom" class="inline-flex items-center justify-center w-7 h-7 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[16px]">remove</span>
+            </button>
+            <span data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface-variant tabular-nums px-1">110%</span>
+            <button type="button" aria-label="Aumentar zoom" class="inline-flex items-center justify-center w-7 h-7 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[16px]">add</span>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-gutter-xs">
+            <button type="button" aria-label="Buscar no PDF" class="inline-flex items-center justify-center w-7 h-7 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[16px]">search</span>
+            </button>
+            <button type="button" aria-label="Ajustar à largura" class="inline-flex items-center justify-center w-7 h-7 rounded text-on-surface-variant hover:bg-surface-viewport hover:text-on-surface transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[16px]">fit_width</span>
+            </button>
+            <button type="button" class="shrink-0 inline-flex items-center gap-gutter-xs px-gutter-sm h-7 rounded border border-outline-variant bg-surface text-on-surface-variant hover:text-on-surface hover:bg-surface-chrome transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[15px]" aria-hidden="true">fullscreen</span>
+              <span data-design-text-token="label-sm" class="font-body text-label-sm">Modo foco PDF</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Viewport da Folha do PDF (p. 51 / folha 65) -->
+        <div class="flex-1 overflow-y-auto p-gutter-lg flex justify-center items-start">
+          <article aria-label="Página 51 do livro, folha 65 do PDF" class="w-full max-w-[500px] bg-surface-elevated pdf-page-shadow px-10 py-11 flex flex-col gap-5">
+
+            <div class="flex items-center justify-between border-b border-outline-variant pb-2">
+              <span data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface-variant">Chapter 4 — Architectural Characteristics Defined</span>
+              <span data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface-variant tabular-nums">51</span>
+            </div>
+
+            <div class="flex flex-col gap-4">
+              <h3 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Implicit vs. Explicit Characteristics</h3>
+
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface leading-relaxed text-pretty">
+                Architectural characteristics seldom appear in a single requirements document. Some are stated directly in specifications, while others remain unspoken expectations assumed by stakeholders and engineering teams alike.
+              </p>
+
+              <div>
+                <span class="inline-flex items-center gap-1 font-mono text-mono-xs text-on-primary-container mb-1.5">
+                  <span class="w-2 h-2 rounded-full bg-primary"></span>
+                  <span>Referência da Pergunta 2 [p. 51]</span>
+                </span>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface leading-relaxed text-pretty">
+                  <span class="pdf-sync-highlight">Implicit architectural characteristics are rarely specified in requirements, yet they are vital to system success—such as availability, reliability, and security. Explicit characteristics, in contrast, appear directly in requirements documents or service-level agreements with measurable targets.</span>
+                </p>
+              </div>
+
+              <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant leading-relaxed text-pretty">
+                When defining a new service, architects must surface implicit expectations early so they receive concrete instrumentation, capacity planning, and governance alongside explicit goals.
+              </p>
+            </div>
+
+            <div class="pt-6 mt-4 border-t border-outline-variant flex items-center justify-between">
+              <span data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface-variant">O&#39;Reilly Media</span>
+              <span data-design-text-token="mono-xs" class="font-mono text-mono-xs text-on-surface-variant tabular-nums">Folha PDF 65</span>
+            </div>
+
+          </article>
+        </div>
+
+      </section>
+
+    </div>
+  </div>
+
+
+
+</body></html>
