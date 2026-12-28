@@ -19,6 +19,7 @@ Fora de escopo: o cálculo do progresso do livro, divisória arrastável no Híb
 Risco e como desfazer: `git revert` de cada PR basta; nenhum relatório nem livro é alterado.
 Dependências novas: nenhuma
 Migração: nenhuma
+Aprovação: Lucas, em 2026-12-28 ("Aprovo a spec")
 Fatias: 4, no `tasks.md`
 ## Notas técnicas
 Páginas disponíveis: lista ordenada calculada do cabeçalho do relatório ("PDF 41–60"), com o mapa como reserva, mais as citações navegáveis. EPUB não tem páginas fixas: fica sem limite.
