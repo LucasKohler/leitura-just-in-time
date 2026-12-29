@@ -43,21 +43,23 @@ impl PaginasDisponiveis {
         formato: FormatoLivro,
     ) -> Self {
         let total = total_paginas.min(u32::MAX as usize) as u32;
-        let offset = mapa
-            .and_then(|m| m.offset_pdf)
-            .or_else(|| relatorio.and_then(|r| r.offset_pdf))
-            .or_else(|| relatorio.and_then(derivar_offset_do_cabecalho));
+        let offset = relatorio
+            .and_then(|r| derivar_offset_do_cabecalho_valido(r, total_paginas))
+            .or_else(|| mapa.and_then(|m| m.offset_pdf))
+            .or_else(|| relatorio.and_then(|r| r.offset_pdf));
         if matches!(formato, FormatoLivro::Epub) || total == 0 {
             let mut disponiveis = Self::sem_limite(total_paginas);
             disponiveis.offset_pdf = offset;
             return disponiveis;
         }
 
-        let faixa_cabecalho = relatorio.and_then(|r| faixa_do_cabecalho(r, offset));
-        let faixa_mapa = mapa.and_then(|m| faixa_do_mapa(m, numero_capitulo, offset));
-        let faixa = faixa_cabecalho
-            .and_then(|(inicio, fim)| validar_faixa(inicio, fim, total))
-            .or_else(|| faixa_mapa.and_then(|(inicio, fim)| validar_faixa(inicio, fim, total)));
+        let faixa_cabecalho = relatorio
+            .and_then(|r| faixa_do_cabecalho(r, offset))
+            .and_then(|(inicio, fim)| validar_faixa_cabecalho(inicio, fim, total));
+        let faixa_mapa = mapa
+            .and_then(|m| faixa_do_mapa(m, numero_capitulo, offset))
+            .and_then(|(inicio, fim)| validar_faixa(inicio, fim, total));
+        let faixa = faixa_cabecalho.or(faixa_mapa);
 
         let mut citadas = BTreeSet::new();
         if let Some(relatorio) = relatorio {
@@ -77,7 +79,7 @@ impl PaginasDisponiveis {
             if citadas.is_empty() {
                 let mut disponiveis = Self::sem_limite(total_paginas);
                 disponiveis.offset_pdf = offset;
-                disponiveis.faixa = faixa_cabecalho.or(faixa_mapa);
+                disponiveis.faixa = None;
                 return disponiveis;
             }
             return Self {
@@ -191,13 +193,16 @@ impl PaginasDisponiveis {
     }
 
     pub fn rotulo_contador(&self, pagina: u32, total_paginas: usize) -> String {
-        if let Some((inicio, fim)) = self.faixa {
-            if !self.ilimitada {
+        if !self.ilimitada {
+            if let Some((inicio, fim)) = self.faixa {
                 let impresso = self.numero_impresso(pagina);
                 if pagina < inicio || pagina > fim {
                     return format!("p. {impresso}");
                 }
                 return format!("{} / {}", impresso, self.numero_impresso(fim));
+            }
+            if self.offset_pdf.is_some() {
+                return format!("p. {}", self.numero_impresso(pagina));
             }
         }
         let total = total_paginas.max(1);
@@ -239,16 +244,13 @@ fn adicionar_citacao(
     offset: Option<i32>,
     total: u32,
 ) {
-    let (inicio, fim) = match citacao.pagina_pdf_inicio.filter(|pagina| *pagina > 0) {
-        Some(inicio) => (inicio, citacao.pagina_pdf_fim.unwrap_or(inicio)),
-        None => {
-            let Some(impressa) = citacao.pagina_impressa_inicio.filter(|pagina| *pagina > 0) else {
-                return;
-            };
-            let fim_impresso = citacao.pagina_impressa_fim.unwrap_or(impressa);
-            let Some(offset) = offset else {
-                return;
-            };
+    let usar_impressa = !citacao.explicita_pdf && citacao.pagina_impressa_inicio.is_some();
+    let (inicio, fim) = if usar_impressa {
+        let Some(impressa) = citacao.pagina_impressa_inicio.filter(|pagina| *pagina > 0) else {
+            return;
+        };
+        let fim_impresso = citacao.pagina_impressa_fim.unwrap_or(impressa);
+        if let Some(offset) = offset {
             let Some(inicio) = converter_impressa(impressa, Some(offset)) else {
                 return;
             };
@@ -256,7 +258,16 @@ fn adicionar_citacao(
                 return;
             };
             (inicio, fim)
+        } else if let Some(inicio) = citacao.pagina_pdf_inicio.filter(|pagina| *pagina > 0) {
+            (inicio, citacao.pagina_pdf_fim.unwrap_or(inicio))
+        } else {
+            return;
         }
+    } else {
+        let Some(inicio) = citacao.pagina_pdf_inicio.filter(|pagina| *pagina > 0) else {
+            return;
+        };
+        (inicio, citacao.pagina_pdf_fim.unwrap_or(inicio))
     };
     if inicio == 0 || fim == 0 || inicio > fim {
         return;
@@ -284,6 +295,13 @@ fn validar_faixa(inicio: u32, fim: u32, total: u32) -> Option<(u32, u32)> {
     }
 }
 
+fn validar_faixa_cabecalho(inicio: u32, fim: u32, total: u32) -> Option<(u32, u32)> {
+    if total == 0 || inicio == 0 || fim == 0 || inicio > fim || fim > total {
+        return None;
+    }
+    Some((inicio, fim))
+}
+
 fn converter_impressa(pagina: u32, offset: Option<i32>) -> Option<u32> {
     let offset = offset?;
     let convertida = pagina as i64 + offset as i64;
@@ -294,20 +312,38 @@ fn converter_impressa(pagina: u32, offset: Option<i32>) -> Option<u32> {
     }
 }
 
-fn faixa_do_cabecalho(relatorio: &RelatorioCapitulo, offset: Option<i32>) -> Option<(u32, u32)> {
-    let primeiro = relatorio.blocos.iter().find_map(|bloco| match bloco {
+fn texto_do_cabecalho(relatorio: &RelatorioCapitulo) -> Option<&str> {
+    let mut blocos = relatorio.blocos.iter();
+    match blocos.next()? {
+        BlocoRelatorio::Heading { .. } => {}
+        _ => return None,
+    }
+    match blocos.next()? {
         BlocoRelatorio::Citacao { texto, .. } => Some(texto.as_str()),
         _ => None,
-    })?;
-    parse_faixa_cabecalho_texto(primeiro, offset)
+    }
+}
+
+fn faixa_do_cabecalho(relatorio: &RelatorioCapitulo, offset: Option<i32>) -> Option<(u32, u32)> {
+    let texto = texto_do_cabecalho(relatorio)?;
+    parse_faixa_cabecalho_texto(texto, offset)
 }
 
 pub fn derivar_offset_do_cabecalho(relatorio: &RelatorioCapitulo) -> Option<i32> {
-    let primeiro = relatorio.blocos.iter().find_map(|bloco| match bloco {
-        BlocoRelatorio::Citacao { texto, .. } => Some(texto.as_str()),
-        _ => None,
-    })?;
-    derivar_offset_do_texto_cabecalho(primeiro)
+    let texto = texto_do_cabecalho(relatorio)?;
+    derivar_offset_do_texto_cabecalho(texto)
+}
+
+pub fn derivar_offset_do_cabecalho_valido(
+    relatorio: &RelatorioCapitulo,
+    total_paginas: usize,
+) -> Option<i32> {
+    let texto = texto_do_cabecalho(relatorio)?;
+    let offset = derivar_offset_do_texto_cabecalho(texto)?;
+    let (inicio, fim) = parse_faixa_cabecalho_texto(texto, Some(offset))?;
+    let total = total_paginas.min(u32::MAX as usize) as u32;
+    validar_faixa_cabecalho(inicio, fim, total)?;
+    Some(offset)
 }
 
 fn derivar_offset_do_texto_cabecalho(texto: &str) -> Option<i32> {

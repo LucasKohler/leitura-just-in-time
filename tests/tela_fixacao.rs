@@ -1996,3 +1996,56 @@ fn trocar_modo_zoom_e_ajustar_largura_preservam_numero_editado_no_contador() {
     );
     assert!(tela.foco_pagina_pdf, "foco do contador deveria continuar ativo");
 }
+
+#[test]
+fn teclas_nao_mexem_no_pdf_com_o_painel_oculto() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaFixacao::da_fixture();
+    let _ = aquecer(&mut tela, &ctx);
+    let pagina_inicial = tela.pdf.pagina_atual;
+    let teclas = || {
+        [Key::Backspace, Key::Enter, Key::Escape, Key::ArrowRight]
+            .into_iter()
+            .map(|key| Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            })
+            .chain([Event::Text("3".to_string())])
+            .collect::<Vec<_>>()
+    };
+
+    let alvo = tela.geometria().rotulo_pagina.center();
+    clicar(&mut tela, &ctx, alvo);
+    let _ = executar(&mut tela, &ctx, vec![Event::Text("12".to_string())]);
+    let alvo = tela.geometria().segmentos_modo[0].center();
+    clicar(&mut tela, &ctx, alvo);
+    assert_eq!(tela.preferencias.modo, ModoLeitura::Texto);
+    for evento in teclas() {
+        let _ = executar(&mut tela, &ctx, vec![evento]);
+        assert_eq!(tela.pdf.pagina_editando.as_deref(), Some("12"), "contador oculto");
+        assert_eq!(tela.pdf.pagina_atual, pagina_inicial, "página não muda às escondidas");
+    }
+
+    // De volta ao Híbrido, o número digitado continua lá e o Enter volta a valer.
+    let alvo = tela.geometria().segmentos_modo[1].center();
+    clicar(&mut tela, &ctx, alvo);
+    let _ = executar(&mut tela, &ctx, teclas().into_iter().skip(1).take(1).collect());
+    assert_eq!(tela.pdf.pagina_atual, 12);
+
+    let alvo = tela.geometria().botao_buscar_pdf.center();
+    clicar(&mut tela, &ctx, alvo);
+    let _ = executar(&mut tela, &ctx, Vec::new());
+    let _ = executar(&mut tela, &ctx, vec![Event::Text("ar".to_string())]);
+    assert_eq!(tela.pdf.busca_texto, "ar");
+    let alvo = tela.geometria().segmentos_modo[0].center();
+    clicar(&mut tela, &ctx, alvo);
+    for evento in teclas() {
+        let _ = executar(&mut tela, &ctx, vec![evento]);
+        assert_eq!(tela.pdf.busca_texto, "ar", "busca do PDF oculta");
+        assert_eq!(tela.pdf.pagina_atual, 12);
+    }
+}

@@ -1213,7 +1213,7 @@ impl TelaEstudio {
         if let Ok(numero) = texto.trim().parse::<u32>() {
             if numero > 0 {
                 let pagina_pdf = if let Some(paginas) = &self.paginas {
-                    if !paginas.ilimitada() && paginas.faixa().is_some() {
+                    if !paginas.ilimitada() && paginas.offset_pdf().is_some() {
                         paginas.pagina_pdf_de_impressa(numero)
                     } else {
                         numero
@@ -1723,7 +1723,9 @@ impl TelaEstudio {
         tema::aplicar_tema(ctx);
         chrome::tratar_escape_seletor(ctx, &mut self.seletor_livro_aberto);
         let seletor_estava_aberto = self.seletor_livro_aberto;
-        if !seletor_estava_aberto && !self.seletor_livro_aberto {
+        // Com o painel do PDF oculto, as teclas não mexem nele às escondidas.
+        let pdf_visivel = self.preferencias.modo != ModoLeitura::Texto;
+        if pdf_visivel && !seletor_estava_aberto && !self.seletor_livro_aberto {
             self.processar_entrada_busca_pdf(ctx);
             self.processar_entrada_pagina(ctx);
             self.processar_teclas_navegacao(ctx);

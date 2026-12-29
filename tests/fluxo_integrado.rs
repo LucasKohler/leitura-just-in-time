@@ -3427,6 +3427,364 @@ A citação impressa aparece na página 39 (p. 39).
     let _ = indice;
 }
 
+fn criar_raiz_offset_conflitante() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros/livro-conflito.pdf"), 120);
+    escrever(
+        &raiz.join("relatorios/livro-conflito/objetivo.md"),
+        &objetivo_md(
+            "Livro Conflito",
+            "livros/livro-conflito.pdf",
+            "Testar prioridade de offset",
+        ),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-conflito/00-mapa.md"),
+        r#"# Mapa do livro — Livro Conflito
+
+A página do PDF é a página impressa + 20.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 2 | Pensamento | 17–36 | 🔴 | 02-pensamento.md |
+
+## 5. Índice de conceitos
+
+| Conceito | Cap. | Páginas |
+|---|---|---|
+| Espectro | 2 | 19 |
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/livro-conflito/02-pensamento.md"),
+        r#"# Cap. 2 — Pensamento
+
+> 🔴 **Essencial** · páginas 17–36 (PDF 41–60)
+
+## Ideia central
+
+Texto fora da faixa (p. 39).
+"#,
+    );
+    dir
+}
+
+#[test]
+fn conceito_do_mapa_usa_a_numeracao_do_cabecalho_do_capitulo() {
+    let dir = criar_raiz_offset_conflitante();
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_mapa("livro-conflito"));
+    let conceitos = app.mapa.as_ref().unwrap().conceitos_visiveis();
+    assert_eq!(conceitos[0].conceito, "Espectro");
+    assert_eq!(conceitos[0].destinos[0].pagina_pdf, Some(43));
+    assert!(conceitos[0].destinos[0].disponivel);
+}
+
+#[test]
+fn cabecalho_tem_prioridade_sobre_mapa_no_offset_e_na_navegacao() {
+    let dir = criar_raiz_offset_conflitante();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_estudio("livro-conflito", Some(2), Some(41)));
+    aquecer_app(&mut app, &ctx);
+    {
+        let estudio = app.estudio.as_ref().unwrap();
+        let paginas = estudio.paginas.as_ref().expect("páginas disponíveis");
+        assert_eq!(paginas.offset_pdf(), Some(24));
+        assert_eq!(paginas.faixa(), Some((41, 60)));
+        assert_eq!(estudio.pagina_atual, 41);
+        assert_eq!(paginas.pagina_pdf_de_impressa(39), 63);
+    }
+    let textos = executar_app(&mut app, &ctx, Vec::new());
+    assert!(
+        textos.contains("17 / 36"),
+        "contador deveria usar o offset do cabeçalho: {textos}"
+    );
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
+    executar_app(&mut app, &ctx, vec![Event::Text("39".to_string())]);
+    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    assert_eq!(
+        app.estudio.as_ref().unwrap().pagina_atual,
+        63,
+        "p. 39 deveria levar à folha 63 com o offset do cabeçalho"
+    );
+}
+
+fn criar_raiz_pergunta_fora_da_faixa() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros/livro-fora.pdf"), 120);
+    escrever(
+        &raiz.join("relatorios/livro-fora/objetivo.md"),
+        &objetivo_md(
+            "Livro Fora",
+            "livros/livro-fora.pdf",
+            "Testar pergunta fora da faixa",
+        ),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-fora/00-mapa.md"),
+        r#"# Mapa do livro — Livro Fora
+
+A página do PDF é a página impressa + 14.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 1 | Base | 1–10 | 🔴 | 01-base.md |
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/livro-fora/01-base.md"),
+        r#"# Capítulo 1 — Base
+
+> 🔴 **Essencial** · páginas 1–10 (PDF 15–24)
+
+## Ideia central
+
+Texto do capítulo (p. 6).
+
+## Perguntas de fixação
+
+1. Por que a página 40? (p. 40)
+   - resposta: citação fora da faixa
+"#,
+    );
+    dir
+}
+
+#[test]
+fn fixacao_sem_pagina_so_usa_pergunta_ativa_dentro_da_faixa_e_chip_vai_para_fora() {
+    let dir = criar_raiz_pergunta_fora_da_faixa();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_estudio("livro-fora", Some(1), Some(15)));
+    aquecer_app(&mut app, &ctx);
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.abas[2].center());
+    assert_eq!(app.tela_atual, TelaAtual::Fixacao);
+    assert_eq!(
+        app.fixacao.as_ref().unwrap().pdf.pagina_atual,
+        15,
+        "sem página pedida, Fixação deveria abrir no início do capítulo quando a pergunta aponta para fora da faixa"
+    );
+
+    aquecer_app(&mut app, &ctx);
+    let chip = app
+        .fixacao
+        .as_ref()
+        .unwrap()
+        .geometria()
+        .perguntas[0]
+        .chip_pagina
+        .expect("chip da pergunta ativa");
+    clicar_app(&mut app, &ctx, chip.center());
+    assert_eq!(
+        app.fixacao.as_ref().unwrap().pdf.pagina_atual,
+        54,
+        "clicar no chip da pergunta deveria ir para a página citada mesmo fora da faixa"
+    );
+}
+
+fn criar_raiz_mapa_sem_offset_global() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros/livro-conceitos.pdf"), 120);
+    escrever(
+        &raiz.join("relatorios/livro-conceitos/objetivo.md"),
+        &objetivo_md(
+            "Livro Conceitos",
+            "livros/livro-conceitos.pdf",
+            "Testar conceitos com offset por capítulo",
+        ),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-conceitos/00-mapa.md"),
+        r#"# Mapa do livro — Livro Conceitos
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 1 | Base | 1–10 | 🔴 | 01-base.md |
+| 2 | Meio | 11–20 | 🟡 | 02-meio.md |
+
+## 5. Índice de conceitos
+
+| Conceito | Cap. | Páginas |
+|---|---|---|
+| Conceito Base | 1 | 6 |
+| Conceito Meio | 2 | 15 |
+| Conceito Fora | 1 | 40 |
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/livro-conceitos/01-base.md"),
+        r#"# Capítulo 1 — Base
+
+> 🔴 **Essencial** · páginas 1–10 (PDF 25–34)
+
+## Ideia central
+
+Texto (p. 6).
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/livro-conceitos/02-meio.md"),
+        r#"# Capítulo 2 — Meio
+
+> 🟡 **Complementar** · páginas 11–20 (PDF 35–44)
+
+## Ideia central
+
+Texto (p. 15).
+"#,
+    );
+    dir
+}
+
+#[test]
+fn mapa_sem_offset_global_converte_conceito_com_offset_do_capitulo_e_abre() {
+    let dir = criar_raiz_mapa_sem_offset_global();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_mapa("livro-conceitos"));
+    aquecer_app(&mut app, &ctx);
+
+    let conceitos = app.mapa.as_ref().unwrap().conceitos_visiveis();
+    let base = conceitos
+        .iter()
+        .find(|conceito| conceito.conceito == "Conceito Base")
+        .expect("Conceito Base");
+    assert_eq!(
+        base.destinos[0].pagina_pdf,
+        Some(30),
+        "página impressa 6 + offset 24 do capítulo 1"
+    );
+    assert!(base.destinos[0].disponivel);
+    let fora = conceitos
+        .iter()
+        .find(|conceito| conceito.conceito == "Conceito Fora")
+        .expect("Conceito Fora");
+    assert_eq!(fora.destinos[0].pagina_pdf, None);
+    assert!(!fora.destinos[0].disponivel);
+
+    let indice = app
+        .mapa
+        .as_ref()
+        .unwrap()
+        .conceitos_visiveis()
+        .iter()
+        .position(|conceito| conceito.conceito == "Conceito Base")
+        .unwrap();
+    let geo = app.mapa.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.conceitos[indice].center());
+    assert_eq!(app.tela_atual, TelaAtual::Estudio);
+    assert_eq!(app.numero_estudio, Some(1));
+    assert_eq!(
+        app.estudio.as_ref().unwrap().pagina_atual,
+        30,
+        "conceito convertido deveria abrir na página disponível"
+    );
+}
+
+fn criar_raiz_sem_faixa_com_citacoes() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros/livro-citacoes.pdf"), 120);
+    escrever(
+        &raiz.join("relatorios/livro-citacoes/objetivo.md"),
+        &objetivo_md(
+            "Livro Citações",
+            "livros/livro-citacoes.pdf",
+            "Testar citações sem faixa",
+        ),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-citacoes/00-mapa.md"),
+        r#"# Mapa do livro — Livro Citações
+
+A página do PDF é a página impressa + 24.
+
+## 1. Tese central
+
+Ler apenas as páginas citadas.
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/livro-citacoes/01-base.md"),
+        r#"# Capítulo 1 — Base
+
+## Ideia central
+
+Texto (p. 19) e (p. 39).
+"#,
+    );
+    dir
+}
+
+#[test]
+fn sem_faixa_contador_mostra_impresso_e_digitar_39_abre_63_nas_duas_telas() {
+    let dir = criar_raiz_sem_faixa_com_citacoes();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+
+    assert!(app.abrir_estudio("livro-citacoes", Some(1), Some(43)));
+    aquecer_app(&mut app, &ctx);
+    {
+        let estudio = app.estudio.as_ref().unwrap();
+        let paginas = estudio.paginas.as_ref().expect("páginas disponíveis");
+        assert_eq!(paginas.faixa(), None);
+        assert_eq!(paginas.offset_pdf(), Some(24));
+    }
+    let textos = executar_app(&mut app, &ctx, Vec::new());
+    assert!(
+        !textos.contains("43 / 120"),
+        "contador do Estúdio não deveria mostrar o número do PDF: {textos}"
+    );
+    assert!(
+        textos.contains("p. 19"),
+        "contador do Estúdio deveria mostrar p. 19 sem faixa: {textos}"
+    );
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
+    executar_app(&mut app, &ctx, vec![Event::Text("39".to_string())]);
+    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 63);
+
+    assert!(app.abrir_fixacao("livro-citacoes", Some(1), Some(43)));
+    aquecer_app(&mut app, &ctx);
+    {
+        let fixacao = app.fixacao.as_ref().unwrap();
+        let paginas = fixacao.paginas.as_ref().expect("páginas disponíveis");
+        assert_eq!(paginas.faixa(), None);
+        assert_eq!(paginas.offset_pdf(), Some(24));
+    }
+    let textos = executar_app(&mut app, &ctx, Vec::new());
+    assert!(
+        !textos.contains("43 / 120"),
+        "contador da Fixação não deveria mostrar o número do PDF: {textos}"
+    );
+    assert!(
+        textos.contains("p. 19"),
+        "contador da Fixação deveria mostrar p. 19 sem faixa: {textos}"
+    );
+    let geo = app.fixacao.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
+    executar_app(&mut app, &ctx, vec![Event::Text("39".to_string())]);
+    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    assert_eq!(app.fixacao.as_ref().unwrap().pdf.pagina_atual, 63);
+}
+
 #[test]
 fn motor_pdf_reabre_quando_txt_auxiliar_aparece_muda_ou_some() {
     let dir = criar_raiz_com_paginas();

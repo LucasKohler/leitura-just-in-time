@@ -4,7 +4,7 @@ use egui::{
 };
 
 use crate::biblioteca::ResumoLivro;
-use crate::modelos::{CapituloMapa, CitacaoPagina, ConceitoIndice, Prioridade};
+use crate::modelos::{CapituloMapa, CitacaoPagina, ConceitoIndice, MapaLivro, Prioridade};
 use crate::paginas::PaginasDisponiveis;
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
@@ -253,7 +253,23 @@ fn numeros_do_texto(texto: &str) -> Vec<u32> {
     numeros
 }
 
-fn destino_de_citacao(citacao: &CitacaoPagina, offset: Option<i32>) -> DestinoConceito {
+fn converter_pagina_por_capitulo(
+    pagina_impressa: u32,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, Option<i32>)],
+) -> Option<u32> {
+    let do_capitulo = capitulos
+        .iter()
+        .find(|(inicio, fim, _)| pagina_impressa >= *inicio && pagina_impressa <= *fim)
+        .and_then(|(_, _, offset)| *offset);
+    converter_pagina(pagina_impressa, do_capitulo.or(offset))
+}
+
+fn destino_de_citacao(
+    citacao: &CitacaoPagina,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, Option<i32>)],
+) -> DestinoConceito {
     let explicita_pdf = citacao.explicita_pdf
         || (citacao.pagina_impressa_inicio.is_none() && citacao.pagina_pdf_inicio.is_some());
     if explicita_pdf {
@@ -273,9 +289,8 @@ fn destino_de_citacao(citacao: &CitacaoPagina, offset: Option<i32>) -> DestinoCo
         .or(citacao.pagina_pdf_inicio)
         .unwrap_or(0);
     let fim = citacao.pagina_impressa_fim.or(citacao.pagina_impressa_inicio);
-    let pagina_pdf = citacao
-        .pagina_pdf_inicio
-        .or_else(|| converter_pagina(inicio, offset))
+    let pagina_pdf = converter_pagina_por_capitulo(inicio, offset, capitulos)
+        .or(citacao.pagina_pdf_inicio)
         .filter(|pagina| *pagina > 0);
     DestinoConceito {
         rotulo: rotulo_intervalo("p.", inicio, fim),
@@ -284,7 +299,11 @@ fn destino_de_citacao(citacao: &CitacaoPagina, offset: Option<i32>) -> DestinoCo
     }
 }
 
-fn destinos_das_paginas_texto(paginas: &str, offset: Option<i32>) -> Vec<DestinoConceito> {
+fn destinos_das_paginas_texto(
+    paginas: &str,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, Option<i32>)],
+) -> Vec<DestinoConceito> {
     let mut destinos = Vec::new();
     for pedaco in paginas.split([',', ';']) {
         let token = pedaco.trim();
@@ -309,7 +328,7 @@ fn destinos_das_paginas_texto(paginas: &str, offset: Option<i32>) -> Vec<Destino
             let fim = numeros.get(1).copied();
             destinos.push(DestinoConceito {
                 rotulo: rotulo_intervalo("p.", inicio, fim),
-                pagina_pdf: converter_pagina(inicio, offset),
+                pagina_pdf: converter_pagina_por_capitulo(inicio, offset, capitulos),
                 disponivel: true,
             });
         }
@@ -317,15 +336,19 @@ fn destinos_das_paginas_texto(paginas: &str, offset: Option<i32>) -> Vec<Destino
     destinos
 }
 
-fn destinos_do_conceito(conceito: &ConceitoIndice, offset: Option<i32>) -> Vec<DestinoConceito> {
+fn destinos_do_conceito(
+    conceito: &ConceitoIndice,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, Option<i32>)],
+) -> Vec<DestinoConceito> {
     if !conceito.citacoes.is_empty() {
         return conceito
             .citacoes
             .iter()
-            .map(|citacao| destino_de_citacao(citacao, offset))
+            .map(|citacao| destino_de_citacao(citacao, offset, capitulos))
             .collect();
     }
-    destinos_das_paginas_texto(&conceito.paginas, offset)
+    destinos_das_paginas_texto(&conceito.paginas, offset, capitulos)
 }
 
 fn juntar_autores(autores: &[String]) -> String {
@@ -645,7 +668,7 @@ impl TelaMapa {
             for conceito in &mapa.conceitos {
                 conceitos.push(ItemConceitoMapa {
                     conceito: conceito.conceito.clone(),
-                    destinos: destinos_do_conceito(conceito, offset_pdf),
+                    destinos: destinos_do_conceito(conceito, offset_pdf, &[]),
                 });
             }
             let original = mapa
@@ -753,6 +776,41 @@ impl TelaMapa {
                     .unwrap_or(false);
             }
         }
+    }
+
+    pub fn aplicar_paginas_por_capitulo(
+        &mut self,
+        disponiveis: &[(u32, PaginasDisponiveis)],
+        mapa: Option<&MapaLivro>,
+    ) {
+        if let Some(mapa) = mapa {
+            let capitulos: Vec<(u32, u32, Option<i32>)> = mapa
+                .capitulos
+                .iter()
+                .filter_map(|capitulo| {
+                    if capitulo.paginas_inicio == 0
+                        || capitulo.paginas_fim < capitulo.paginas_inicio
+                    {
+                        return None;
+                    }
+                    let offset = disponiveis
+                        .iter()
+                        .find(|(numero, _)| *numero == capitulo.numero)
+                        .and_then(|(_, paginas)| paginas.offset_pdf())
+                        .or_else(|| {
+                            let pdf = capitulo.pagina_pdf_inicio.filter(|pagina| *pagina > 0)?;
+                            i32::try_from(pdf as i64 - capitulo.paginas_inicio as i64).ok()
+                        });
+                    Some((capitulo.paginas_inicio, capitulo.paginas_fim, offset))
+                })
+                .collect();
+            for (item, conceito) in self.conceitos.iter_mut().zip(mapa.conceitos.iter()) {
+                item.destinos = destinos_do_conceito(conceito, self.offset_pdf, &capitulos);
+            }
+        }
+        let paginas: Vec<PaginasDisponiveis> =
+            disponiveis.iter().map(|(_, paginas)| paginas.clone()).collect();
+        self.aplicar_paginas_disponiveis(&paginas);
     }
 
     pub fn texto_offset(&self) -> String {

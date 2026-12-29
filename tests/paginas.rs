@@ -291,7 +291,11 @@ Texto com citações (p. 20), (p. 5) e uma referência explícita (PDF 50).
     assert_eq!(paginas.proxima(34), Some(44));
     assert_eq!(paginas.normalizar(80, 100), 19);
     assert_eq!(paginas.normalizar(34, 100), 34);
-    assert_eq!(paginas.rotulo_contador(34, 100), "34 / 100");
+    assert_eq!(
+        paginas.rotulo_contador(34, 100),
+        "p. 20",
+        "sem faixa, mas com offset, o contador deveria mostrar o número impresso"
+    );
 
     let sem_citacoes = r#"# Cap. 6 — Só texto
 
@@ -312,6 +316,182 @@ Nenhuma referência de página aqui.
     assert!(paginas.contem(1));
     assert!(paginas.contem(100));
     assert_eq!(paginas.rotulo_contador(34, 100), "34 / 100");
+}
+
+#[test]
+fn offset_do_cabecalho_tem_prioridade_sobre_o_do_mapa() {
+    let mapa_md = r#"# Mapa do livro — Livro Teste
+
+**Como achar as páginas no PDF:** a página do PDF é a página impressa + 20.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 2 | Pensamento arquitetural | 17–36 | 🔴 | 02-pensamento.md |
+"#;
+    let mapa = parse_mapa(mapa_md);
+    assert_eq!(mapa.offset_pdf, Some(20));
+    let md = r#"# Cap. 2 — Pensamento arquitetural
+
+> 🔴 **Essencial** · páginas 17–36 (PDF 41–60) · leitura do original: ~45 min
+
+## Ideia central
+
+Texto fora da faixa (p. 39).
+"#;
+    let relatorio = parse_relatorio(md, Some(20));
+    let paginas = PaginasDisponiveis::calcular(
+        Some(&relatorio),
+        Some(&mapa),
+        2,
+        422,
+        FormatoLivro::Pdf,
+    );
+    assert_eq!(paginas.offset_pdf(), Some(24));
+    assert_eq!(paginas.faixa(), Some((41, 60)));
+    assert_eq!(paginas.rotulo_contador(41, 422), "17 / 36");
+    assert_eq!(paginas.pagina_pdf_de_impressa(39), 63);
+    assert_eq!(paginas.rotulo_contador(63, 422), "p. 39");
+    assert!(
+        paginas.contem(63),
+        "a citação p. 39 deveria ser convertida com o offset do cabeçalho (63), não com o do mapa (59)"
+    );
+}
+
+#[test]
+fn sem_as_duas_faixas_no_cabecalho_offset_do_mapa_vale() {
+    let mapa_md = r#"# Mapa do livro — Livro Teste
+
+**Como achar as páginas no PDF:** a página do PDF é a página impressa + 20.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 2 | Pensamento arquitetural | 17–36 | 🔴 | 02-pensamento.md |
+"#;
+    let mapa = parse_mapa(mapa_md);
+    let md = r#"# Cap. 2 — Pensamento arquitetural
+
+> 🔴 **Essencial** · páginas 17–36
+
+## Ideia central
+
+Texto (p. 39).
+"#;
+    let relatorio = parse_relatorio(md, Some(20));
+    let paginas = PaginasDisponiveis::calcular(
+        Some(&relatorio),
+        Some(&mapa),
+        2,
+        422,
+        FormatoLivro::Pdf,
+    );
+    assert_eq!(paginas.offset_pdf(), Some(20));
+    assert_eq!(paginas.faixa(), Some((37, 56)));
+    assert_eq!(paginas.rotulo_contador(37, 422), "17 / 36");
+    assert_eq!(paginas.pagina_pdf_de_impressa(39), 59);
+}
+
+#[test]
+fn blockquote_do_corpo_nao_define_offset_nem_faixa() {
+    let md = r#"# Cap. 1 — Introdução
+
+## Ideia central
+
+> 🔴 **Essencial** · páginas 17–36 (PDF 41–60)
+
+Texto (p. 20).
+"#;
+    let relatorio = parse_relatorio(md, None);
+    let paginas = PaginasDisponiveis::calcular(
+        Some(&relatorio),
+        None,
+        1,
+        100,
+        FormatoLivro::Pdf,
+    );
+    assert_eq!(paginas.offset_pdf(), None);
+    assert_eq!(paginas.faixa(), None);
+    assert_eq!(
+        paginas.rotulo_contador(41, 100),
+        "41 / 100",
+        "sem offset/faixa de cabeçalho, o contador não deveria virar 17 / 36"
+    );
+}
+
+#[test]
+fn offset_do_cabecalho_invalido_para_o_total_nao_vale() {
+    let md = r#"# Cap. 2 — Faixa além do total
+
+> 🔴 **Essencial** · páginas 11–20 (PDF 71–80)
+
+## Ideia central
+
+Texto (p. 15).
+"#;
+    let relatorio = parse_relatorio(md, None);
+    let paginas = PaginasDisponiveis::calcular(
+        Some(&relatorio),
+        None,
+        2,
+        75,
+        FormatoLivro::Pdf,
+    );
+    assert_eq!(
+        paginas.offset_pdf(),
+        None,
+        "offset do cabeçalho não vale quando a faixa PDF passa do total de páginas"
+    );
+    assert_eq!(paginas.faixa(), None);
+    assert_eq!(
+        paginas.rotulo_contador(71, 75),
+        "71 / 75",
+        "faixa inválida do cabeçalho não deveria virar impresso"
+    );
+}
+
+#[test]
+fn sem_faixa_com_citacoes_usa_impresso_no_contador_quando_ha_offset() {
+    let md = r#"# Cap. 5 — Sem faixa no cabeçalho
+
+## Ideia central
+
+Texto (p. 19) e (p. 39).
+"#;
+    let relatorio = parse_relatorio(md, Some(24));
+    let paginas = PaginasDisponiveis::calcular(
+        Some(&relatorio),
+        None,
+        5,
+        100,
+        FormatoLivro::Pdf,
+    );
+    assert_eq!(paginas.faixa(), None);
+    assert_eq!(paginas.offset_pdf(), Some(24));
+    assert_eq!(paginas.rotulo_contador(43, 100), "p. 19");
+    assert_eq!(paginas.rotulo_contador(63, 100), "p. 39");
+    assert_eq!(paginas.pagina_pdf_de_impressa(39), 63);
+
+    let sem_offset_md = r#"# Cap. 5 — Sem faixa e sem offset
+
+## Ideia central
+
+Texto (PDF 19).
+"#;
+    let sem_offset = parse_relatorio(sem_offset_md, None);
+    let paginas = PaginasDisponiveis::calcular(
+        Some(&sem_offset),
+        None,
+        5,
+        100,
+        FormatoLivro::Pdf,
+    );
+    assert_eq!(paginas.faixa(), None);
+    assert_eq!(paginas.offset_pdf(), None);
+    assert_eq!(paginas.rotulo_contador(19, 100), "19 / 100");
+    assert_eq!(paginas.pagina_pdf_de_impressa(39), 39);
 }
 
 #[test]

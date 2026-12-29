@@ -8,7 +8,7 @@ use egui::Key;
 use crate::biblioteca::{self, ResumoLivro};
 use crate::estado::{self, EstadoLocal, UltimaLeitura};
 use crate::modelos::{CapituloMapa, FormatoLivro, Prioridade, RelatorioCapitulo};
-use crate::paginas::{derivar_offset_do_cabecalho, PaginasDisponiveis};
+use crate::paginas::{derivar_offset_do_cabecalho_valido, PaginasDisponiveis};
 use crate::parsers::relatorio::parse_relatorio;
 use crate::pdf::{self, MotorPdf, OcorrenciaBusca, PaginaRenderizada};
 use crate::ui::telas::{
@@ -264,12 +264,8 @@ impl AppLeitor {
             Err(_) => total_paginas_fallback(&resumo),
         };
         let com_paginas = capitulos_com_paginas(&self.raiz, slug, &resumo, total);
-        let disponiveis: Vec<PaginasDisponiveis> = com_paginas
-            .iter()
-            .map(|(_, paginas)| paginas.clone())
-            .collect();
         let mut tela = TelaMapa::de_resumo_com_relatorios(&resumo, &relatorios);
-        tela.aplicar_paginas_disponiveis(&disponiveis);
+        tela.aplicar_paginas_por_capitulo(&com_paginas, resumo.mapa.as_ref());
         tela.lateral_visivel = self.lateral_visivel;
         tela.livros = self.livros_para_seletor();
         self.mapa = Some(tela);
@@ -343,7 +339,7 @@ impl AppLeitor {
             disponiveis[0]
         };
 
-        let relatorio = carregar_relatorio(&self.raiz, slug, &resumo, Some(numero_alvo));
+        let relatorio = carregar_relatorio(&self.raiz, slug, &resumo, Some(numero_alvo), total);
         let paginas = PaginasDisponiveis::calcular(
             Some(&relatorio),
             resumo.mapa.as_ref(),
@@ -463,7 +459,7 @@ impl AppLeitor {
             disponiveis[0]
         };
 
-        let relatorio = carregar_relatorio(&self.raiz, slug, &resumo, Some(numero_alvo));
+        let relatorio = carregar_relatorio(&self.raiz, slug, &resumo, Some(numero_alvo), total);
         let paginas = PaginasDisponiveis::calcular(
             Some(&relatorio),
             resumo.mapa.as_ref(),
@@ -510,7 +506,10 @@ impl AppLeitor {
                         tela.indice_ativa
                             .and_then(|indice| tela.perguntas.get(indice))
                             .and_then(|pergunta| pergunta.pagina_pdf_alvo)
-                            .filter(|pagina| paginas.contem(*pagina))
+                            .filter(|pagina| match paginas.faixa() {
+                                Some((inicio, fim)) => *pagina >= inicio && *pagina <= fim,
+                                None => paginas.contem(*pagina),
+                            })
                     } else {
                         None
                     };
@@ -1205,6 +1204,7 @@ fn carregar_relatorio(
     slug: &str,
     resumo: &ResumoLivro,
     numero: Option<u32>,
+    total_paginas: usize,
 ) -> RelatorioCapitulo {
     let nomes = listar_relatorios(raiz, slug);
     let nome_alvo = if let Some(numero) = numero {
@@ -1219,14 +1219,9 @@ fn carregar_relatorio(
     if let Some(nome) = nome_alvo {
         let caminho = raiz.join("relatorios").join(slug).join(nome);
         if let Ok(markdown) = fs::read_to_string(&caminho) {
-            let offset = resumo
-                .mapa
-                .as_ref()
-                .and_then(|mapa| mapa.offset_pdf)
-                .or_else(|| {
-                    let provisorio = parse_relatorio(&markdown, None);
-                    derivar_offset_do_cabecalho(&provisorio)
-                });
+            let provisorio = parse_relatorio(&markdown, None);
+            let offset = derivar_offset_do_cabecalho_valido(&provisorio, total_paginas)
+                .or_else(|| resumo.mapa.as_ref().and_then(|mapa| mapa.offset_pdf));
             let mut relatorio = parse_relatorio(&markdown, offset);
             let numero_efetivo = relatorio.numero.or(numero_arquivo).or(numero);
             relatorio.numero = numero_efetivo;
@@ -1407,7 +1402,7 @@ fn capitulos_com_paginas_com_lista(
     numeros
         .into_iter()
         .map(|numero| {
-            let relatorio = carregar_relatorio(raiz, slug, resumo, Some(numero));
+            let relatorio = carregar_relatorio(raiz, slug, resumo, Some(numero), total_paginas);
             let paginas = PaginasDisponiveis::calcular(
                 Some(&relatorio),
                 resumo.mapa.as_ref(),

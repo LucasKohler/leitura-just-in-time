@@ -2078,7 +2078,7 @@ impl TelaFixacao {
         if let Ok(pagina) = texto.trim().parse::<u32>() {
             if pagina > 0 {
                 let pagina_pdf = if let Some(paginas) = &self.paginas {
-                    if !paginas.ilimitada() && paginas.faixa().is_some() {
+                    if !paginas.ilimitada() && paginas.offset_pdf().is_some() {
                         paginas.pagina_pdf_de_impressa(pagina)
                     } else {
                         pagina
@@ -2368,7 +2368,6 @@ impl TelaFixacao {
         let mut modo = self.preferencias.modo;
         if leitura::interagir_controle_modo(ui, geo.controle_modo, &mut modo, ROTULOS_MODO) {
             self.preferencias.modo = modo;
-            self.foco_busca_pdf = false;
             self.erro_pdf = None;
             mudou = true;
         }
@@ -2406,8 +2405,10 @@ impl TelaFixacao {
                 }
             }
         }
+        // Com o painel do PDF oculto, as teclas não mexem nele às escondidas.
+        let pdf_visivel = self.preferencias.modo != ModoLeitura::Texto;
         for evento in eventos {
-            if self.foco_pagina_pdf {
+            if pdf_visivel && self.foco_pagina_pdf {
                 match evento {
                     Event::Text(texto) => {
                         if let Some(valor) = &mut self.pdf.pagina_editando {
@@ -2452,7 +2453,7 @@ impl TelaFixacao {
                 }
                 continue;
             }
-            if self.foco_busca_pdf {
+            if pdf_visivel && self.foco_busca_pdf {
                 match evento {
                     Event::Text(texto) => {
                         self.pdf.busca_texto.push_str(&texto);
@@ -2544,7 +2545,8 @@ impl TelaFixacao {
                     pressed: true,
                     modifiers,
                     ..
-                } if self.foco_resposta.is_none()
+                } if pdf_visivel
+                    && self.foco_resposta.is_none()
                     && !modifiers.ctrl
                     && !modifiers.alt
                     && !modifiers.shift
@@ -2561,7 +2563,8 @@ impl TelaFixacao {
                     pressed: true,
                     modifiers,
                     ..
-                } if self.foco_resposta.is_none()
+                } if pdf_visivel
+                    && self.foco_resposta.is_none()
                     && !modifiers.ctrl
                     && !modifiers.alt
                     && !modifiers.shift
