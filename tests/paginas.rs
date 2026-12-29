@@ -209,6 +209,45 @@ Texto (p. 3).
 }
 
 #[test]
+fn cabecalho_com_faixa_alem_do_total_usa_faixa_do_mapa() {
+    let mapa_md = r#"# Mapa do livro — Livro Teste
+
+**Como achar as páginas no PDF:** a página do PDF é a página impressa + 14.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 2 | Meio | 11–20 | 🟡 | 02-meio.md |
+"#;
+    let mapa = parse_mapa(mapa_md);
+    let md = r#"# Cap. 2 — Meio
+
+> 🔴 **Essencial** · páginas 11–20 (PDF 900–1000)
+
+## Ideia central
+
+Texto (p. 15).
+"#;
+    let relatorio = parse_relatorio(md, Some(14));
+    let paginas = PaginasDisponiveis::calcular(
+        Some(&relatorio),
+        Some(&mapa),
+        2,
+        80,
+        FormatoLivro::Pdf,
+    );
+    assert_eq!(
+        paginas.faixa(),
+        Some((25, 34)),
+        "faixa do cabeçalho além do total deve cair na faixa do mapa"
+    );
+    assert!(paginas.contem(25));
+    assert!(paginas.contem(34));
+    assert!(!paginas.contem(35));
+}
+
+#[test]
 fn sem_relatorio_e_sem_mapa_fica_sem_limite() {
     let paginas = PaginasDisponiveis::calcular(None, None, 1, 200, FormatoLivro::Pdf);
     assert!(paginas.ilimitada());

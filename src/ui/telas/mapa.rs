@@ -1802,12 +1802,16 @@ impl TelaMapa {
             );
 
             let direita = linha.right() - padding_dir;
-            let icone_rect = Rect::from_min_size(
-                Pos2::new(direita - 16.0, centro_y - 8.0),
-                Vec2::splat(16.0),
-            );
-            desenhar_icone_arrow_forward(&painter_tabela, icone_rect, cor_meta);
-            let estado_x = icone_rect.left() - 8.0;
+            let estado_x = if capitulo.relatorio_pronto {
+                let icone_rect = Rect::from_min_size(
+                    Pos2::new(direita - 16.0, centro_y - 8.0),
+                    Vec2::splat(16.0),
+                );
+                desenhar_icone_arrow_forward(&painter_tabela, icone_rect, cor_meta);
+                icone_rect.left() - 8.0
+            } else {
+                direita
+            };
             let estado_rect = Rect::from_min_max(
                 Pos2::new(paginas_x + 100.0, linha.top()),
                 Pos2::new(estado_x, linha.bottom()),

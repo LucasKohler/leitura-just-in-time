@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use egui::Key;
 
@@ -15,6 +16,7 @@ use crate::ui::telas::{
     TelaEnviar, TelaEstudio, TelaFixacao, TelaMapa,
 };
 use crate::ui::chrome;
+use crate::ui::leitura::PreferenciasLeitura;
 use crate::ui::tema;
 use crate::ui::telas::estudio::CapituloEstudio;
 use crate::ui::telas::fixacao::CapituloSidebar;
@@ -32,8 +34,18 @@ pub const TITULO_JANELA: &str = "Leitura Just-in-Time";
 pub const LARGURA_JANELA: f32 = 1440.0;
 pub const ALTURA_JANELA: f32 = 900.0;
 
+struct MotorCache {
+    slug: String,
+    caminho: PathBuf,
+    tamanho: u64,
+    modificado: Option<SystemTime>,
+    motor: Arc<dyn MotorPdf>,
+}
+
 pub struct AppLeitor {
     pub raiz: PathBuf,
+    pub preferencias_leitura: PreferenciasLeitura,
+    motor_cache: Option<MotorCache>,
     pub estado: EstadoLocal,
     pub resumos: Vec<ResumoLivro>,
     pub tela_atual: TelaAtual,
@@ -84,6 +96,8 @@ impl AppLeitor {
             TelaBiblioteca::de_resumos_com_estado(resumos.clone(), &estado_biblioteca);
         Self {
             raiz,
+            preferencias_leitura: PreferenciasLeitura::default(),
+            motor_cache: None,
             estado,
             resumos,
             tela_atual: TelaAtual::Biblioteca,
@@ -166,12 +180,61 @@ impl AppLeitor {
         self.resumo_por_slug(slug).cloned()
     }
 
+    fn abrir_motor_com_cache(&mut self, resumo: &ResumoLivro) -> Result<Arc<dyn MotorPdf>, String> {
+        let Some(caminho) = resumo.arquivo_origem.clone() else {
+            self.motor_cache = None;
+            return Err("Arquivo do livro não encontrado no disco.".to_string());
+        };
+        let metadata = match fs::metadata(&caminho) {
+            Ok(metadata) if metadata.is_file() => metadata,
+            _ => {
+                self.motor_cache = None;
+                return Err(format!(
+                    "Arquivo do livro não encontrado no disco: {}",
+                    caminho.display()
+                ));
+            }
+        };
+        let tamanho = metadata.len();
+        let modificado = metadata.modified().ok();
+        if let Some(cache) = &self.motor_cache {
+            if cache.slug == resumo.slug
+                && cache.caminho == caminho
+                && cache.tamanho == tamanho
+                && cache.modificado == modificado
+            {
+                return Ok(cache.motor.clone());
+            }
+        }
+        self.motor_cache = None;
+        let motor = abrir_motor(resumo, &self.raiz)?;
+        let motor: Arc<dyn MotorPdf> = Arc::from(motor);
+        self.motor_cache = Some(MotorCache {
+            slug: resumo.slug.clone(),
+            caminho,
+            tamanho,
+            modificado,
+            motor: motor.clone(),
+        });
+        Ok(motor)
+    }
+
     pub fn abrir_mapa(&mut self, slug: &str) -> bool {
         let Some(resumo) = self.resumo_atualizado(slug) else {
             return false;
         };
         let relatorios = listar_relatorios(&self.raiz, slug);
-        let total = total_paginas_do_livro(&resumo, &self.raiz);
+        let total = match self.abrir_motor_com_cache(&resumo) {
+            Ok(motor) => {
+                let total = motor.total_paginas();
+                if total > 0 {
+                    total
+                } else {
+                    total_paginas_fallback(&resumo)
+                }
+            }
+            Err(_) => total_paginas_fallback(&resumo),
+        };
         let com_paginas = capitulos_com_paginas(&self.raiz, slug, &resumo, total);
         let disponiveis: Vec<PaginasDisponiveis> = com_paginas
             .iter()
@@ -196,7 +259,7 @@ impl AppLeitor {
             return false;
         };
         let relatorios = listar_relatorios(&self.raiz, slug);
-        let resultado_motor = abrir_motor(&resumo, &self.raiz);
+        let resultado_motor = self.abrir_motor_com_cache(&resumo);
         let total_motor = resultado_motor
             .as_ref()
             .map(|motor| motor.total_paginas())
@@ -280,6 +343,7 @@ impl AppLeitor {
         };
 
         let mut tela = TelaEstudio::de_relatorio(resumo.titulo.clone(), &relatorio);
+        tela.preferencias = self.preferencias_leitura;
         tela.livro_slug = slug.to_string();
         tela.lateral_visivel = self.lateral_visivel;
         tela.livros = self.livros_para_seletor();
@@ -293,7 +357,7 @@ impl AppLeitor {
 
         match resultado_motor {
             Ok(motor) => {
-                tela = tela.com_motor(motor);
+                tela = tela.com_motor_arc(motor);
                 tela.definir_paginas(paginas);
                 tela.ir_para_pagina(pagina_final);
             }
@@ -325,7 +389,7 @@ impl AppLeitor {
             return false;
         };
         let relatorios = listar_relatorios(&self.raiz, slug);
-        let resultado_motor = abrir_motor(&resumo, &self.raiz);
+        let resultado_motor = self.abrir_motor_com_cache(&resumo);
         let total_motor = resultado_motor
             .as_ref()
             .map(|motor| motor.total_paginas())
@@ -388,6 +452,7 @@ impl AppLeitor {
             slug,
             &capitulo_id,
         );
+        tela.preferencias = self.preferencias_leitura;
         tela.capitulos = montar_capitulos_fixacao(&self.raiz, slug, &resumo, numero_alvo);
         tela.capitulo_selecionado = Some(numero_alvo);
         tela.breadcrumb = vec![
@@ -400,7 +465,6 @@ impl AppLeitor {
         tela.livros = self.livros_para_seletor();
         match resultado_motor {
             Ok(motor) => {
-                let motor: Arc<dyn MotorPdf> = Arc::from(motor);
                 tela = tela.com_motor(motor);
                 tela.definir_paginas(paginas.clone());
                 if let Some(pagina) = pagina.filter(|pagina| *pagina > 0) {
@@ -767,7 +831,7 @@ impl AppLeitor {
             AcaoFixacao::AprofundarConceito { pagina_pdf, .. } => {
                 self.abrir_estudio(slug, Some(numero), Some(pagina_pdf));
             }
-            AcaoFixacao::SincronizarPdf { .. } | AcaoFixacao::ModoFocoPdf => {}
+            AcaoFixacao::SincronizarPdf { .. } => {}
             AcaoFixacao::TrocarLivro(slug_novo) => {
                 self.abrir_fixacao(&slug_novo, None, None);
             }
@@ -856,6 +920,7 @@ impl AppLeitor {
                         return;
                     };
                     estudio.mostrar(ctx);
+                    self.preferencias_leitura = estudio.preferencias;
                     (estudio.ultimo_topo.acao.take(), estudio.ultima_acao.take())
                 };
                 self.sincronizar_ultima_leitura_estudio();
@@ -902,6 +967,7 @@ impl AppLeitor {
                         return;
                     };
                     fixacao.mostrar(ctx);
+                    self.preferencias_leitura = fixacao.preferencias;
                     let topo = fixacao.ultimo_topo.acao.take();
                     let acao = fixacao.ultima_acao.take();
                     if topo.is_some() || acao.is_some() {
@@ -1264,20 +1330,6 @@ fn montar_capitulos_fixacao(
             }
         })
         .collect()
-}
-
-fn total_paginas_do_livro(resumo: &ResumoLivro, raiz: &Path) -> usize {
-    match abrir_motor(resumo, raiz) {
-        Ok(motor) => {
-            let total = motor.total_paginas();
-            if total > 0 {
-                total
-            } else {
-                total_paginas_fallback(resumo)
-            }
-        }
-        Err(_) => total_paginas_fallback(resumo),
-    }
 }
 
 fn total_paginas_fallback(resumo: &ResumoLivro) -> usize {

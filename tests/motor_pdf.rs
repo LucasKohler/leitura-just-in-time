@@ -205,7 +205,7 @@ fn clamping_de_pagina_e_escala() {
     assert_eq!(clamp_escala(0.5), 0.5);
     assert_eq!(clamp_escala(1.75), 1.75);
     assert_eq!(clamp_escala(3.0), 3.0);
-    assert_eq!(clamp_escala(10.0), 3.0);
+    assert_eq!(clamp_escala(10.0), 6.0);
 
     let dir = TempDir::new().unwrap();
     let pdf = dir.path().join("clamp.pdf");
@@ -223,8 +223,8 @@ fn clamping_de_pagina_e_escala() {
     let escala_05 = motor.renderizar_pagina(1, 0.5, None).unwrap();
     assert_eq!((escala_min.largura, escala_min.altura), (escala_05.largura, escala_05.altura));
     let escala_max = motor.renderizar_pagina(1, 99.0, None).unwrap();
-    let escala_30 = motor.renderizar_pagina(1, 3.0, None).unwrap();
-    assert_eq!((escala_max.largura, escala_max.altura), (escala_30.largura, escala_30.altura));
+    let escala_60 = motor.renderizar_pagina(1, 6.0, None).unwrap();
+    assert_eq!((escala_max.largura, escala_max.altura), (escala_60.largura, escala_60.altura));
 }
 
 #[test]

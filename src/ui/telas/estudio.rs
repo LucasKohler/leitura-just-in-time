@@ -1,8 +1,10 @@
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use egui::{
     Align2, Color32, Context, FontId, Id, Key, Painter, Pos2, Rect, Sense, Stroke, StrokeKind,
-    TextureHandle, TextureOptions, Ui, Vec2,
+    TextureHandle, Ui, Vec2,
 };
 
 use crate::modelos::{BlocoRelatorio, CitacaoPagina, Prioridade, RelatorioCapitulo};
@@ -11,6 +13,9 @@ use crate::pdf::{self, MotorPdf, OcorrenciaBusca, PaginaRenderizada, RetanguloNo
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
 use crate::ui::fixtures;
+use crate::ui::leitura::{
+    self, ModoLeitura, PreferenciasLeitura, Zoom, LARGURA_TEXTO_MAX,
+};
 use crate::ui::tema::{
     self, ACENTO_FUNDO_SUAVE, ACENTO_HOVER, ACENTO_PRIMARIO, ACENTO_TEXTO_ATIVO, DIVISORIA,
     FUNDO_CHROME, FUNDO_FOLHA, FUNDO_PRINCIPAL, FUNDO_VIEWPORT_PDF, PRIORIDADE_RELATORIO,
@@ -40,7 +45,6 @@ const PADDING_RELATORIO_Y: f32 = 24.0;
 const PADDING_FOLHA_X: f32 = 40.0;
 const PADDING_FOLHA_Y: f32 = 44.0;
 const LARGURA_BUSCA_CHROME: f32 = 288.0;
-const ALTURA_FOLHA_ESTIMADA: f32 = 592.0;
 
 const ABAS_ESTUDIO: [&str; 3] = ["Mapa", "Leitura", "Fixação"];
 const TOOLTIP_FORA_DA_FAIXA: &str = "Página citada fora do capítulo";
@@ -150,7 +154,8 @@ pub struct GeometriaEstudio {
     pub zoom_mais: Rect,
     pub botao_busca_pdf: Rect,
     pub botao_ajuste_largura: Rect,
-    pub botao_modo_foco: Rect,
+    pub controle_modo: Rect,
+    pub segmentos_modo: [Rect; 3],
     pub campo_busca_pdf: Option<Rect>,
     pub aviso_fallback: Option<Rect>,
     pub botao_praticar: Option<Rect>,
@@ -168,8 +173,8 @@ enum Pendente {
     Proxima,
     ZoomMenos,
     ZoomMais,
-    AlternarFoco,
-    AlternarAjusteLargura,
+    AjustarLargura,
+    MudarModo(ModoLeitura),
     AbrirBuscaPdf,
     FocarBuscaPdf,
     PraticarFixacao,
@@ -180,8 +185,10 @@ enum Pendente {
     FocarPagina,
 }
 
+type ChaveRender = (usize, u32, u32, Option<String>);
+
 struct CacheRender {
-    chave: (usize, u16, Option<String>),
+    chave: ChaveRender,
     pagina: PaginaRenderizada,
     textura: Option<TextureHandle>,
 }
@@ -202,11 +209,9 @@ pub struct TelaEstudio {
     pub citacoes: Vec<CitacaoEstudio>,
     pub rodape_sincronia: String,
     pub acao_primaria: String,
-    pub modo_foco_pdf: bool,
-    pub ajuste_largura: bool,
+    pub preferencias: PreferenciasLeitura,
     pub pagina_atual: usize,
     pub total_paginas: usize,
-    pub zoom_pct: u16,
     pub offset_pdf: Option<i32>,
     pub busca_pdf: String,
     pub busca_pdf_aberta: bool,
@@ -232,9 +237,11 @@ pub struct TelaEstudio {
     folha_destaque_texto: String,
     termo_busca_ativo: Option<String>,
     consulta_busca_executada: Option<String>,
-    motor: Option<Box<dyn MotorPdf>>,
+    motor: Option<Arc<dyn MotorPdf>>,
     render_cache: Option<CacheRender>,
-    chave_erro_renderizacao: Option<(usize, u16, Option<String>)>,
+    chave_erro_renderizacao: Option<ChaveRender>,
+    pendente_resize: Option<(ChaveRender, f64)>,
+    largura_leitura_atual: f32,
     ultima_geometria: GeometriaEstudio,
     scroll_relatorio_geracao: u64,
     scroll_pdf_geracao: u64,
@@ -248,8 +255,7 @@ impl std::fmt::Debug for TelaEstudio {
             .field("aba_ativa", &self.aba_ativa)
             .field("pagina_atual", &self.pagina_atual)
             .field("total_paginas", &self.total_paginas)
-            .field("zoom_pct", &self.zoom_pct)
-            .field("modo_foco_pdf", &self.modo_foco_pdf)
+            .field("preferencias", &self.preferencias)
             .field("modo_fallback", &self.modo_fallback)
             .finish()
     }
@@ -448,7 +454,7 @@ fn limpar_rotulos_citacoes(texto: &str, rotulos: &[String]) -> String {
 
 fn geometria_base(
     tela: Rect,
-    modo_foco: bool,
+    preferencias: PreferenciasLeitura,
     quantidade_capitulos: usize,
     lateral_visivel: bool,
 ) -> GeometriaEstudio {
@@ -458,27 +464,39 @@ fn geometria_base(
         Pos2::new(tela.left(), chrome.bottom()),
         Pos2::new(tela.left() + largura_sidebar, tela.bottom()),
     );
+    let area_leitura = Rect::from_min_max(
+        Pos2::new(sidebar.right(), chrome.bottom()),
+        Pos2::new(tela.right(), tela.bottom()),
+    );
 
-    let largura_relatorio = if modo_foco {
-        0.0
-    } else {
-        LARGURA_RELATORIO_1440.min((tela.width() - largura_sidebar - 240.0).max(320.0))
+    let largura_relatorio = match preferencias.modo {
+        ModoLeitura::Texto => area_leitura.width(),
+        ModoLeitura::Pdf => 0.0,
+        ModoLeitura::Hibrido => {
+            let minimo_leitor = 380.0_f32.min(area_leitura.width() * 0.5);
+            LARGURA_RELATORIO_1440
+                .min((area_leitura.width() - minimo_leitor).max(280.0))
+        }
     };
-    let relatorio = if modo_foco {
+    let relatorio = if matches!(preferencias.modo, ModoLeitura::Pdf) {
         None
     } else {
         Some(Rect::from_min_max(
-            Pos2::new(sidebar.right(), chrome.bottom()),
-            Pos2::new(sidebar.right() + largura_relatorio, tela.bottom()),
+            area_leitura.min,
+            Pos2::new(area_leitura.left() + largura_relatorio, area_leitura.bottom()),
         ))
     };
-    let leitor = Rect::from_min_max(
-        Pos2::new(
-            relatorio.map(|rect| rect.right()).unwrap_or(sidebar.right()),
-            chrome.bottom(),
-        ),
-        Pos2::new(tela.right(), tela.bottom()),
-    );
+    let leitor = if matches!(preferencias.modo, ModoLeitura::Hibrido) {
+        Rect::from_min_max(
+            Pos2::new(
+                relatorio.map(|rect| rect.right()).unwrap_or(sidebar.right()),
+                chrome.bottom(),
+            ),
+            tela.max,
+        )
+    } else {
+        area_leitura
+    };
     let barra_leitor = Rect::from_min_size(
         Pos2::new(leitor.left(), leitor.top()),
         Vec2::new(leitor.width(), ALTURA_BARRA_PDF),
@@ -535,26 +553,33 @@ fn geometria_base(
         )
     };
 
-    let folha_largura = if modo_foco { 720.0 } else { LARGURA_FOLHA_PDF };
-    let folha_esquerda = leitor.center().x - folha_largura / 2.0;
+    let compacto = tela.width() < 1200.0;
+    let controle_modo = leitura::rect_controle(tela, ALTURA_CHROME, compacto);
+    let segmentos_modo = leitura::segmentos_controle(controle_modo);
+    let folha_largura = preferencias.largura_folha(leitor.width(), 595.0);
+    let folha_altura = folha_largura * 842.0 / 595.0;
+    let folha_esquerda = if folha_largura + 48.0 > leitor.width() {
+        leitor.left() + 24.0
+    } else {
+        leitor.center().x - folha_largura / 2.0
+    };
     let folha_top = barra_leitor.bottom() + 24.0;
-    let folha = Some(Rect::from_min_size(
-        Pos2::new(folha_esquerda, folha_top),
-        Vec2::new(folha_largura, ALTURA_FOLHA_ESTIMADA),
-    ));
+    let folha = if matches!(preferencias.modo, ModoLeitura::Texto) {
+        None
+    } else {
+        Some(Rect::from_min_size(
+            Pos2::new(folha_esquerda, folha_top),
+            Vec2::new(folha_largura, folha_altura),
+        ))
+    };
 
     // Aproximação dos controles da barra do leitor; o desenho refina com
     // larguras reais das fontes.
     let barra_y = barra_leitor.top() + 6.0;
     let anterior = Rect::from_min_size(Pos2::new(leitor.left() + 16.0, barra_y), Vec2::splat(28.0));
     let proxima = Rect::from_min_size(Pos2::new(anterior.right() + 68.0, barra_y), Vec2::splat(28.0));
-    let largura_foco = 136.0;
-    let botao_modo_foco = Rect::from_min_size(
-        Pos2::new(leitor.right() - 16.0 - largura_foco, barra_y),
-        Vec2::new(largura_foco, 28.0),
-    );
     let botao_ajuste_largura =
-        Rect::from_min_size(Pos2::new(botao_modo_foco.left() - 4.0 - 28.0, barra_y), Vec2::splat(28.0));
+        Rect::from_min_size(Pos2::new(controle_modo.left() - 8.0 - 28.0, barra_y), Vec2::splat(28.0));
     let botao_busca_pdf = Rect::from_min_size(
         Pos2::new(botao_ajuste_largura.left() - 4.0 - 28.0, barra_y),
         Vec2::splat(28.0),
@@ -588,7 +613,8 @@ fn geometria_base(
         zoom_mais,
         botao_busca_pdf,
         botao_ajuste_largura,
-        botao_modo_foco,
+        controle_modo,
+        segmentos_modo,
         campo_busca_pdf: None,
         aviso_fallback: None,
         botao_praticar: None,
@@ -602,7 +628,7 @@ fn geometria_base(
 
 pub fn geometria_1440() -> GeometriaEstudio {
     let tela = Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0));
-    geometria_base(tela, false, 8, true)
+    geometria_base(tela, PreferenciasLeitura::default(), 8, true)
 }
 
 impl TelaEstudio {
@@ -720,11 +746,9 @@ impl TelaEstudio {
             citacoes,
             rodape_sincronia: fixture.rodape_sincronia.to_string(),
             acao_primaria: fixture.acao_primaria.to_string(),
-            modo_foco_pdf: false,
-            ajuste_largura: false,
+            preferencias: PreferenciasLeitura::default(),
             pagina_atual: fixture.pdf.pagina_atual as usize,
             total_paginas: fixture.pdf.total_paginas as usize,
-            zoom_pct: fixture.pdf.zoom_pct,
             offset_pdf: Some(offset_pdf),
             busca_pdf: String::new(),
             busca_pdf_aberta: false,
@@ -753,9 +777,11 @@ impl TelaEstudio {
             motor: None,
             render_cache: None,
             chave_erro_renderizacao: None,
+            pendente_resize: None,
+            largura_leitura_atual: 580.0,
             ultima_geometria: geometria_base(
                 Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)),
-                false,
+                PreferenciasLeitura::default(),
                 mapa.capitulos.len(),
                 true,
             ),
@@ -765,7 +791,7 @@ impl TelaEstudio {
         let mut tela = tela;
         tela.ultima_geometria.capitulos = geometria_base(
             Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)),
-            false,
+            PreferenciasLeitura::default(),
             tela.capitulos.len(),
             true,
         )
@@ -1040,11 +1066,9 @@ impl TelaEstudio {
             citacoes,
             rodape_sincronia: "Sincronizado com folha 1 do PDF".to_string(),
             acao_primaria: "Praticar fixação".to_string(),
-            modo_foco_pdf: false,
-            ajuste_largura: false,
+            preferencias: PreferenciasLeitura::default(),
             pagina_atual: 1,
             total_paginas: 1,
-            zoom_pct: 110,
             offset_pdf,
             busca_pdf: String::new(),
             busca_pdf_aberta: false,
@@ -1073,9 +1097,11 @@ impl TelaEstudio {
             motor: None,
             render_cache: None,
             chave_erro_renderizacao: None,
+            pendente_resize: None,
+            largura_leitura_atual: 1140.0,
             ultima_geometria: geometria_base(
                 Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)),
-                false,
+                PreferenciasLeitura::default(),
                 1,
                 true,
             ),
@@ -1090,7 +1116,11 @@ impl TelaEstudio {
         tela
     }
 
-    pub fn com_motor(mut self, motor: Box<dyn MotorPdf>) -> Self {
+    pub fn com_motor(self, motor: Box<dyn MotorPdf>) -> Self {
+        self.com_motor_arc(Arc::from(motor))
+    }
+
+    pub fn com_motor_arc(mut self, motor: Arc<dyn MotorPdf>) -> Self {
         let total = motor.total_paginas().max(1);
         self.total_paginas = total;
         self.modo_fallback = motor.modo_fallback();
@@ -1098,6 +1128,7 @@ impl TelaEstudio {
         self.render_cache = None;
         self.erro_renderizacao_pdf = None;
         self.chave_erro_renderizacao = None;
+        self.pendente_resize = None;
         if self.pagina_atual == 0 {
             self.pagina_atual = 1;
         }
@@ -1106,6 +1137,10 @@ impl TelaEstudio {
         }
         self.atualizar_rodape_sincronia();
         self
+    }
+
+    pub fn motor_compartilhado(&self) -> Option<Arc<dyn MotorPdf>> {
+        self.motor.clone()
     }
 
     pub fn definir_paginas(&mut self, paginas: PaginasDisponiveis) {
@@ -1293,6 +1328,9 @@ impl TelaEstudio {
         if !self.pagina_disponivel(citacao.pagina_pdf_inicio) {
             return;
         }
+        if self.preferencias.modo == ModoLeitura::Texto {
+            self.preferencias.modo = ModoLeitura::Hibrido;
+        }
         let pagina = pdf::clamp_pagina(citacao.pagina_pdf_inicio as usize, self.total_paginas);
         self.pagina_atual = pagina;
         self.scroll_pdf_geracao = proxima_geracao_scroll();
@@ -1365,14 +1403,43 @@ impl TelaEstudio {
         }
     }
 
-    fn aumentar_zoom(&mut self) {
-        self.zoom_pct = (self.zoom_pct + PASSO_ZOOM).min(ZOOM_MAX);
-        self.ajuste_largura = false;
+    pub fn largura_pagina_pontos(&self) -> f32 {
+        self.motor
+            .as_ref()
+            .map(|motor| motor.tamanho_pagina_pontos(self.pagina_atual).0)
+            .unwrap_or(595.0)
     }
 
-    fn diminuir_zoom(&mut self) {
-        self.zoom_pct = self.zoom_pct.saturating_sub(PASSO_ZOOM).max(ZOOM_MIN);
-        self.ajuste_largura = false;
+    pub fn altura_pagina_pontos(&self) -> f32 {
+        self.motor
+            .as_ref()
+            .map(|motor| motor.tamanho_pagina_pontos(self.pagina_atual).1)
+            .unwrap_or(842.0)
+    }
+
+    pub fn percentual_zoom_exibido(&self) -> u16 {
+        self.preferencias
+            .percentual_exibido(self.largura_leitura_atual, self.largura_pagina_pontos())
+    }
+
+    pub fn aumentar_zoom(&mut self) {
+        self.preferencias.zoom = self.preferencias.passo_zoom(
+            self.largura_leitura_atual,
+            self.largura_pagina_pontos(),
+            true,
+        );
+    }
+
+    pub fn diminuir_zoom(&mut self) {
+        self.preferencias.zoom = self.preferencias.passo_zoom(
+            self.largura_leitura_atual,
+            self.largura_pagina_pontos(),
+            false,
+        );
+    }
+
+    fn ajustar_largura(&mut self) {
+        self.preferencias.zoom = Zoom::Largura;
     }
 
     fn abrir_busca_pdf(&mut self) {
@@ -1530,10 +1597,10 @@ impl TelaEstudio {
             Pendente::Proxima => self.proxima_pagina(),
             Pendente::ZoomMenos => self.diminuir_zoom(),
             Pendente::ZoomMais => self.aumentar_zoom(),
-            Pendente::AlternarFoco => self.modo_foco_pdf = !self.modo_foco_pdf,
-            Pendente::AlternarAjusteLargura => {
-                self.ajuste_largura = !self.ajuste_largura;
+            Pendente::MudarModo(modo) => {
+                self.preferencias.modo = modo;
             }
+            Pendente::AjustarLargura => self.ajustar_largura(),
             Pendente::AbrirBuscaPdf => self.abrir_busca_pdf(),
             Pendente::FocarBuscaPdf => self.busca_pdf_focada = true,
             Pendente::PraticarFixacao => {
@@ -1564,35 +1631,60 @@ impl TelaEstudio {
         }
     }
 
-    fn garantir_renderizacao_motor(&mut self, ctx: &Context) {
+    fn garantir_renderizacao_motor(&mut self, ctx: &Context, largura_folha_logica: f32) {
         if self.erro_pdf.is_some() || self.motor.is_none() {
             self.render_cache = None;
             self.erro_renderizacao_pdf = None;
             self.chave_erro_renderizacao = None;
             return;
         }
-        let chave = (
-            self.pagina_atual,
-            self.zoom_pct,
-            self.termo_busca_ativo.clone(),
-        );
+        let ppp = ctx.pixels_per_point();
+        let largura_pt = self.largura_pagina_pontos();
+        let altura_pt = self.altura_pagina_pontos();
+        let largura_px = (largura_folha_logica * ppp).round().max(1.0) as u32;
+        let altura_px = (largura_folha_logica * altura_pt / largura_pt * ppp).round().max(1.0) as u32;
+        let termo = self.termo_busca_ativo.clone();
+        let chave: ChaveRender = (self.pagina_atual, largura_px, altura_px, termo);
         if self
             .render_cache
             .as_ref()
             .map(|cache| cache.chave == chave)
             .unwrap_or(false)
         {
+            self.pendente_resize = None;
             return;
         }
         if self.chave_erro_renderizacao.as_ref() == Some(&chave) {
             return;
         }
+        let agora = ctx.input(|entrada| entrada.time);
+        let mesma_pagina = self
+            .render_cache
+            .as_ref()
+            .map(|cache| cache.chave.0 == chave.0 && cache.chave.3 == chave.3)
+            .unwrap_or(false);
+        if mesma_pagina {
+            match &self.pendente_resize {
+                Some((pendente, inicio)) if pendente == &chave => {
+                    if agora - *inicio < leitura::ATRASO_RENDER_MS as f64 / 1000.0 {
+                        ctx.request_repaint_after(Duration::from_millis(leitura::ATRASO_RENDER_MS));
+                        return;
+                    }
+                }
+                _ => {
+                    self.pendente_resize = Some((chave.clone(), agora));
+                    ctx.request_repaint_after(Duration::from_millis(leitura::ATRASO_RENDER_MS));
+                    return;
+                }
+            }
+        }
+        self.pendente_resize = None;
         let pagina_atual = self.pagina_atual;
-        let zoom = self.zoom_pct;
+        let escala = largura_folha_logica * ppp / largura_pt.max(1.0);
         let termo = self.termo_busca_ativo.clone();
         let resultado = {
             let motor = self.motor.as_ref().expect("motor presente");
-            motor.renderizar_pagina(pagina_atual, zoom as f32 / 100.0, termo.as_deref())
+            motor.renderizar_pagina(pagina_atual, escala, termo.as_deref())
         };
         match resultado {
             Ok(pagina) => {
@@ -1601,14 +1693,12 @@ impl TelaEstudio {
                     && pagina.altura > 0
                     && pagina.rgba.len() >= pagina.largura * pagina.altura * 4
                 {
-                    let imagem = egui::ColorImage::from_rgba_unmultiplied(
-                        [pagina.largura, pagina.altura],
+                    Some(leitura::carregar_textura_imagem(
+                        ctx,
+                        format!("estudio_pdf_{}_{}_{}", pagina_atual, largura_px, altura_px),
+                        pagina.largura,
+                        pagina.altura,
                         &pagina.rgba,
-                    );
-                    Some(ctx.load_texture(
-                        format!("estudio_pdf_{}_{}", pagina_atual, zoom),
-                        imagem,
-                        TextureOptions::LINEAR,
                     ))
                 } else {
                     None
@@ -1638,7 +1728,6 @@ impl TelaEstudio {
             self.processar_entrada_pagina(ctx);
             self.processar_teclas_navegacao(ctx);
         }
-        self.garantir_renderizacao_motor(ctx);
 
         let tela_rect = ctx.screen_rect();
         let breadcrumb_owned: Vec<String> = if self.breadcrumb.is_empty() {
@@ -1677,10 +1766,18 @@ impl TelaEstudio {
 
         let mut geo = geometria_base(
             tela_rect,
-            self.modo_foco_pdf,
+            self.preferencias,
             self.capitulos.len(),
             self.lateral_visivel,
         );
+        self.largura_leitura_atual = geo.leitor.width().max(1.0);
+        if self.preferencias.modo != ModoLeitura::Texto {
+            let largura_folha = self.preferencias.largura_folha(
+                geo.leitor.width(),
+                self.largura_pagina_pontos(),
+            );
+            self.garantir_renderizacao_motor(ctx, largura_folha);
+        }
         geo.chips.resize(self.citacoes.len(), rect_vazio());
         let mut pendente: Option<Pendente> = None;
 
@@ -1844,11 +1941,7 @@ impl TelaEstudio {
             };
             let fonte = tema::fonte_ui(13.0);
             let texto_x = rect.left() + 8.0 + 8.0 + 8.0;
-            let largura_texto_disponivel = if pronto {
-                (rect.right() - 8.0 - texto_x).max(0.0)
-            } else {
-                (rect.right() - 8.0 - 52.0 - texto_x).max(0.0)
-            };
+            let largura_texto_disponivel = (rect.right() - 8.0 - texto_x).max(0.0);
             let texto = truncar_texto(
                 &painter,
                 &capitulo.rotulo,
@@ -1858,30 +1951,16 @@ impl TelaEstudio {
             painter.text(
                 Pos2::new(texto_x, rect.center().y),
                 Align2::LEFT_CENTER,
-                texto,
-                fonte,
+                &texto,
+                fonte.clone(),
                 cor_texto,
             );
-            if !pronto {
-                painter.text(
-                    Pos2::new(rect.right() - 8.0, rect.center().y),
-                    Align2::RIGHT_CENTER,
-                    "Pendente",
-                    tema::fonte_ui(10.0),
-                    TEXTO_DISCRETO,
-                );
-            }
             if ativo {
                 painter.text(
                     Pos2::new(texto_x + 0.35, rect.center().y),
                     Align2::LEFT_CENTER,
-                    truncar_texto(
-                        &painter,
-                        &capitulo.rotulo,
-                        &tema::fonte_ui(13.0),
-                        largura_texto_disponivel,
-                    ),
-                    tema::fonte_ui(13.0),
+                    texto,
+                    fonte,
                     cor_texto,
                 );
             }
@@ -1910,7 +1989,21 @@ impl TelaEstudio {
         if let Some(relatorio) = geo.relatorio {
             self.desenhar_relatorio(ui, &ctx, &painter, relatorio, geo, pendente);
         }
-        self.desenhar_leitor(ui, &ctx, &painter, geo, pendente);
+        if self.preferencias.modo != ModoLeitura::Texto {
+            self.desenhar_leitor(ui, &ctx, &painter, geo, pendente);
+        }
+        let mut modo = self.preferencias.modo;
+        let compacto =
+            geo.controle_modo.width() < leitura::LARGURA_CONTROLE_MODO - 0.5;
+        if leitura::desenhar_controle_modo(
+            ui,
+            geo.controle_modo,
+            &mut modo,
+            ["Relatório", "Híbrido", "PDF"],
+            compacto,
+        ) {
+            *pendente = Some(Pendente::MudarModo(modo));
+        }
     }
 
     fn desenhar_relatorio(
@@ -1924,16 +2017,26 @@ impl TelaEstudio {
     ) {
         let painter = painter_base.with_clip_rect(painter_base.clip_rect().intersect(relatorio));
         painter.rect_filled(relatorio, 0.0, FUNDO_PRINCIPAL);
-        let borda = Rect::from_min_size(
-            Pos2::new(relatorio.right() - 1.0, relatorio.top()),
-            Vec2::new(1.0, relatorio.height()),
-        );
-        painter.rect_filled(borda, 0.0, DIVISORIA);
+        if self.preferencias.modo == ModoLeitura::Hibrido {
+            let borda = Rect::from_min_size(
+                Pos2::new(relatorio.right() - 1.0, relatorio.top()),
+                Vec2::new(1.0, relatorio.height()),
+            );
+            painter.rect_filled(borda, 0.0, DIVISORIA);
+        }
 
-        let content_x = relatorio.left() + PADDING_RELATORIO_X;
-        let content_right = relatorio.right() - PADDING_RELATORIO_X;
+        let largura_coluna = (relatorio.width() - PADDING_RELATORIO_X * 2.0)
+            .min(LARGURA_TEXTO_MAX)
+            .max(120.0);
+        let content_x = relatorio.center().x - largura_coluna / 2.0;
+        let content_right = content_x + largura_coluna;
         let content_width = (content_right - content_x).max(0.0);
-        let y = relatorio.top() + PADDING_RELATORIO_Y;
+        let extra_topo = if self.preferencias.modo == ModoLeitura::Texto {
+            28.0
+        } else {
+            0.0
+        };
+        let y = relatorio.top() + PADDING_RELATORIO_Y + extra_topo;
 
         // Cabeçalho editorial.
         let cor_prioridade = componentes::cor_prioridade(&self.prioridade);
@@ -1981,15 +2084,20 @@ impl TelaEstudio {
 
         let titulo_top = y + 18.0 + 8.0;
         let fonte_titulo = tema::fonte_editorial_para(ctx, 28.0);
-        desenhar_titulo_editorial(
-            &painter,
-            Pos2::new(content_x, titulo_top + 17.0),
-            &self.capitulo,
-            fonte_titulo,
-            TEXTO_PRIMARIO,
-            0.45,
-        );
-        let linha_cabecalho = titulo_top + 34.0 + 16.0;
+        // Folga para o espaçamento entre letras, que a medida da fonte não inclui.
+        let largura_titulo = (content_right - content_x) * 0.96;
+        let linhas_titulo = quebrar_texto(&painter, &self.capitulo, &fonte_titulo, largura_titulo);
+        for (indice, linha) in linhas_titulo.iter().enumerate() {
+            desenhar_titulo_editorial(
+                &painter,
+                Pos2::new(content_x, titulo_top + 17.0 + indice as f32 * 34.0),
+                linha,
+                fonte_titulo.clone(),
+                TEXTO_PRIMARIO,
+                0.45,
+            );
+        }
+        let linha_cabecalho = titulo_top + linhas_titulo.len().max(1) as f32 * 34.0 + 16.0;
         painter.line_segment(
             [
                 Pos2::new(content_x, linha_cabecalho),
@@ -2276,7 +2384,6 @@ impl TelaEstudio {
         } else {
             28.0
         };
-        let mostrar_texto_foco = !compacta;
         let mostrar_rotulo_zoom = !estreita;
         let metade_botao = botao / 2.0;
 
@@ -2397,82 +2504,21 @@ impl TelaEstudio {
         }
         geo.proxima = proxima_rect;
 
-        // Grupo direito: busca, ajustar à largura e Modo foco PDF.
-        let fonte_foco = tema::fonte_ui(12.0);
-        let texto_foco = "Modo foco PDF";
-        let largura_texto_foco = if mostrar_texto_foco {
-            largura_texto(&painter, texto_foco, fonte_foco.clone())
-        } else {
-            0.0
-        };
-        let largura_foco = if mostrar_texto_foco {
-            8.0 + 15.0 + 4.0 + largura_texto_foco + 8.0
-        } else {
-            botao
-        };
-        let foco_rect = Rect::from_min_size(
-            Pos2::new(
-                barra.right() - margem_barra - largura_foco,
-                barra_y - metade_botao,
-            ),
-            Vec2::new(largura_foco, botao),
-        );
-        let resp_foco = ui.interact(foco_rect, Id::new("estudio_modo_foco"), Sense::click());
-        let fundo_foco = if self.modo_foco_pdf {
-            FUNDO_VIEWPORT_PDF
-        } else if resp_foco.hovered() {
-            FUNDO_CHROME
-        } else {
-            FUNDO_PRINCIPAL
-        };
-        painter.rect_filled(foco_rect, RAIO_BOTAO, fundo_foco);
-        painter.rect_stroke(
-            foco_rect,
-            RAIO_BOTAO,
-            Stroke::new(1.0_f32, DIVISORIA),
-            StrokeKind::Inside,
-        );
-        let cor_foco = if resp_foco.hovered() || self.modo_foco_pdf {
-            TEXTO_PRIMARIO
-        } else {
-            TEXTO_SECUNDARIO
-        };
-        let centro_icone_foco = if mostrar_texto_foco {
-            Pos2::new(foco_rect.left() + 8.0 + 7.5, foco_rect.center().y)
-        } else {
-            foco_rect.center()
-        };
-        desenhar_icone_fullscreen(&painter, centro_icone_foco, cor_foco);
-        if mostrar_texto_foco {
-            painter.text(
-                Pos2::new(foco_rect.left() + 8.0 + 15.0 + 4.0, foco_rect.center().y),
-                Align2::LEFT_CENTER,
-                texto_foco,
-                fonte_foco,
-                cor_foco,
-            );
-        }
-        geo.botao_modo_foco = foco_rect;
-        if resp_foco.clicked() {
-            *pendente = Some(Pendente::AlternarFoco);
-        }
-        if resp_foco.has_focus() {
-            desenhar_anel_foco(&painter, foco_rect, RAIO_BOTAO);
-        }
-
+        // Grupo direito: busca e ajustar à largura, antes do controle de modo.
         let ajuste_rect = Rect::from_min_size(
             Pos2::new(
-                foco_rect.left() - espaco_barra - botao,
+                geo.controle_modo.left() - 8.0 - botao,
                 barra_y - metade_botao,
             ),
             Vec2::splat(botao),
         );
         let resp_ajuste =
             ui.interact(ajuste_rect, Id::new("estudio_ajuste_largura"), Sense::click());
-        if self.ajuste_largura || resp_ajuste.hovered() {
+        let ajuste_ativo = matches!(self.preferencias.zoom, Zoom::Largura);
+        if ajuste_ativo || resp_ajuste.hovered() {
             painter.rect_filled(ajuste_rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
         }
-        let cor_ajuste = if self.ajuste_largura || resp_ajuste.hovered() {
+        let cor_ajuste = if ajuste_ativo || resp_ajuste.hovered() {
             TEXTO_PRIMARIO
         } else {
             TEXTO_SECUNDARIO
@@ -2480,7 +2526,7 @@ impl TelaEstudio {
         desenhar_icone_fit_width(&painter, ajuste_rect.center(), cor_ajuste);
         geo.botao_ajuste_largura = ajuste_rect;
         if resp_ajuste.clicked() {
-            *pendente = Some(Pendente::AlternarAjusteLargura);
+            *pendente = Some(Pendente::AjustarLargura);
         }
         if resp_ajuste.has_focus() {
             desenhar_anel_foco(&painter, ajuste_rect, RAIO_BOTAO);
@@ -2512,10 +2558,20 @@ impl TelaEstudio {
         }
 
         // Grupo central: zoom.
-        let rotulo_zoom = format!("{}%", self.zoom_pct);
+        let rotulo_zoom = format!("{}%", self.percentual_zoom_exibido());
         let fonte_zoom = tema::fonte_mono(if estreita { 11.0 } else { 12.0 });
-        let largura_zoom_label = if mostrar_rotulo_zoom {
+        let largura_zoom_label_prev = if mostrar_rotulo_zoom {
             largura_texto(&painter, &rotulo_zoom, fonte_zoom.clone()).max(30.0) + 8.0
+        } else {
+            0.0
+        };
+        let espaco_zoom_disponivel = (busca_rect.left() - espaco_barra)
+            - (proxima_rect.right() + espaco_barra);
+        let mostrar_rotulo_zoom = mostrar_rotulo_zoom
+            && espaco_zoom_disponivel
+                >= botao * 2.0 + espaco_barra + largura_zoom_label_prev;
+        let largura_zoom_label = if mostrar_rotulo_zoom {
+            largura_zoom_label_prev
         } else {
             0.0
         };
@@ -2646,18 +2702,13 @@ impl TelaEstudio {
                 .map(|cache| cache.pagina.modo_fallback)
                 .unwrap_or(false);
         let folha_topo_rel = if fallback { 44.0 } else { 24.0 };
-        let largura_disponivel = (leitor.width() - 48.0).max(120.0);
-        let largura_folha = if self.ajuste_largura {
-            largura_disponivel
-        } else {
-            let base = if self.modo_foco_pdf { 720.0 } else { LARGURA_FOLHA_PDF };
-            base * self.zoom_pct as f32 / 110.0
-        };
-        let escala_folha = if self.ajuste_largura {
-            (largura_folha / LARGURA_FOLHA_PDF).clamp(0.5, 2.5)
-        } else {
-            (self.zoom_pct as f32 / 110.0).max(0.25)
-        };
+        let pontos_pagina = self.largura_pagina_pontos();
+        let largura_folha = self
+            .preferencias
+            .largura_folha(leitor.width(), pontos_pagina);
+        let escala_folha = self
+            .preferencias
+            .escala_texto(largura_folha, pontos_pagina);
 
         let imagem_renderizada = self.render_cache.as_ref().and_then(|cache| {
             if fallback {
@@ -2677,18 +2728,20 @@ impl TelaEstudio {
                 largura_folha * 1.414
             }
         } else if fallback {
-            if let Some(cache) = &self.render_cache {
-                let texto = cache.pagina.texto_pagina.as_deref().unwrap_or("");
-                self.altura_folha_texto_extraido(
-                    &painter_viewport,
-                    ctx,
-                    largura_folha,
-                    escala_folha,
-                    texto,
-                )
-            } else {
-                self.altura_folha_generica(&painter_viewport, ctx, largura_folha, escala_folha)
-            }
+            let altura_pagina = largura_folha * self.altura_pagina_pontos() / pontos_pagina.max(1.0);
+            let texto = self
+                .render_cache
+                .as_ref()
+                .and_then(|cache| cache.pagina.texto_pagina.as_deref())
+                .unwrap_or("");
+            // Texto mais longo que a página estica a folha, para nada ficar cortado.
+            altura_pagina.max(self.altura_folha_texto_extraido(
+                &painter_viewport,
+                ctx,
+                largura_folha,
+                escala_folha,
+                texto,
+            ))
         } else if self.origem_fixture {
             self.altura_folha_fixture(&painter_viewport, ctx, largura_folha, escala_folha)
         } else {
@@ -3991,30 +4044,6 @@ fn desenhar_icone_fit_width(painter: &Painter, centro: Pos2, cor: Color32) {
         ],
         stroke,
     );
-}
-
-fn desenhar_icone_fullscreen(painter: &Painter, centro: Pos2, cor: Color32) {
-    let stroke = Stroke::new(1.3_f32, cor);
-    let l = centro.x - 5.5;
-    let r = centro.x + 5.5;
-    let t = centro.y - 5.5;
-    let b = centro.y + 5.5;
-    let canto = 3.0;
-    for (x, y, dx, dy) in [
-        (l, t, 1.0, 1.0),
-        (r, t, -1.0, 1.0),
-        (l, b, 1.0, -1.0),
-        (r, b, -1.0, -1.0),
-    ] {
-        painter.line_segment(
-            [Pos2::new(x, y), Pos2::new(x + canto * dx, y)],
-            stroke,
-        );
-        painter.line_segment(
-            [Pos2::new(x, y), Pos2::new(x, y + canto * dy)],
-            stroke,
-        );
-    }
 }
 
 fn desenhar_icone_menos(painter: &Painter, centro: Pos2, cor: Color32) {
