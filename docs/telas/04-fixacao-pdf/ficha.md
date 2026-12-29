@@ -28,7 +28,7 @@ Dados da captura: livro `Fundamentals of Software Architecture`, aba `Fixação`
 - Sem chamada de LLM em nuvem nesta versão, o bloco de feedback mostra os pontos-chave do relatório para autoavaliação assistida e link `Aprofundar conceito →` que salta direto para a seção/página correspondente no relatório e no PDF | escopo offline-first do app nativo.
 - Em painel estreito, a barra do PDF encolhe como na tela `03-estudio-pdf`: o controle de modo vira só ícones e, no menor nível, a porcentagem do zoom some | os controles não cabem e ficavam sobrepostos em 960x640.
 - Topo sem os três círculos e sem o ícone de ajustes, que não faziam nada; o caminho começa por `Biblioteca`, e cada parte, o menu e o nome do livro na lateral clicam | pedido do Lucas (spec `fluxo-leitura`).
-- Controle `Perguntas / Híbrido / PDF` no lugar de `Modo foco PDF`, sempre no canto superior direito; em janela com menos de 1200px vira ícones com dica. A página abre na largura do painel (até 1100px) e 100% é o tamanho real | pedido do Lucas (spec `fluxo-leitura`): a página ficava pequena e faltava o foco no texto.
+- Controle `Perguntas / Híbrido / PDF` no lugar de `Modo foco PDF`, sempre no canto superior direito; em janela com menos de 1400px vira ícones com dica. A página abre na largura do painel (até 1100px) e 100% é o tamanho real | pedido do Lucas (spec `fluxo-leitura`): a página ficava pequena e faltava o foco no texto.
 - Capítulo sem relatório fica apagado e não clica, e o contador de páginas vai só até o fim do capítulo | pedido do Lucas (spec `fluxo-leitura`).
 
 ## Comparação

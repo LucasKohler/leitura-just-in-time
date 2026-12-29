@@ -255,3 +255,92 @@ fn sem_relatorio_e_sem_mapa_fica_sem_limite() {
     assert_eq!(paginas.rotulo_contador(61, 200), "61 / 200");
     assert_eq!(paginas.rodape_sincronia(61), None);
 }
+
+#[test]
+fn relatorio_sem_faixa_limita_as_paginas_citadas_e_sem_citacoes_continua_ilimitado() {
+    let md = r#"# Cap. 5 — Sem faixa no cabeçalho
+
+## Ideia central
+
+Texto com citações (p. 20), (p. 5) e uma referência explícita (PDF 50).
+
+## Perguntas de fixação
+
+1. Como aplicar? (p. 30)
+   - resposta: aplicando.
+"#;
+    let relatorio = parse_relatorio(md, Some(14));
+    let paginas = PaginasDisponiveis::calcular(
+        Some(&relatorio),
+        None,
+        5,
+        100,
+        FormatoLivro::Pdf,
+    );
+    assert!(!paginas.ilimitada());
+    assert_eq!(paginas.faixa(), None);
+    assert_eq!(paginas.paginas(), &[19, 34, 44, 50]);
+    assert_eq!(paginas.inicio_capitulo(), 19);
+    assert!(paginas.contem(19));
+    assert!(paginas.contem(34));
+    assert!(paginas.contem(44));
+    assert!(paginas.contem(50));
+    assert!(!paginas.contem(20));
+    assert!(!paginas.contem(80));
+    assert_eq!(paginas.anterior(34), Some(19));
+    assert_eq!(paginas.proxima(34), Some(44));
+    assert_eq!(paginas.normalizar(80, 100), 19);
+    assert_eq!(paginas.normalizar(34, 100), 34);
+    assert_eq!(paginas.rotulo_contador(34, 100), "34 / 100");
+
+    let sem_citacoes = r#"# Cap. 6 — Só texto
+
+## Ideia central
+
+Nenhuma referência de página aqui.
+"#;
+    let relatorio = parse_relatorio(sem_citacoes, Some(14));
+    let paginas = PaginasDisponiveis::calcular(
+        Some(&relatorio),
+        None,
+        6,
+        100,
+        FormatoLivro::Pdf,
+    );
+    assert!(paginas.ilimitada());
+    assert_eq!(paginas.faixa(), None);
+    assert!(paginas.contem(1));
+    assert!(paginas.contem(100));
+    assert_eq!(paginas.rotulo_contador(34, 100), "34 / 100");
+}
+
+#[test]
+fn offset_derivado_do_cabecalho_quando_mapa_nao_tem_offset() {
+    let md = r#"# Cap. 2 — Pensamento arquitetural
+
+> 🔴 **Essencial** · páginas 17–36 (PDF 41–60) · leitura do original: ~45 min
+
+## Ideia central
+
+Texto dentro da faixa e citação impressa fora dela (p. 39).
+"#;
+    let relatorio = parse_relatorio(md, None);
+    let paginas = PaginasDisponiveis::calcular(
+        Some(&relatorio),
+        None,
+        2,
+        422,
+        FormatoLivro::Pdf,
+    );
+    assert_eq!(paginas.offset_pdf(), Some(24));
+    assert_eq!(paginas.faixa(), Some((41, 60)));
+    assert!(!paginas.ilimitada());
+    assert_eq!(paginas.rotulo_contador(41, 422), "17 / 36");
+    assert_eq!(paginas.rotulo_contador(60, 422), "36 / 36");
+    assert_eq!(paginas.pagina_pdf_de_impressa(39), 63);
+    assert_eq!(paginas.rotulo_contador(63, 422), "p. 39");
+    assert!(paginas.contem(63));
+    assert!(paginas.contem(41));
+    assert!(!paginas.contem(61));
+    assert_eq!(paginas.inicio_capitulo(), 41);
+}

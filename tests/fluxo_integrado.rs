@@ -3280,3 +3280,217 @@ fn pergunta_longa_aparece_inteira_e_nao_passa_sob_o_controle_de_modo() {
         }
     }
 }
+
+#[test]
+fn abrir_capitulo_usa_inicio_do_capitulo_do_relatorio_em_vez_do_mapa() {
+    let dir = criar_raiz_com_paginas();
+    let raiz = dir.path();
+    escrever(
+        &raiz.join("relatorios/livro-paginas/00-mapa.md"),
+        r#"# Mapa do livro — Livro Páginas
+
+A página do PDF é a página impressa + 14.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 1 | Base | 3–10 | 🔴 | 01-base.md |
+| 2 | Meio | 13–20 | 🟡 | 02-meio.md |
+| 3 | Fim | 21–30 | ⚪ | — |
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/livro-paginas/01-base.md"),
+        r#"# Capítulo 1 — Base
+
+> 🔴 **Essencial** · páginas 2–10 (PDF 16–24)
+
+## Ideia central
+
+Texto do capítulo (p. 6).
+
+## Perguntas de fixação
+
+1. Pergunta do capítulo? (p. 6)
+   - resposta: resposta.
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/livro-paginas/02-meio.md"),
+        r#"# Capítulo 2 — Meio
+
+> 🟡 **Só relatório** · páginas 12–20 (PDF 26–34)
+
+## Ideia central
+
+Texto do capítulo dois (p. 15).
+"#,
+    );
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+
+    // Clique no Mapa abre capítulo no início do relatório (PDF 16), não no início do mapa (15).
+    assert!(app.abrir_mapa("livro-paginas"));
+    aquecer_app(&mut app, &ctx);
+    let geo = app.mapa.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.linhas[0].center());
+    assert_eq!(app.tela_atual, TelaAtual::Estudio);
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 16);
+
+    // Sidebar do Estúdio também usa o início do capítulo do relatório (PDF 26), não 25.
+    assert!(app.abrir_estudio("livro-paginas", Some(1), None));
+    aquecer_app(&mut app, &ctx);
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.capitulos[1].center());
+    assert_eq!(app.numero_estudio, Some(2));
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 26);
+
+    // Página pedida explicitamente (conceito/citação) continua vencendo.
+    assert!(app.abrir_estudio("livro-paginas", Some(1), Some(20)));
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 20);
+
+    // Sidebar da Fixação também usa o início do capítulo do relatório.
+    assert!(app.abrir_fixacao("livro-paginas", Some(1), None));
+    aquecer_app(&mut app, &ctx);
+    let geo = app.fixacao.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.capitulos[1].center());
+    assert_eq!(app.fixacao.as_ref().unwrap().capitulo_selecionado, Some(2));
+    assert_eq!(app.fixacao.as_ref().unwrap().pdf.pagina_atual, 26);
+}
+
+#[test]
+fn offset_do_cabecalho_resolve_citacao_impressa_sem_offset_no_mapa() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros/livro-offset.pdf"), 80);
+    escrever(
+        &raiz.join("relatorios/livro-offset/objetivo.md"),
+        &objetivo_md(
+            "Livro Offset",
+            "livros/livro-offset.pdf",
+            "Testar offset derivado do cabeçalho",
+        ),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-offset/00-mapa.md"),
+        r#"# Mapa do livro — Livro Offset
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 2 | Pensamento | 17–36 | 🔴 | 02-pensamento.md |
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/livro-offset/02-pensamento.md"),
+        r#"# Cap. 2 — Pensamento
+
+> 🔴 **Essencial** · páginas 17–36 (PDF 41–60)
+
+## Ideia central
+
+A citação impressa aparece na página 39 (p. 39).
+"#,
+    );
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+    assert!(app.abrir_estudio("livro-offset", Some(2), None));
+    aquecer_app(&mut app, &ctx);
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 41);
+    let textos = executar_app(&mut app, &ctx, Vec::new());
+    assert!(textos.contains("17 / 36"), "contador deveria usar o offset derivado: {textos}");
+    let (indice, navegavel, pdf_inicio, chip) = {
+        let estudio = app.estudio.as_ref().unwrap();
+        let indice = estudio
+            .citacoes
+            .iter()
+            .position(|citacao| citacao.rotulo.contains("p. 39"))
+            .expect("citação p. 39");
+        (
+            indice,
+            estudio.citacoes[indice].navegavel,
+            estudio.citacoes[indice].pagina_pdf_inicio,
+            estudio.geometria().chips[indice],
+        )
+    };
+    assert!(
+        navegavel,
+        "citação impressa p. 39 deveria ser navegável com offset derivado"
+    );
+    assert_eq!(pdf_inicio, 63);
+    clicar_app(&mut app, &ctx, chip.center());
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 63);
+    let _ = indice;
+}
+
+#[test]
+fn motor_pdf_reabre_quando_txt_auxiliar_aparece_muda_ou_some() {
+    let dir = criar_raiz_com_paginas();
+    let txt = dir.path().join("livros/livro-paginas.txt");
+    let mut app = AppLeitor::nova(dir.path());
+
+    assert!(app.abrir_estudio("livro-paginas", Some(1), Some(20)));
+    let motor_inicial = app
+        .estudio
+        .as_ref()
+        .unwrap()
+        .motor_compartilhado()
+        .expect("motor inicial");
+
+    // TXT auxiliar aparece.
+    escrever(&txt, "texto auxiliar");
+    assert!(app.abrir_estudio("livro-paginas", Some(1), Some(20)));
+    let motor_com_txt = app
+        .estudio
+        .as_ref()
+        .unwrap()
+        .motor_compartilhado()
+        .expect("motor com TXT");
+    assert!(
+        !Arc::ptr_eq(&motor_inicial, &motor_com_txt),
+        "motor deveria reabrir quando o TXT auxiliar aparece"
+    );
+
+    // TXT auxiliar muda.
+    escrever(&txt, "texto auxiliar alterado e maior");
+    assert!(app.abrir_estudio("livro-paginas", Some(1), Some(20)));
+    let motor_txt_alterado = app
+        .estudio
+        .as_ref()
+        .unwrap()
+        .motor_compartilhado()
+        .expect("motor com TXT alterado");
+    assert!(
+        !Arc::ptr_eq(&motor_com_txt, &motor_txt_alterado),
+        "motor deveria reabrir quando o TXT auxiliar muda"
+    );
+
+    // TXT auxiliar desaparece.
+    fs::remove_file(&txt).expect("remover TXT auxiliar");
+    assert!(app.abrir_estudio("livro-paginas", Some(1), Some(20)));
+    let motor_sem_txt = app
+        .estudio
+        .as_ref()
+        .unwrap()
+        .motor_compartilhado()
+        .expect("motor sem TXT");
+    assert!(
+        !Arc::ptr_eq(&motor_txt_alterado, &motor_sem_txt),
+        "motor deveria reabrir quando o TXT auxiliar desaparece"
+    );
+
+    // Ausência estável continua reutilizando o motor.
+    assert!(app.abrir_estudio("livro-paginas", Some(1), Some(20)));
+    let motor_estavel = app
+        .estudio
+        .as_ref()
+        .unwrap()
+        .motor_compartilhado()
+        .expect("motor estável");
+    assert!(Arc::ptr_eq(&motor_sem_txt, &motor_estavel));
+}
+

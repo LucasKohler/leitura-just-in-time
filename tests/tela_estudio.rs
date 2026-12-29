@@ -6,7 +6,7 @@ use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use leitura_just_in_time::captura;
 use leitura_just_in_time::parsers::relatorio::parse_relatorio;
 use leitura_just_in_time::pdf::{OcorrenciaBusca, MotorPdf, PaginaRenderizada};
-use leitura_just_in_time::ui::leitura::{ModoLeitura, Zoom};
+use leitura_just_in_time::ui::leitura::{self, ModoLeitura, Zoom};
 use leitura_just_in_time::ui::tema;
 use leitura_just_in_time::ui::telas::estudio::{
     self, AbaEstudio, AcaoEstudio, TelaEstudio,
@@ -1260,4 +1260,284 @@ fn controle_de_modo_tem_foco_de_teclado_e_ativa_com_espaco() {
     let _ = executar(&mut tela, &ctx, vec![tecla(Key::Tab, Modifiers::default())]);
     let _ = executar(&mut tela, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
     assert_eq!(tela.preferencias.modo, ModoLeitura::Pdf);
+}
+
+#[test]
+fn barra_do_leitor_sem_sobreposicao_e_contida_nas_larguras_com_contador_longo() {
+    for (largura, esperado) in [
+        (
+            leitura::LIMITE_CONTROLE_MODO_COMPACTO - 1.0,
+            leitura::LARGURA_CONTROLE_MODO_COMPACTO,
+        ),
+        (
+            leitura::LIMITE_CONTROLE_MODO_COMPACTO,
+            leitura::LARGURA_CONTROLE_MODO,
+        ),
+    ] {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        let mut tela = TelaEstudio::da_fixture();
+        let _ = aquecer_em(&mut tela, &ctx, largura, 800.0);
+        assert_eq!(
+            tela.geometria().controle_modo.width(),
+            esperado,
+            "controle de modo deveria mudar de compacto para completo no limite compartilhado em {largura}px"
+        );
+    }
+
+    for modo in [ModoLeitura::Hibrido, ModoLeitura::Pdf] {
+        for lateral in [true, false] {
+            for largura in (960..=1920).step_by(20) {
+                let ctx = egui::Context::default();
+                ctx.set_pixels_per_point(1.0);
+                let mut tela = TelaEstudio::da_fixture();
+                tela.preferencias.modo = modo;
+                tela.lateral_visivel = lateral;
+                tela.total_paginas = 1360;
+                tela.pagina_atual = 117;
+                let _ = aquecer_em(&mut tela, &ctx, largura as f32, 800.0);
+                let geo = tela.geometria();
+                let barra = geo.barra_leitor;
+                let rects = [
+                    ("anterior", geo.anterior),
+                    ("rotulo", geo.rotulo_pagina),
+                    ("proxima", geo.proxima),
+                    ("zoom menos", geo.zoom_menos),
+                    ("zoom mais", geo.zoom_mais),
+                    ("buscar", geo.botao_busca_pdf),
+                    ("ajustar", geo.botao_ajuste_largura),
+                    ("modo", geo.controle_modo),
+                ];
+                for (nome, rect) in rects {
+                    assert!(
+                        rect.min.x >= barra.min.x - 0.01
+                            && rect.max.x <= barra.max.x + 0.01
+                            && rect.min.y >= barra.min.y - 0.01
+                            && rect.max.y <= barra.max.y + 0.01,
+                        "{nome} fora da barra em modo={modo:?} lateral={lateral} largura={largura}: rect={rect:?} barra={barra:?}"
+                    );
+                }
+                for i in 0..rects.len() {
+                    for j in (i + 1)..rects.len() {
+                        let (nome_a, a) = rects[i];
+                        let (nome_b, b) = rects[j];
+                        let intersecao = a.intersect(b);
+                        assert!(
+                            intersecao.width() <= 0.01 || intersecao.height() <= 0.01,
+                            "{nome_a} e {nome_b} se sobrepõem em modo={modo:?} lateral={lateral} largura={largura}: a={a:?} b={b:?} intersecao={intersecao:?} barra={barra:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct MotorPaginaEstreita;
+
+impl MotorPdf for MotorPaginaEstreita {
+    fn total_paginas(&self) -> usize {
+        20
+    }
+
+    fn modo_fallback(&self) -> bool {
+        true
+    }
+
+    fn tamanho_pagina_pontos(&self, _pagina_1based: usize) -> (f32, f32) {
+        (150.0, 212.0)
+    }
+
+    fn renderizar_pagina(
+        &self,
+        _pagina_1based: usize,
+        _escala: f32,
+        _termo_destaque: Option<&str>,
+    ) -> Result<PaginaRenderizada, String> {
+        Ok(PaginaRenderizada {
+            largura: 1,
+            altura: 1,
+            rgba: vec![255, 255, 255, 255],
+            texto_pagina: Some("x".to_string()),
+            modo_fallback: true,
+            destaques: Vec::new(),
+        })
+    }
+
+    fn buscar_texto(&self, _consulta: &str) -> Vec<OcorrenciaBusca> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn zoom_menos_nao_amplia_ajuste_abaixo_de_50_e_mais_nao_reduz_acima_de_300() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEstudio::da_fixture();
+    let _ = aquecer_em(&mut tela, &ctx, 900.0, 700.0);
+    assert!(
+        tela.percentual_zoom_exibido() < 50,
+        "leitor estreito deveria ajustar abaixo de 50%: {}",
+        tela.percentual_zoom_exibido()
+    );
+    let largura_antes = tela.geometria().folha.expect("folha visível").width();
+    let geo = tela.geometria();
+    clicar_em(
+        &mut tela,
+        &ctx,
+        geo.zoom_menos.center(),
+        900.0,
+        700.0,
+        0.1,
+    );
+    assert_eq!(
+        tela.preferencias.zoom,
+        Zoom::Largura,
+        "menos com ajuste abaixo de 50% não deveria virar 50% (ampliar)"
+    );
+    let _ = executar_em(&mut tela, &ctx, Vec::new(), 900.0, 700.0, 0.2);
+    assert!(
+        tela.geometria().folha.expect("folha visível").width() <= largura_antes + 0.5,
+        "menos não deveria aumentar a folha: {} -> {}",
+        largura_antes,
+        tela.geometria().folha.expect("folha visível").width()
+    );
+
+    let geo = tela.geometria();
+    clicar_em(
+        &mut tela,
+        &ctx,
+        geo.zoom_mais.center(),
+        900.0,
+        700.0,
+        0.3,
+    );
+    assert_eq!(
+        tela.preferencias.zoom,
+        Zoom::Pct(50),
+        "mais abaixo de 50% deveria ir para o próximo múltiplo mínimo de 10, 50%"
+    );
+
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEstudio::da_fixture()
+        .com_motor(Box::new(MotorPaginaEstreita));
+    tela.preferencias.modo = ModoLeitura::Pdf;
+    let _ = aquecer_em(&mut tela, &ctx, 1440.0, 900.0);
+    assert!(
+        tela.percentual_zoom_exibido() > 300,
+        "página pequena em PDF deveria ajustar acima de 300%: {}",
+        tela.percentual_zoom_exibido()
+    );
+    let largura_antes = tela.geometria().folha.expect("folha visível").width();
+    let geo = tela.geometria();
+    clicar_em(
+        &mut tela,
+        &ctx,
+        geo.zoom_mais.center(),
+        1440.0,
+        900.0,
+        0.1,
+    );
+    assert_eq!(
+        tela.preferencias.zoom,
+        Zoom::Largura,
+        "mais acima de 300% não deveria reduzir o zoom para 300%"
+    );
+    let _ = executar_em(&mut tela, &ctx, Vec::new(), 1440.0, 900.0, 0.2);
+    assert!(
+        tela.geometria().folha.expect("folha visível").width() >= largura_antes - 0.5,
+        "mais não deveria encolher a folha acima de 300%: {} -> {}",
+        largura_antes,
+        tela.geometria().folha.expect("folha visível").width()
+    );
+}
+
+#[test]
+fn trocar_modo_zoom_e_ajustar_largura_preservam_numero_editado_no_contador() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEstudio::da_fixture();
+    let _ = aquecer(&mut tela, &ctx);
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.rotulo_pagina.center());
+    let _ = executar(&mut tela, &ctx, vec![Event::Text("12".to_string())]);
+    assert_eq!(tela.pagina_editando.as_deref(), Some("12"));
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.zoom_mais.center());
+    assert_eq!(
+        tela.pagina_editando.as_deref(),
+        Some("12"),
+        "mudar o zoom não deveria apagar o número em edição no contador"
+    );
+    assert!(tela.foco_pagina, "foco do contador deveria continuar ativo");
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.segmentos_modo[2].center());
+    assert_eq!(tela.preferencias.modo, ModoLeitura::Pdf);
+    assert_eq!(
+        tela.pagina_editando.as_deref(),
+        Some("12"),
+        "trocar o modo não deveria apagar o número em edição no contador"
+    );
+    assert!(tela.foco_pagina, "foco do contador deveria continuar ativo");
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.botao_ajuste_largura.center());
+    assert_eq!(
+        tela.pagina_editando.as_deref(),
+        Some("12"),
+        "ajustar à largura não deveria apagar o número em edição no contador"
+    );
+    assert!(tela.foco_pagina, "foco do contador deveria continuar ativo");
+}
+
+#[test]
+fn rolagem_do_leitor_sobrevive_ao_modo_texto_em_que_fica_oculto() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEstudio::da_fixture();
+    tela.preferencias.zoom = Zoom::Pct(300);
+    let _ = aquecer(&mut tela, &ctx);
+    let folha_inicial = tela.geometria().folha.expect("folha visível");
+    let _ = executar_com_tempo(
+        &mut tela,
+        &ctx,
+        vec![
+            Event::PointerMoved(Pos2::new(1100.0, 450.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(-900.0, -1400.0),
+                modifiers: Modifiers::default(),
+            },
+        ],
+        0.1,
+    );
+    for passo in 2..=10 {
+        let _ = executar_com_tempo(&mut tela, &ctx, Vec::new(), 0.1 * passo as f64);
+    }
+    let folha_rolada = tela.geometria().folha.expect("folha rolada");
+    assert!(
+        folha_rolada.top() < folha_inicial.top() - 20.0,
+        "leitor deveria rolar antes de ocultar: inicial={folha_inicial:?} rolada={folha_rolada:?} zoom={:?} pct={}",
+        tela.preferencias.zoom,
+        tela.percentual_zoom_exibido()
+    );
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.segmentos_modo[0].center());
+    assert_eq!(tela.preferencias.modo, ModoLeitura::Texto);
+    let _ = executar_com_tempo(&mut tela, &ctx, Vec::new(), 1.0);
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.segmentos_modo[1].center());
+    assert_eq!(tela.preferencias.modo, ModoLeitura::Hibrido);
+    let _ = executar_com_tempo(&mut tela, &ctx, Vec::new(), 1.2);
+    let folha_restaurada = tela.geometria().folha.expect("folha restaurada");
+    assert!(
+        (folha_restaurada.top() - folha_rolada.top()).abs() <= 2.0,
+        "rolagem do PDF oculto não deveria mudar no modo Texto: {} -> {}",
+        folha_rolada.top(),
+        folha_restaurada.top()
+    );
 }

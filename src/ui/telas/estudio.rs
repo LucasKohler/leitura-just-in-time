@@ -553,7 +553,7 @@ fn geometria_base(
         )
     };
 
-    let compacto = tela.width() < 1200.0;
+    let compacto = tela.width() < leitura::LIMITE_CONTROLE_MODO_COMPACTO;
     let controle_modo = leitura::rect_controle(tela, ALTURA_CHROME, compacto);
     let segmentos_modo = leitura::segmentos_controle(controle_modo);
     let folha_largura = preferencias.largura_folha(leitor.width(), 595.0);

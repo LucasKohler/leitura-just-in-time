@@ -30,7 +30,7 @@ Dados da captura: livro `Fundamentals of Software Architecture`, aba `Leitura` a
 - Páginas reais de PDFs externos são renderizadas como bitmap fiel do documento original (via PDFium); quando há trecho textual localizado, aplica-se destaque sobre o trecho, e quando a referência é apenas de página, exibe-se marcador discreto de página sincronizada no topo da folha | natureza de documentos PDF reais.
 - Na fixture estática de captura visual, mantêm-se os rótulos literais do protótipo (`p. 52–55` e `Folha PDF 61`) para comparação fiel com `screen.png`; nos testes comportamentais da spec, valida-se o cálculo aritmético exato `pagina_impressa + offset` (`47 + 14 = 61`, `52 + 14 = 66`) | coerência entre gate visual e cálculo real de deslocamento.
 - Topo sem os três círculos e sem o ícone de ajustes, que não faziam nada; o caminho começa por `Biblioteca`, e cada parte, o menu e o nome do livro na lateral clicam | pedido do Lucas (spec `fluxo-leitura`).
-- Controle `Relatório / Híbrido / PDF` no lugar de `Modo foco PDF`, sempre no canto superior direito; em janela com menos de 1200px vira ícones com dica. A página abre na largura do painel (até 1100px) e 100% é o tamanho real | pedido do Lucas (spec `fluxo-leitura`): a página ficava pequena e faltava o foco no texto.
+- Controle `Relatório / Híbrido / PDF` no lugar de `Modo foco PDF`, sempre no canto superior direito; em janela com menos de 1400px vira ícones com dica. A página abre na largura do painel (até 1100px) e 100% é o tamanho real | pedido do Lucas (spec `fluxo-leitura`): a página ficava pequena e faltava o foco no texto.
 - Capítulo sem relatório fica apagado e não clica, e o contador de páginas vai só até o fim do capítulo | pedido do Lucas (spec `fluxo-leitura`).
 
 ## Comparação

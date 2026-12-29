@@ -43,16 +43,15 @@ impl PaginasDisponiveis {
         formato: FormatoLivro,
     ) -> Self {
         let total = total_paginas.min(u32::MAX as usize) as u32;
+        let offset = mapa
+            .and_then(|m| m.offset_pdf)
+            .or_else(|| relatorio.and_then(|r| r.offset_pdf))
+            .or_else(|| relatorio.and_then(derivar_offset_do_cabecalho));
         if matches!(formato, FormatoLivro::Epub) || total == 0 {
             let mut disponiveis = Self::sem_limite(total_paginas);
-            disponiveis.offset_pdf =
-                relatorio.and_then(|r| r.offset_pdf).or_else(|| mapa.and_then(|m| m.offset_pdf));
+            disponiveis.offset_pdf = offset;
             return disponiveis;
         }
-
-        let offset = relatorio
-            .and_then(|r| r.offset_pdf)
-            .or_else(|| mapa.and_then(|m| m.offset_pdf));
 
         let faixa_cabecalho = relatorio.and_then(|r| faixa_do_cabecalho(r, offset));
         let faixa_mapa = mapa.and_then(|m| faixa_do_mapa(m, numero_capitulo, offset));
@@ -60,11 +59,34 @@ impl PaginasDisponiveis {
             .and_then(|(inicio, fim)| validar_faixa(inicio, fim, total))
             .or_else(|| faixa_mapa.and_then(|(inicio, fim)| validar_faixa(inicio, fim, total)));
 
+        let mut citadas = BTreeSet::new();
+        if let Some(relatorio) = relatorio {
+            for bloco in &relatorio.blocos {
+                for citacao in citacoes_do_bloco(bloco) {
+                    adicionar_citacao(&mut citadas, citacao, offset, total);
+                }
+            }
+            for pergunta in &relatorio.perguntas {
+                if let Some(citacao) = pergunta.citacao.as_ref() {
+                    adicionar_citacao(&mut citadas, citacao, offset, total);
+                }
+            }
+        }
+
         let Some(faixa) = faixa else {
-            let mut disponiveis = Self::sem_limite(total_paginas);
-            disponiveis.offset_pdf = offset;
-            disponiveis.faixa = faixa_cabecalho.or(faixa_mapa);
-            return disponiveis;
+            if citadas.is_empty() {
+                let mut disponiveis = Self::sem_limite(total_paginas);
+                disponiveis.offset_pdf = offset;
+                disponiveis.faixa = faixa_cabecalho.or(faixa_mapa);
+                return disponiveis;
+            }
+            return Self {
+                paginas: citadas.into_iter().collect(),
+                ilimitada: false,
+                faixa: None,
+                offset_pdf: offset,
+                total_paginas: total,
+            };
         };
 
         let mut paginas = BTreeSet::new();
@@ -73,19 +95,7 @@ impl PaginasDisponiveis {
                 paginas.insert(pagina);
             }
         }
-
-        if let Some(relatorio) = relatorio {
-            for bloco in &relatorio.blocos {
-                for citacao in citacoes_do_bloco(bloco) {
-                    adicionar_citacao(&mut paginas, citacao, total);
-                }
-            }
-            for pergunta in &relatorio.perguntas {
-                if let Some(citacao) = pergunta.citacao.as_ref() {
-                    adicionar_citacao(&mut paginas, citacao, total);
-                }
-            }
-        }
+        paginas.extend(citadas);
 
         Self {
             paginas: paginas.into_iter().collect(),
@@ -202,7 +212,7 @@ impl PaginasDisponiveis {
     }
 
     pub fn pagina_pdf_de_impressa(&self, impressa: u32) -> u32 {
-        if self.ilimitada || self.faixa.is_none() {
+        if self.ilimitada {
             return impressa;
         }
         match self.offset_pdf {
@@ -223,11 +233,31 @@ fn citacoes_do_bloco(bloco: &BlocoRelatorio) -> &[crate::modelos::CitacaoPagina]
     }
 }
 
-fn adicionar_citacao(paginas: &mut BTreeSet<u32>, citacao: &crate::modelos::CitacaoPagina, total: u32) {
-    let Some(inicio) = citacao.pagina_pdf_inicio else {
-        return;
+fn adicionar_citacao(
+    paginas: &mut BTreeSet<u32>,
+    citacao: &crate::modelos::CitacaoPagina,
+    offset: Option<i32>,
+    total: u32,
+) {
+    let (inicio, fim) = match citacao.pagina_pdf_inicio.filter(|pagina| *pagina > 0) {
+        Some(inicio) => (inicio, citacao.pagina_pdf_fim.unwrap_or(inicio)),
+        None => {
+            let Some(impressa) = citacao.pagina_impressa_inicio.filter(|pagina| *pagina > 0) else {
+                return;
+            };
+            let fim_impresso = citacao.pagina_impressa_fim.unwrap_or(impressa);
+            let Some(offset) = offset else {
+                return;
+            };
+            let Some(inicio) = converter_impressa(impressa, Some(offset)) else {
+                return;
+            };
+            let Some(fim) = converter_impressa(fim_impresso, Some(offset)) else {
+                return;
+            };
+            (inicio, fim)
+        }
     };
-    let fim = citacao.pagina_pdf_fim.unwrap_or(inicio);
     if inicio == 0 || fim == 0 || inicio > fim {
         return;
     }
@@ -270,6 +300,55 @@ fn faixa_do_cabecalho(relatorio: &RelatorioCapitulo, offset: Option<i32>) -> Opt
         _ => None,
     })?;
     parse_faixa_cabecalho_texto(primeiro, offset)
+}
+
+pub fn derivar_offset_do_cabecalho(relatorio: &RelatorioCapitulo) -> Option<i32> {
+    let primeiro = relatorio.blocos.iter().find_map(|bloco| match bloco {
+        BlocoRelatorio::Citacao { texto, .. } => Some(texto.as_str()),
+        _ => None,
+    })?;
+    derivar_offset_do_texto_cabecalho(primeiro)
+}
+
+fn derivar_offset_do_texto_cabecalho(texto: &str) -> Option<i32> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)p(?:á|a)ginas\s+(\d+)(?:\s*[-–—−]\s*(\d+))?(?:\s*\(([^)]*?PDF\s+\d+(?:\s*[-–—−]\s*\d+)?)[^)]*\))?",
+        )
+        .expect("regex offset do cabeçalho")
+    });
+    let c = re.captures(texto)?;
+    let contexto_pdf = c.get(3)?.as_str();
+    let inicio_impresso = c[1].parse::<u32>().ok()?;
+    let fim_impresso = c
+        .get(2)
+        .and_then(|m| m.as_str().parse::<u32>().ok())
+        .unwrap_or(inicio_impresso);
+    if inicio_impresso == 0 || fim_impresso < inicio_impresso {
+        return None;
+    }
+    static RE_PDF: OnceLock<Regex> = OnceLock::new();
+    let re_pdf = RE_PDF.get_or_init(|| {
+        Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
+            .expect("regex PDF do cabeçalho")
+    });
+    let pdf = re_pdf.captures(contexto_pdf)?;
+    let inicio_pdf = pdf[1].parse::<u32>().ok()?;
+    let fim_pdf = pdf
+        .get(2)
+        .and_then(|m| m.as_str().parse::<u32>().ok())
+        .unwrap_or(inicio_pdf);
+    if inicio_pdf == 0 || fim_pdf < inicio_pdf {
+        return None;
+    }
+    let extensao_impressa = fim_impresso - inicio_impresso;
+    let extensao_pdf = fim_pdf - inicio_pdf;
+    if extensao_impressa != extensao_pdf {
+        return None;
+    }
+    let offset = inicio_pdf as i64 - inicio_impresso as i64;
+    i32::try_from(offset).ok()
 }
 
 fn parse_faixa_cabecalho_texto(texto: &str, offset: Option<i32>) -> Option<(u32, u32)> {

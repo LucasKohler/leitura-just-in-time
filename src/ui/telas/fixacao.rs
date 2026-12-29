@@ -1212,11 +1212,15 @@ impl TelaFixacao {
                         }
                     }
                 }
-                self.scroll_perguntas = self
-                    .scroll_perguntas
-                    .clamp(0.0, geo.scroll_perguntas_max);
-                self.scroll_pdf = self.scroll_pdf.clamp(0.0, geo.scroll_pdf_max);
-                self.scroll_pdf_x = self.scroll_pdf_x.clamp(0.0, geo.scroll_pdf_x_max);
+                if self.preferencias.modo != ModoLeitura::Pdf {
+                    self.scroll_perguntas = self
+                        .scroll_perguntas
+                        .clamp(0.0, geo.scroll_perguntas_max);
+                }
+                if self.preferencias.modo != ModoLeitura::Texto {
+                    self.scroll_pdf = self.scroll_pdf.clamp(0.0, geo.scroll_pdf_max);
+                    self.scroll_pdf_x = self.scroll_pdf_x.clamp(0.0, geo.scroll_pdf_x_max);
+                }
                 self.ultima_geometria = geo.clone();
                 self.desenhar_principal(ui, ctx, &geo);
             });
@@ -1811,7 +1815,7 @@ impl TelaFixacao {
             .percentual_exibido(viewport_pdf.width(), pontos_largura);
         let zoom_label = format!("{}%", zoom_exibido);
         let largura_zoom_texto = largura_texto(painter, &zoom_label, fonte_mono);
-        let compacto_controle = tela.width() < 1200.0;
+        let compacto_controle = tela.width() < leitura::LIMITE_CONTROLE_MODO_COMPACTO;
         let controle_modo = leitura::rect_controle(tela, tema::ALTURA_CHROME, compacto_controle);
         let segmentos_modo = leitura::segmentos_controle(controle_modo);
         let largura_controle = controle_modo.width();
@@ -2292,8 +2296,6 @@ impl TelaFixacao {
                 false,
             );
             self.erro_pdf = None;
-            self.foco_pagina_pdf = false;
-            self.pdf.pagina_editando = None;
             mudou = true;
         }
         let resp_zoom_mais = ui.interact(
@@ -2309,8 +2311,6 @@ impl TelaFixacao {
                 true,
             );
             self.erro_pdf = None;
-            self.foco_pagina_pdf = false;
-            self.pdf.pagina_editando = None;
             mudou = true;
         }
         let resp_buscar = ui.interact(
@@ -2363,16 +2363,12 @@ impl TelaFixacao {
         if resp_ajustar.clicked() {
             self.preferencias.zoom = Zoom::Largura;
             self.erro_pdf = None;
-            self.foco_pagina_pdf = false;
-            self.pdf.pagina_editando = None;
             mudou = true;
         }
         let mut modo = self.preferencias.modo;
         if leitura::interagir_controle_modo(ui, geo.controle_modo, &mut modo, ROTULOS_MODO) {
             self.preferencias.modo = modo;
             self.foco_busca_pdf = false;
-            self.foco_pagina_pdf = false;
-            self.pdf.pagina_editando = None;
             self.erro_pdf = None;
             mudou = true;
         }
@@ -3683,6 +3679,7 @@ impl TelaFixacao {
                 match self.pendente_resize {
                     Some((pendente, inicio)) if pendente == chave => {
                         if agora - inicio < leitura::ATRASO_RENDER_MS as f64 / 1000.0 {
+                            self.pintar_pdf_renderizado(painter, folha);
                             ctx.request_repaint_after(Duration::from_millis(
                                 leitura::ATRASO_RENDER_MS,
                             ));
@@ -3691,6 +3688,7 @@ impl TelaFixacao {
                     }
                     _ => {
                         self.pendente_resize = Some((chave, agora));
+                        self.pintar_pdf_renderizado(painter, folha);
                         ctx.request_repaint_after(Duration::from_millis(
                             leitura::ATRASO_RENDER_MS,
                         ));
@@ -3744,6 +3742,10 @@ impl TelaFixacao {
             }
             self.chave_textura = Some(chave);
         }
+        self.pintar_pdf_renderizado(painter, folha);
+    }
+
+    fn pintar_pdf_renderizado(&self, painter: &Painter, folha: Rect) {
         let sincronizada_sem_coordenadas = self.pdf.mostrar_destaque
             && self.pdf.pagina_destaque_pdf == Some(self.pdf.pagina_atual)
             && self.destaques_pdf.is_empty();

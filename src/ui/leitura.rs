@@ -17,6 +17,7 @@ pub const LARGURA_CONTROLE_MODO_COMPACTO: f32 = 72.0;
 pub const PX_POR_PONTO_100: f32 = 96.0 / 72.0;
 pub const LIMITE_LADO_IMAGEM: f32 = 8000.0;
 pub const ATRASO_RENDER_MS: u64 = 150;
+pub const LIMITE_CONTROLE_MODO_COMPACTO: f32 = 1400.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModoLeitura {
@@ -87,12 +88,19 @@ impl PreferenciasLeitura {
 
     pub fn passo_zoom(&self, largura_painel: f32, largura_pagina_pt: f32, ampliar: bool) -> Zoom {
         let atual = self.percentual_exibido(largura_painel, largura_pagina_pt);
-        let proximo = if ampliar {
-            (((atual / 10) + 1) * 10).clamp(50, 300)
+        if ampliar {
+            if atual >= 300 {
+                return self.zoom;
+            }
+            let proximo = (((atual / 10) + 1) * 10).clamp(50, 300);
+            Zoom::Pct(proximo)
         } else {
-            ((atual.saturating_sub(1) / 10) * 10).clamp(50, 300)
-        };
-        Zoom::Pct(proximo)
+            if atual <= 50 {
+                return self.zoom;
+            }
+            let proximo = ((atual.saturating_sub(1) / 10) * 10).clamp(50, 300);
+            Zoom::Pct(proximo)
+        }
     }
 
     /// Escala do texto no fallback/EPUB: 1,0 equivale a 100% (96 px por polegada).
