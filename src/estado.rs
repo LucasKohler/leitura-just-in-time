@@ -117,6 +117,31 @@ pub fn registrar_resposta(
     Ok(())
 }
 
+/// Guarda o texto ainda não verificado, sem mudar as outras marcas da resposta.
+pub fn guardar_rascunho(
+    estado: &mut EstadoLocal,
+    livro_slug: &str,
+    capitulo_id: &str,
+    enunciado: &str,
+    texto: &str,
+) {
+    let chave = chave_resposta(livro_slug, capitulo_id, enunciado);
+    match estado.respostas.get_mut(&chave) {
+        Some(salva) if !salva.verificada => salva.texto_usuario = texto.to_string(),
+        Some(_) => {}
+        None if texto.is_empty() => {}
+        None => {
+            estado.respostas.insert(
+                chave,
+                RespostaSalva {
+                    texto_usuario: texto.to_string(),
+                    ..RespostaSalva::default()
+                },
+            );
+        }
+    }
+}
+
 pub fn revelar_gabarito(
     estado: &mut EstadoLocal,
     livro_slug: &str,

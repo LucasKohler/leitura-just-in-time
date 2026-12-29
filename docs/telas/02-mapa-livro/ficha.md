@@ -27,8 +27,12 @@ Dados da captura: livro `Fundamentals of Software Architecture (2ª ed.)`, autor
 
 ## Diferenças aceitas
 - Controles de janela nativos do Windows no modo janela normal | adaptação de sistema operacional.
+- Topo sem os três círculos e sem o ícone de ajustes, que não faziam nada; o caminho começa por `Biblioteca`, e cada parte, o menu e o nome do livro na lateral clicam | pedido do Lucas (spec `fluxo-leitura`).
+- Capítulo sem relatório fica apagado, sem a seta e sem clique; conceito que só leva a página sem relatório também | pedido do Lucas (spec `fluxo-leitura`).
 
 ## Comparação
+2026-12-28 | claude | pendentes sem clique e seletor do livro centralizado; app.png refeito em 1440x900 e telas conferidas com os livros reais em 960x640, 1440x900 e 1918x1064
+2026-12-28 | claude | topo refeito pela spec `fluxo-leitura`; app.png refeito em 1440x900 e telas conferidas com os livros reais em 960x640 e 1918x1064
 2026-12-28 | agy (gemini-4-neon, medium) | abertas: alta 0, média 0, baixa 4 (revalidado após R1 em 6c15b78; app.png bit-a-bit idêntico)
 - baixa | peso Regular das fontes locais (Newsreader/Inter da base 2.3) versus semibold/medium sintético do protótipo.
 - baixa | aproximação vetorial dos ícones Material Symbols (`unfold_more`, `quiz`, `arrow_forward`).

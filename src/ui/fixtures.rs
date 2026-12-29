@@ -122,7 +122,7 @@ pub const RETOMAR_LEITURA: RetomarLeitura = RetomarLeitura {
     acao: "Abrir leitor",
 };
 
-const BREADCRUMB_BIBLIOTECA: &[&str] = &["Leitura Just-in-Time", "Biblioteca"];
+const BREADCRUMB_BIBLIOTECA: &[&str] = &["Biblioteca"];
 
 pub static BIBLIOTECA: BibliotecaFixture = BibliotecaFixture {
     breadcrumb: BREADCRUMB_BIBLIOTECA,
@@ -193,7 +193,6 @@ pub struct MapaFixture {
 const BREADCRUMB_MAPA: &[&str] = &[
     "Biblioteca",
     "Fundamentals of Software Architecture",
-    "Mapa do livro",
 ];
 
 const CAPITULOS_MAPA: [CapituloMapaFixture; 8] = [
@@ -394,9 +393,6 @@ pub struct PdfLeitorFixture {
     pub pagina_atual: u32,
     pub total_paginas: u32,
     pub pagina_label: &'static str,
-    pub zoom_pct: u16,
-    pub zoom_label: &'static str,
-    pub modo_foco_label: &'static str,
     pub folha_rodape: &'static str,
     pub cabecalho_pagina: &'static str,
     pub destaque_titulo: &'static str,
@@ -421,6 +417,7 @@ pub struct EstudioPdfFixture {
 }
 
 const BREADCRUMB_ESTUDIO: &[&str] = &[
+    "Biblioteca",
     "Fundamentals of Software Architecture",
     "Cap. 4 — Características Arquiteturais",
 ];
@@ -489,9 +486,6 @@ const PDF_ESTUDIO: PdfLeitorFixture = PdfLeitorFixture {
     pagina_atual: 61,
     total_paginas: 422,
     pagina_label: "61 / 422",
-    zoom_pct: 110,
-    zoom_label: "110%",
-    modo_foco_label: "Modo foco PDF",
     folha_rodape: "Folha PDF 61",
     cabecalho_pagina: "Chapter 4 — Architectural Characteristics Defined",
     destaque_titulo: "Citação sincronizada [p. 52–55]",
@@ -556,8 +550,10 @@ pub struct FixacaoFixture {
 }
 
 const BREADCRUMB_FIXACAO: &[&str] = &[
+    "Biblioteca",
     "Fundamentals of Software Architecture",
-    "Cap. 4 — Fixação",
+    "Cap. 4 — Características Arquiteturais",
+    "Fixação",
 ];
 
 const ACOES_PERGUNTA_ATIVA: &[&str] = &["Revelar gabarito", "Verificar resposta"];
@@ -618,9 +614,6 @@ const PDF_FIXACAO: PdfLeitorFixture = PdfLeitorFixture {
     pagina_atual: 65,
     total_paginas: 422,
     pagina_label: "65 / 422",
-    zoom_pct: 110,
-    zoom_label: "110%",
-    modo_foco_label: "Modo foco PDF",
     folha_rodape: "Folha PDF 65",
     cabecalho_pagina: "Chapter 4 — Architectural Characteristics Defined",
     destaque_titulo: "Referência da Pergunta 2 [p. 51]",

@@ -6,7 +6,7 @@ use leitura_just_in_time::pdf::epub::LeitorEpub;
 use leitura_just_in_time::pdf::fallback::FallbackTextoMotor;
 use leitura_just_in_time::pdf::pdfium::candidatos_biblioteca_pdfium;
 use leitura_just_in_time::pdf::{
-    abrir_pdf, clamp_escala, clamp_pagina, MotorPdf,
+    abrir_pdf_com_candidatos, clamp_escala, clamp_pagina, MotorPdf,
 };
 use lopdf::{dictionary, Document, Object};
 use tempfile::TempDir;
@@ -121,11 +121,6 @@ fn criar_epub_minimo(caminho: &Path) {
     criar_epub_com_arquivos(caminho, &arquivos);
 }
 
-fn forcar_ambiente_sem_pdfium(dir: &Path) {
-    let inexistente: PathBuf = dir.join("sem-pdfium").join(biblioteca_plataforma());
-    std::env::set_var("PDFIUM_LIB_PATH", inexistente);
-}
-
 #[test]
 fn candidatos_biblioteca_pdfium_ordem_deterministica() {
     let raiz = Path::new("/repo-books");
@@ -165,11 +160,11 @@ fn candidatos_biblioteca_pdfium_ordem_deterministica() {
 #[test]
 fn abrir_pdf_sem_pdfium_cai_em_fallback_e_renderiza() {
     let dir = TempDir::new().unwrap();
-    forcar_ambiente_sem_pdfium(dir.path());
     let caminho = dir.path().join("minimo.pdf");
     criar_pdf_minimo(&caminho, 3);
 
-    let motor = abrir_pdf(&caminho, None).expect("abrir pdf mínimo sem pdfium");
+    let motor = abrir_pdf_com_candidatos(&caminho, None, &[])
+        .expect("abrir pdf mínimo sem pdfium");
     assert!(motor.modo_fallback());
     assert_eq!(motor.total_paginas(), 3);
 
@@ -210,7 +205,7 @@ fn clamping_de_pagina_e_escala() {
     assert_eq!(clamp_escala(0.5), 0.5);
     assert_eq!(clamp_escala(1.75), 1.75);
     assert_eq!(clamp_escala(3.0), 3.0);
-    assert_eq!(clamp_escala(10.0), 3.0);
+    assert_eq!(clamp_escala(10.0), 6.0);
 
     let dir = TempDir::new().unwrap();
     let pdf = dir.path().join("clamp.pdf");
@@ -228,8 +223,8 @@ fn clamping_de_pagina_e_escala() {
     let escala_05 = motor.renderizar_pagina(1, 0.5, None).unwrap();
     assert_eq!((escala_min.largura, escala_min.altura), (escala_05.largura, escala_05.altura));
     let escala_max = motor.renderizar_pagina(1, 99.0, None).unwrap();
-    let escala_30 = motor.renderizar_pagina(1, 3.0, None).unwrap();
-    assert_eq!((escala_max.largura, escala_max.altura), (escala_30.largura, escala_30.altura));
+    let escala_60 = motor.renderizar_pagina(1, 6.0, None).unwrap();
+    assert_eq!((escala_max.largura, escala_max.altura), (escala_60.largura, escala_60.altura));
 }
 
 #[test]

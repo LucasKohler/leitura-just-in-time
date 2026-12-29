@@ -245,7 +245,6 @@ fn fixtures_dos_cinco_prototipos_estao_preenchidos() {
     assert_eq!(estudio.secoes.len(), 3);
     assert_eq!(estudio.pdf.pagina_atual, 61);
     assert_eq!(estudio.pdf.total_paginas, 422);
-    assert_eq!(estudio.pdf.zoom_pct, 110);
     assert_eq!(estudio.rodape_sincronia, "Sincronizado com folha 61 do PDF");
     assert_eq!(estudio.acao_primaria, "Praticar fixação");
 
@@ -418,8 +417,8 @@ fn chrome_aplica_largura_de_busca_e_nao_sobrepoe_controles() {
         "campo de busca não pode invadir os controles à esquerda (x mínimo {min_estreito})"
     );
     assert!(
-        max_estreito <= 400 - 16 - 28 - 8,
-        "campo de busca deve terminar antes do botão de ajustes (x máximo {max_estreito})"
+        max_estreito <= 400 - 16,
+        "campo de busca deve terminar na margem direita de 16px (x máximo {max_estreito})"
     );
     assert!(
         largura_estreita < 320,

@@ -4,7 +4,8 @@ use egui::{
 };
 
 use crate::biblioteca::ResumoLivro;
-use crate::modelos::{CapituloMapa, CitacaoPagina, ConceitoIndice, Prioridade};
+use crate::modelos::{CapituloMapa, CitacaoPagina, ConceitoIndice, MapaLivro, Prioridade};
+use crate::paginas::PaginasDisponiveis;
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
 use crate::ui::fixtures;
@@ -40,6 +41,7 @@ const ID_BUSCA_CONCEITO: &str = "mapa_busca_conceito";
 pub struct DestinoConceito {
     pub rotulo: String,
     pub pagina_pdf: Option<u32>,
+    pub disponivel: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +94,7 @@ pub enum AcaoMapa {
         pagina_pdf: Option<u32>,
     },
     GerarMapa,
+    TrocarLivro(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +119,8 @@ pub struct GeometriaMapa {
     pub destinos: Vec<Vec<Rect>>,
     pub max_scroll_conceitos: f32,
     pub seletor_livro: Rect,
+    pub lista_livros: Option<Rect>,
+    pub itens_livros: Vec<Rect>,
     pub item_mapa: Rect,
     pub item_estudio: Rect,
     pub item_fixacao: Rect,
@@ -147,6 +152,12 @@ pub struct TelaMapa {
     pub tem_mapa: bool,
     pub estado_vazio_titulo: String,
     pub estado_vazio_subtitulo: String,
+    pub lateral_visivel: bool,
+    pub livros: Vec<(String, String)>,
+    pub seletor_livro_aberto: bool,
+    pub scroll_lista_livros: f32,
+    pub ultimo_topo: chrome::RespostaTopo,
+    pub ultima_tela: Rect,
     linhas_tese: usize,
     largura_botao_abrir: f32,
     larguras_destinos: Vec<Vec<f32>>,
@@ -179,6 +190,12 @@ impl Clone for TelaMapa {
             tem_mapa: self.tem_mapa,
             estado_vazio_titulo: self.estado_vazio_titulo.clone(),
             estado_vazio_subtitulo: self.estado_vazio_subtitulo.clone(),
+            lateral_visivel: self.lateral_visivel,
+            livros: self.livros.clone(),
+            seletor_livro_aberto: self.seletor_livro_aberto,
+            scroll_lista_livros: self.scroll_lista_livros,
+            ultimo_topo: self.ultimo_topo.clone(),
+            ultima_tela: self.ultima_tela,
             linhas_tese: self.linhas_tese,
             largura_botao_abrir: self.largura_botao_abrir,
             larguras_destinos: self.larguras_destinos.clone(),
@@ -236,7 +253,23 @@ fn numeros_do_texto(texto: &str) -> Vec<u32> {
     numeros
 }
 
-fn destino_de_citacao(citacao: &CitacaoPagina, offset: Option<i32>) -> DestinoConceito {
+fn converter_pagina_por_capitulo(
+    pagina_impressa: u32,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, Option<i32>)],
+) -> Option<u32> {
+    let do_capitulo = capitulos
+        .iter()
+        .find(|(inicio, fim, _)| pagina_impressa >= *inicio && pagina_impressa <= *fim)
+        .and_then(|(_, _, offset)| *offset);
+    converter_pagina(pagina_impressa, do_capitulo.or(offset))
+}
+
+fn destino_de_citacao(
+    citacao: &CitacaoPagina,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, Option<i32>)],
+) -> DestinoConceito {
     let explicita_pdf = citacao.explicita_pdf
         || (citacao.pagina_impressa_inicio.is_none() && citacao.pagina_pdf_inicio.is_some());
     if explicita_pdf {
@@ -248,6 +281,7 @@ fn destino_de_citacao(citacao: &CitacaoPagina, offset: Option<i32>) -> DestinoCo
         return DestinoConceito {
             rotulo: rotulo_intervalo("PDF", inicio, fim),
             pagina_pdf: citacao.pagina_pdf_inicio.filter(|pagina| *pagina > 0),
+            disponivel: true,
         };
     }
     let inicio = citacao
@@ -255,17 +289,21 @@ fn destino_de_citacao(citacao: &CitacaoPagina, offset: Option<i32>) -> DestinoCo
         .or(citacao.pagina_pdf_inicio)
         .unwrap_or(0);
     let fim = citacao.pagina_impressa_fim.or(citacao.pagina_impressa_inicio);
-    let pagina_pdf = citacao
-        .pagina_pdf_inicio
-        .or_else(|| converter_pagina(inicio, offset))
+    let pagina_pdf = converter_pagina_por_capitulo(inicio, offset, capitulos)
+        .or(citacao.pagina_pdf_inicio)
         .filter(|pagina| *pagina > 0);
     DestinoConceito {
         rotulo: rotulo_intervalo("p.", inicio, fim),
         pagina_pdf,
+        disponivel: true,
     }
 }
 
-fn destinos_das_paginas_texto(paginas: &str, offset: Option<i32>) -> Vec<DestinoConceito> {
+fn destinos_das_paginas_texto(
+    paginas: &str,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, Option<i32>)],
+) -> Vec<DestinoConceito> {
     let mut destinos = Vec::new();
     for pedaco in paginas.split([',', ';']) {
         let token = pedaco.trim();
@@ -283,28 +321,34 @@ fn destinos_das_paginas_texto(paginas: &str, offset: Option<i32>) -> Vec<Destino
             destinos.push(DestinoConceito {
                 rotulo: rotulo_intervalo("PDF", inicio, fim),
                 pagina_pdf: Some(inicio).filter(|pagina| *pagina > 0),
+                disponivel: true,
             });
         } else {
             let inicio = numeros[0];
             let fim = numeros.get(1).copied();
             destinos.push(DestinoConceito {
                 rotulo: rotulo_intervalo("p.", inicio, fim),
-                pagina_pdf: converter_pagina(inicio, offset),
+                pagina_pdf: converter_pagina_por_capitulo(inicio, offset, capitulos),
+                disponivel: true,
             });
         }
     }
     destinos
 }
 
-fn destinos_do_conceito(conceito: &ConceitoIndice, offset: Option<i32>) -> Vec<DestinoConceito> {
+fn destinos_do_conceito(
+    conceito: &ConceitoIndice,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, Option<i32>)],
+) -> Vec<DestinoConceito> {
     if !conceito.citacoes.is_empty() {
         return conceito
             .citacoes
             .iter()
-            .map(|citacao| destino_de_citacao(citacao, offset))
+            .map(|citacao| destino_de_citacao(citacao, offset, capitulos))
             .collect();
     }
-    destinos_das_paginas_texto(&conceito.paginas, offset)
+    destinos_das_paginas_texto(&conceito.paginas, offset, capitulos)
 }
 
 fn juntar_autores(autores: &[String]) -> String {
@@ -488,6 +532,7 @@ impl TelaMapa {
                 destinos: vec![DestinoConceito {
                     rotulo: conceito.pagina_label.to_string(),
                     pagina_pdf: converter_pagina(conceito.pagina, offset),
+                    disponivel: true,
                 }],
             })
             .collect();
@@ -532,6 +577,12 @@ impl TelaMapa {
             estado_vazio_titulo: "Mapa do livro ainda não gerado".to_string(),
             estado_vazio_subtitulo:
                 "Gere o mapa para organizar capítulos, prioridades e conceitos.".to_string(),
+            lateral_visivel: true,
+            livros: Vec::new(),
+            seletor_livro_aberto: false,
+            scroll_lista_livros: 0.0,
+            ultimo_topo: chrome::RespostaTopo::default(),
+            ultima_tela: Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0)),
             linhas_tese,
             largura_botao_abrir: 104.0,
             larguras_destinos: Vec::new(),
@@ -617,7 +668,7 @@ impl TelaMapa {
             for conceito in &mapa.conceitos {
                 conceitos.push(ItemConceitoMapa {
                     conceito: conceito.conceito.clone(),
-                    destinos: destinos_do_conceito(conceito, offset_pdf),
+                    destinos: destinos_do_conceito(conceito, offset_pdf, &[]),
                 });
             }
             let original = mapa
@@ -677,19 +728,7 @@ impl TelaMapa {
         } else {
             "Gerar mapa".to_string()
         };
-        let breadcrumb = if tem_mapa {
-            vec![
-                "Biblioteca".to_string(),
-                titulo.clone(),
-                "Mapa do livro".to_string(),
-            ]
-        } else {
-            vec![
-                "Biblioteca".to_string(),
-                titulo.clone(),
-                "Mapa do livro".to_string(),
-            ]
-        };
+        let breadcrumb = vec!["Biblioteca".to_string(), titulo.clone()];
         Self {
             slug: resumo.slug.clone(),
             breadcrumb,
@@ -716,10 +755,62 @@ impl TelaMapa {
             estado_vazio_titulo: "Mapa do livro ainda não gerado".to_string(),
             estado_vazio_subtitulo:
                 "Gere o mapa para organizar capítulos, prioridades e conceitos.".to_string(),
+            lateral_visivel: true,
+            livros: Vec::new(),
+            seletor_livro_aberto: false,
+            scroll_lista_livros: 0.0,
+            ultimo_topo: chrome::RespostaTopo::default(),
+            ultima_tela: Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0)),
             linhas_tese,
             largura_botao_abrir: 104.0,
             larguras_destinos: Vec::new(),
         }
+    }
+
+    pub fn aplicar_paginas_disponiveis(&mut self, disponiveis: &[PaginasDisponiveis]) {
+        for conceito in &mut self.conceitos {
+            for destino in &mut conceito.destinos {
+                destino.disponivel = destino
+                    .pagina_pdf
+                    .map(|pagina| disponiveis.iter().any(|pgs| pgs.contem(pagina)))
+                    .unwrap_or(false);
+            }
+        }
+    }
+
+    pub fn aplicar_paginas_por_capitulo(
+        &mut self,
+        disponiveis: &[(u32, PaginasDisponiveis)],
+        mapa: Option<&MapaLivro>,
+    ) {
+        if let Some(mapa) = mapa {
+            let capitulos: Vec<(u32, u32, Option<i32>)> = mapa
+                .capitulos
+                .iter()
+                .filter_map(|capitulo| {
+                    if capitulo.paginas_inicio == 0
+                        || capitulo.paginas_fim < capitulo.paginas_inicio
+                    {
+                        return None;
+                    }
+                    let offset = disponiveis
+                        .iter()
+                        .find(|(numero, _)| *numero == capitulo.numero)
+                        .and_then(|(_, paginas)| paginas.offset_pdf())
+                        .or_else(|| {
+                            let pdf = capitulo.pagina_pdf_inicio.filter(|pagina| *pagina > 0)?;
+                            i32::try_from(pdf as i64 - capitulo.paginas_inicio as i64).ok()
+                        });
+                    Some((capitulo.paginas_inicio, capitulo.paginas_fim, offset))
+                })
+                .collect();
+            for (item, conceito) in self.conceitos.iter_mut().zip(mapa.conceitos.iter()) {
+                item.destinos = destinos_do_conceito(conceito, self.offset_pdf, &capitulos);
+            }
+        }
+        let paginas: Vec<PaginasDisponiveis> =
+            disponiveis.iter().map(|(_, paginas)| paginas.clone()).collect();
+        self.aplicar_paginas_disponiveis(&paginas);
     }
 
     pub fn texto_offset(&self) -> String {
@@ -755,9 +846,14 @@ impl TelaMapa {
     }
 
     pub fn geometria(&self) -> GeometriaMapa {
-        let tela = Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0));
+        let tela = self.ultima_tela;
+        let largura_lateral = if self.lateral_visivel {
+            LARGURA_SIDEBAR_PRINCIPAL
+        } else {
+            0.0
+        };
         let principal = Rect::from_min_max(
-            Pos2::new(tela.left() + LARGURA_SIDEBAR_PRINCIPAL, tela.top() + ALTURA_CHROME),
+            Pos2::new(tela.left() + largura_lateral, tela.top() + ALTURA_CHROME),
             tela.max,
         );
         self.calcular_layout(principal)
@@ -967,14 +1063,47 @@ impl TelaMapa {
             .collect();
 
         // Geometria da sidebar (coordenadas absolutas da janela).
-        let seletor_livro = Rect::from_min_size(Pos2::new(12.0, 56.0), Vec2::new(208.0, 50.0));
+        let sidebar_visivel = self.lateral_visivel && sidebar.width() > 0.0;
+        let seletor_livro = if sidebar_visivel {
+            Rect::from_min_size(Pos2::new(12.0, 56.0), Vec2::new(208.0, 50.0))
+        } else {
+            Rect::ZERO
+        };
         let nav_top = 56.0 + 50.0 + 24.0;
-        let item_mapa = Rect::from_min_size(Pos2::new(8.0, nav_top), Vec2::new(216.0, 32.0));
-        let item_estudio =
-            Rect::from_min_size(Pos2::new(8.0, nav_top + 36.0), Vec2::new(216.0, 32.0));
-        let item_fixacao =
-            Rect::from_min_size(Pos2::new(8.0, nav_top + 72.0), Vec2::new(216.0, 32.0));
-        let voltar = Rect::from_min_size(Pos2::new(16.0, 867.0), Vec2::new(200.0, 16.0));
+        let item_mapa = if sidebar_visivel {
+            Rect::from_min_size(Pos2::new(8.0, nav_top), Vec2::new(216.0, 32.0))
+        } else {
+            Rect::ZERO
+        };
+        let item_estudio = if sidebar_visivel {
+            Rect::from_min_size(Pos2::new(8.0, nav_top + 36.0), Vec2::new(216.0, 32.0))
+        } else {
+            Rect::ZERO
+        };
+        let item_fixacao = if sidebar_visivel {
+            Rect::from_min_size(Pos2::new(8.0, nav_top + 72.0), Vec2::new(216.0, 32.0))
+        } else {
+            Rect::ZERO
+        };
+        let voltar = if sidebar_visivel {
+            Rect::from_min_size(Pos2::new(16.0, 867.0), Vec2::new(200.0, 16.0))
+        } else {
+            Rect::ZERO
+        };
+        let (lista_livros, itens_livros) = if sidebar_visivel
+            && self.seletor_livro_aberto
+            && self.livros.len() > 1
+        {
+            let layout = chrome::layout_lista_livros(
+                seletor_livro,
+                tela,
+                self.livros.len(),
+                self.scroll_lista_livros,
+            );
+            (Some(layout.lista), layout.itens)
+        } else {
+            (None, Vec::new())
+        };
 
         GeometriaMapa {
             tela,
@@ -997,6 +1126,8 @@ impl TelaMapa {
             destinos,
             max_scroll_conceitos,
             seletor_livro,
+            lista_livros,
+            itens_livros,
             item_mapa,
             item_estudio,
             item_fixacao,
@@ -1007,21 +1138,32 @@ impl TelaMapa {
     pub fn mostrar(&mut self, ctx: &Context) {
         tema::aplicar_tema(ctx);
         let tela_rect = ctx.screen_rect();
+        self.ultima_tela = tela_rect;
+        chrome::tratar_escape_seletor(ctx, &mut self.seletor_livro_aberto);
+        let seletor_estava_aberto = self.seletor_livro_aberto;
+        let largura_lateral = if self.lateral_visivel {
+            LARGURA_SIDEBAR_PRINCIPAL
+        } else {
+            0.0
+        };
         let principal = Rect::from_min_max(
             Pos2::new(
-                tela_rect.left() + LARGURA_SIDEBAR_PRINCIPAL,
+                tela_rect.left() + largura_lateral,
                 tela_rect.top() + ALTURA_CHROME,
             ),
             tela_rect.max,
         );
-        self.processar_entrada_busca(ctx, principal);
+        if !self.seletor_livro_aberto {
+            self.processar_entrada_busca(ctx, principal);
+        }
 
-        let breadcrumb: Vec<&str> = if self.breadcrumb.is_empty() {
-            vec!["Biblioteca", "Mapa do livro"]
+        let breadcrumb_owned: Vec<String> = if self.breadcrumb.is_empty() {
+            vec!["Biblioteca".to_string(), self.livro.clone()]
         } else {
-            self.breadcrumb.iter().map(String::as_str).collect()
+            self.breadcrumb.clone()
         };
-        chrome::desenhar_barra_superior(
+        let breadcrumb: Vec<&str> = breadcrumb_owned.iter().map(String::as_str).collect();
+        let resposta = chrome::desenhar_barra_superior_com_lateral(
             ctx,
             &ConfigChrome {
                 breadcrumb: &breadcrumb,
@@ -1030,12 +1172,23 @@ impl TelaMapa {
                 acao_direita: None,
                 largura_busca: Some(LARGURA_BUSCA_SUPERIOR),
             },
+            self.lateral_visivel,
         );
+        if resposta.acao == Some(chrome::AcaoTopo::AlternarLateral) {
+            self.lateral_visivel = !self.lateral_visivel;
+            if !self.lateral_visivel {
+                self.seletor_livro_aberto = false;
+            }
+        }
+        self.ultimo_topo = resposta;
 
-        chrome::desenhar_sidebar_base(ctx, LARGURA_SIDEBAR_PRINCIPAL, |ui| {
-            self.desenhar_sidebar(ui);
-        });
+        if self.lateral_visivel {
+            chrome::desenhar_sidebar_base(ctx, LARGURA_SIDEBAR_PRINCIPAL, |ui| {
+                self.desenhar_sidebar(ui);
+            });
+        }
 
+        let mut area_principal = principal;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -1044,8 +1197,25 @@ impl TelaMapa {
             )
             .show(ctx, |ui| {
                 let area = ui.max_rect();
+                area_principal = area;
                 self.desenhar_principal(ui, area);
             });
+
+        if self.seletor_livro_aberto && self.lateral_visivel && self.livros.len() > 1 {
+            let seletor = self.calcular_layout(area_principal).seletor_livro;
+            if let Some(slug) = chrome::mostrar_lista_livros(
+                ctx,
+                tela_rect,
+                seletor,
+                &self.livros,
+                &self.slug,
+                &mut self.seletor_livro_aberto,
+                &mut self.scroll_lista_livros,
+                seletor_estava_aberto,
+            ) {
+                self.ultima_acao = Some(AcaoMapa::TrocarLivro(slug));
+            }
+        }
     }
 
     fn rect_busca_conceito(&self, area: Rect) -> Rect {
@@ -1143,55 +1313,25 @@ impl TelaMapa {
         let painter = ui.painter().clone();
         let mut nova_acao: Option<AcaoMapa> = None;
 
+        if self.livros.len() <= 1 {
+            self.seletor_livro_aberto = false;
+        }
         let seletor = Rect::from_min_size(
             Pos2::new(area.left() + 4.0, area.top()),
             Vec2::new((area.width() - 8.0).max(0.0), 50.0),
         );
-        let resp_seletor = ui.interact(seletor, Id::new("mapa_seletor_livro"), Sense::click());
-        painter.rect_filled(seletor, RAIO_BOTAO, FUNDO_PRINCIPAL);
-        painter.rect_stroke(
+        let retorno_seletor = chrome::botao_seletor_livro(
+            ui,
+            Id::new("mapa_seletor_livro"),
             seletor,
-            RAIO_BOTAO,
-            Stroke::new(1.0_f32, DIVISORIA),
-            StrokeKind::Inside,
-        );
-        let x_texto = seletor.left() + 8.0;
-        let largura_texto_livro = (seletor.width() - 16.0 - 16.0 - 8.0).max(0.0);
-        let fonte_livro = tema::fonte_ui(13.0);
-        let linhas_livro = quebrar_texto(
-            &painter,
             &self.livro,
-            &fonte_livro,
-            largura_texto_livro,
-            1,
-            true,
+            Some(&self.edicao),
+            self.livros.len() > 1,
+            self.seletor_livro_aberto,
         );
-        if let Some(linha) = linhas_livro.first() {
-            painter.text(
-                Pos2::new(x_texto, seletor.top() + 9.0),
-                Align2::LEFT_CENTER,
-                linha,
-                fonte_livro,
-                TEXTO_PRIMARIO,
-            );
-        }
-        painter.text(
-            Pos2::new(x_texto, seletor.top() + 27.0),
-            Align2::LEFT_CENTER,
-            &self.edicao,
-            tema::fonte_mono(12.0),
-            TEXTO_SECUNDARIO,
-        );
-        desenhar_icone_unfold(
-            &painter,
-            Rect::from_min_size(
-                Pos2::new(seletor.right() - 8.0 - 16.0, seletor.center().y - 8.0),
-                Vec2::splat(16.0),
-            ),
-            TEXTO_SECUNDARIO,
-        );
-        if resp_seletor.has_focus() {
-            desenhar_anel_foco(&painter, seletor);
+        if retorno_seletor.alternar {
+            self.seletor_livro_aberto = !self.seletor_livro_aberto;
+            self.scroll_lista_livros = 0.0;
         }
 
         let nav_top = area.top() + 50.0 + 24.0;
@@ -1371,7 +1511,7 @@ impl TelaMapa {
 
         let mut geo = self.calcular_layout(area);
         let delta_roda = ctx.input(|entrada| entrada.raw_scroll_delta.y);
-        if delta_roda.abs() > f32::EPSILON {
+        if !self.seletor_livro_aberto && delta_roda.abs() > f32::EPSILON {
             if let Some(posicao) = ctx.input(|entrada| entrada.pointer.hover_pos()) {
                 if geo.tabela_viewport.contains(posicao) || geo.cabecalho_tabela.contains(posicao) {
                     if geo.max_scroll_capitulos > 0.0 {
@@ -1613,17 +1753,19 @@ impl TelaMapa {
             if visivel.width() <= 0.0 || visivel.height() <= 0.0 {
                 continue;
             }
-            let ativo = self.capitulo_selecionado == Some(capitulo.numero);
+            let pronto = capitulo.relatorio_pronto;
+            let ativo = pronto && self.capitulo_selecionado == Some(capitulo.numero);
             let resp = ui.interact(
                 visivel,
                 Id::new(("mapa_capitulo", indice)),
-                Sense::click(),
+                if pronto { Sense::click() } else { Sense::hover() },
             );
-            let teclado = resp.has_focus()
+            let teclado = pronto
+                && resp.has_focus()
                 && ui.ctx().input(|entrada| {
                     entrada.key_pressed(Key::Enter) || entrada.key_pressed(Key::Space)
                 });
-            if resp.clicked() || teclado {
+            if pronto && (resp.clicked() || teclado) {
                 *acao = Some(AcaoMapa::AbrirCapitulo {
                     numero: capitulo.numero,
                     pagina_pdf: capitulo.pagina_pdf,
@@ -1634,7 +1776,7 @@ impl TelaMapa {
 
             if ativo {
                 painter_tabela.rect_filled(linha, 4.0, ACENTO_FUNDO_SUAVE);
-            } else if resp.hovered() {
+            } else if pronto && resp.hovered() {
                 painter_tabela.rect_filled(linha, 4.0, FUNDO_CHROME);
             }
 
@@ -1649,12 +1791,16 @@ impl TelaMapa {
                 );
             }
 
-            let cor_texto = if ativo {
+            let cor_texto = if !pronto {
+                TEXTO_DISCRETO
+            } else if ativo {
                 ACENTO_TEXTO_ATIVO
             } else {
                 TEXTO_PRIMARIO
             };
-            let cor_meta = if ativo {
+            let cor_meta = if !pronto {
+                TEXTO_DISCRETO
+            } else if ativo {
                 ACENTO_TEXTO_ATIVO
             } else {
                 TEXTO_SECUNDARIO
@@ -1714,12 +1860,16 @@ impl TelaMapa {
             );
 
             let direita = linha.right() - padding_dir;
-            let icone_rect = Rect::from_min_size(
-                Pos2::new(direita - 16.0, centro_y - 8.0),
-                Vec2::splat(16.0),
-            );
-            desenhar_icone_arrow_forward(&painter_tabela, icone_rect, cor_meta);
-            let estado_x = icone_rect.left() - 8.0;
+            let estado_x = if capitulo.relatorio_pronto {
+                let icone_rect = Rect::from_min_size(
+                    Pos2::new(direita - 16.0, centro_y - 8.0),
+                    Vec2::splat(16.0),
+                );
+                desenhar_icone_arrow_forward(&painter_tabela, icone_rect, cor_meta);
+                icone_rect.left() - 8.0
+            } else {
+                direita
+            };
             let estado_rect = Rect::from_min_max(
                 Pos2::new(paginas_x + 100.0, linha.top()),
                 Pos2::new(estado_x, linha.bottom()),
@@ -1853,22 +2003,27 @@ impl TelaMapa {
             let multi = conceito.destinos.len() > 1;
             let chips = geo.destinos.get(posicao).cloned().unwrap_or_default();
             if !multi {
+                let habilitado = conceito
+                    .destinos
+                    .first()
+                    .map_or(false, |destino| destino.disponivel);
                 let resp = ui.interact(
                     visivel,
                     Id::new(("mapa_conceito", *indice_original)),
-                    Sense::click(),
+                    if habilitado { Sense::click() } else { Sense::hover() },
                 );
-                let teclado = resp.has_focus()
+                let teclado = habilitado
+                    && resp.has_focus()
                     && ui.ctx().input(|entrada| {
                         entrada.key_pressed(Key::Enter) || entrada.key_pressed(Key::Space)
                     });
-                if (resp.clicked() || teclado) && !conceito.destinos.is_empty() {
+                if habilitado && (resp.clicked() || teclado) && !conceito.destinos.is_empty() {
                     *acao = Some(AcaoMapa::AbrirConceito {
                         conceito: conceito.conceito.clone(),
                         pagina_pdf: conceito.destinos[0].pagina_pdf,
                     });
                 }
-                if resp.hovered() {
+                if habilitado && resp.hovered() {
                     painter_lista.rect_filled(
                         Rect::from_min_max(
                             Pos2::new(linha.left() - 4.0, linha.top()),
@@ -1878,9 +2033,15 @@ impl TelaMapa {
                         FUNDO_VIEWPORT_PDF,
                     );
                 }
-                if resp.has_focus() {
+                if habilitado && resp.has_focus() {
                     desenhar_anel_foco(&painter_lista, linha);
                 }
+                let cor_nome = if habilitado { TEXTO_PRIMARIO } else { TEXTO_DISCRETO };
+                let cor_destino = if habilitado {
+                    TEXTO_SECUNDARIO
+                } else {
+                    TEXTO_DISCRETO
+                };
 
                 let rotulo_destino = conceito
                     .destinos
@@ -1912,7 +2073,7 @@ impl TelaMapa {
                         Align2::LEFT_CENTER,
                         texto,
                         fonte_conceito,
-                        TEXTO_PRIMARIO,
+                        cor_nome,
                     );
                 }
                 painter_lista.text(
@@ -1920,7 +2081,7 @@ impl TelaMapa {
                     Align2::RIGHT_CENTER,
                     rotulo_destino,
                     fonte_destino,
-                    TEXTO_SECUNDARIO,
+                    cor_destino,
                 );
             } else {
                 let empilhado = linha.height() > ALTURA_ITEM_CONCEITO + 0.5;
@@ -1970,7 +2131,11 @@ impl TelaMapa {
                         Align2::LEFT_CENTER,
                         texto,
                         fonte_conceito,
-                        TEXTO_PRIMARIO,
+                        if conceito.destinos.iter().any(|destino| destino.disponivel) {
+                            TEXTO_PRIMARIO
+                        } else {
+                            TEXTO_DISCRETO
+                        },
                     );
                 }
                 for (indice_destino, chip_rect) in chips.iter().enumerate() {
@@ -1981,22 +2146,26 @@ impl TelaMapa {
                     if chip_visivel.width() <= 0.0 || chip_visivel.height() <= 0.0 {
                         continue;
                     }
+                    let habilitado = destino.disponivel;
                     let resp = ui.interact(
                         chip_visivel,
                         Id::new(("mapa_destino", *indice_original, indice_destino)),
-                        Sense::click(),
+                        if habilitado { Sense::click() } else { Sense::hover() },
                     );
-                    let teclado = resp.has_focus()
+                    let teclado = habilitado
+                        && resp.has_focus()
                         && ui.ctx().input(|entrada| {
                             entrada.key_pressed(Key::Enter) || entrada.key_pressed(Key::Space)
                         });
-                    if resp.clicked() || teclado {
+                    if habilitado && (resp.clicked() || teclado) {
                         *acao = Some(AcaoMapa::AbrirConceito {
                             conceito: conceito.conceito.clone(),
                             pagina_pdf: destino.pagina_pdf,
                         });
                     }
-                    let (fundo, cor_texto) = if resp.hovered() || resp.has_focus() {
+                    let (fundo, cor_texto) = if !habilitado {
+                        (FUNDO_VIEWPORT_PDF, TEXTO_DISCRETO)
+                    } else if resp.hovered() || resp.has_focus() {
                         (ACENTO_PRIMARIO, FUNDO_FOLHA)
                     } else {
                         (ACENTO_FUNDO_SUAVE, ACENTO_TEXTO_ATIVO)
@@ -2011,7 +2180,7 @@ impl TelaMapa {
                         tema::fonte_mono(12.0),
                         cor_texto,
                     );
-                    if resp.has_focus() {
+                    if habilitado && resp.has_focus() {
                         desenhar_anel_foco(&painter_chip, *chip_rect);
                     }
                 }
@@ -2151,13 +2320,6 @@ fn circulo_icone(
         r * tamanho / 24.0,
         Stroke::new(espessura, cor),
     );
-}
-
-fn desenhar_icone_unfold(painter: &Painter, rect: Rect, cor: Color32) {
-    let o = rect.left_top();
-    let t = rect.width();
-    linha_icone(painter, o, t, &[(5.0, 9.0), (12.0, 4.0), (19.0, 9.0)], cor);
-    linha_icone(painter, o, t, &[(5.0, 15.0), (12.0, 20.0), (19.0, 15.0)], cor);
 }
 
 fn desenhar_icone_mapa(painter: &Painter, rect: Rect, cor: Color32) {

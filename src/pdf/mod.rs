@@ -9,7 +9,8 @@ use pdfium::PdfiumMotor;
 const LARGURA_BASE_PAGINA: usize = 595;
 const ALTURA_BASE_PAGINA: usize = 842;
 pub const ESCALA_MINIMA: f32 = 0.5;
-pub const ESCALA_MAXIMA: f32 = 3.0;
+pub const ESCALA_MAXIMA: f32 = 6.0;
+pub const PONTOS_PAGINA_PADRAO: (f32, f32) = (595.0, 842.0);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RetanguloNormalizado {
@@ -38,6 +39,11 @@ pub struct OcorrenciaBusca {
 pub trait MotorPdf: Send + Sync {
     fn total_paginas(&self) -> usize;
     fn modo_fallback(&self) -> bool;
+
+    /// Dimensões da página em pontos (1/72 polegada), sem renderizar.
+    fn tamanho_pagina_pontos(&self, _pagina_1based: usize) -> (f32, f32) {
+        PONTOS_PAGINA_PADRAO
+    }
     fn renderizar_pagina(
         &self,
         pagina_1based: usize,
@@ -82,7 +88,15 @@ pub fn abrir_pdf(
         raiz_repo.as_deref(),
     );
 
-    if let Ok(motor) = PdfiumMotor::abrir(caminho_pdf, &candidatos) {
+    abrir_pdf_com_candidatos(caminho_pdf, caminho_txt_opcional, &candidatos)
+}
+
+pub fn abrir_pdf_com_candidatos(
+    caminho_pdf: &Path,
+    caminho_txt_opcional: Option<&Path>,
+    candidatos: &[PathBuf],
+) -> Result<Box<dyn MotorPdf>, String> {
+    if let Ok(motor) = PdfiumMotor::abrir(caminho_pdf, candidatos) {
         return Ok(Box::new(motor));
     }
 
@@ -92,6 +106,10 @@ pub fn abrir_pdf(
 
 pub(crate) fn gerar_buffer_branco(escala: f32) -> (usize, usize, Vec<u8>) {
     let escala = clamp_escala(escala);
+    let fator_limite = (crate::ui::leitura::LIMITE_LADO_IMAGEM
+        / (ALTURA_BASE_PAGINA as f32 * escala).max(1.0))
+        .min(1.0);
+    let escala = escala * fator_limite;
     let largura = ((LARGURA_BASE_PAGINA as f32 * escala).round() as usize).max(1);
     let altura = ((ALTURA_BASE_PAGINA as f32 * escala).round() as usize).max(1);
     let rgba = vec![255u8; largura * altura * 4];

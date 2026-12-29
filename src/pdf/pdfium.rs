@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use pdfium_render::prelude::{
     PdfDocument, PdfPage, PdfRenderConfig, PdfSearchDirection, PdfSearchOptions, Pdfium,
@@ -44,121 +45,228 @@ pub fn candidatos_biblioteca_pdfium(
 }
 
 enum ComandoPdfium {
+    Abrir {
+        caminho: PathBuf,
+        candidatos: Vec<PathBuf>,
+        resposta: Sender<Result<(u64, usize, Vec<String>, Vec<(f32, f32)>), String>>,
+    },
     Renderizar {
+        id: u64,
         pagina_1based: usize,
         escala: f32,
         texto_pagina: String,
         termo_destaque: Option<String>,
         resposta: Sender<Result<PaginaRenderizada, String>>,
     },
+    Fechar {
+        id: u64,
+    },
+}
+
+static WORKER_PDFIUM: OnceLock<Result<Mutex<Sender<ComandoPdfium>>, String>> = OnceLock::new();
+
+fn iniciar_worker_pdfium() -> Result<Mutex<Sender<ComandoPdfium>>, String> {
+    let (tx_comando, rx_comando) = mpsc::channel::<ComandoPdfium>();
+    std::thread::Builder::new()
+        .name("pdfium-worker".to_string())
+        .spawn(move || {
+            let mut pdfium: Option<(PathBuf, &'static Pdfium)> = None;
+            let mut documentos: HashMap<u64, PdfDocument<'static>> = HashMap::new();
+            let mut proximo_id: u64 = 1;
+
+            for comando in rx_comando {
+                match comando {
+                    ComandoPdfium::Abrir {
+                        caminho,
+                        candidatos,
+                        resposta,
+                    } => {
+                        if candidatos.is_empty() {
+                            let _ = resposta.send(Err(
+                                "nenhum candidato de biblioteca PDFium configurado".to_string(),
+                            ));
+                            continue;
+                        }
+                        if !candidatos
+                            .iter()
+                            .any(|candidato| caminho_biblioteca(candidato).exists())
+                        {
+                            let _ = resposta.send(Err(
+                                "biblioteca PDFium não encontrada nos candidatos".to_string(),
+                            ));
+                            continue;
+                        }
+                        let biblioteca = match &pdfium {
+                            // Só cabe uma biblioteca por processo: recusa o pedido que aponta para outra.
+                            Some((origem, biblioteca)) => {
+                                if !candidatos.iter().any(|c| caminho_biblioteca(c) == *origem) {
+                                    let _ = resposta.send(Err(format!(
+                                        "PDFium já carregado de {}",
+                                        origem.display()
+                                    )));
+                                    continue;
+                                }
+                                *biblioteca
+                            }
+                            None => match carregar_pdfium(&candidatos) {
+                                Ok((origem, biblioteca)) => {
+                                    pdfium = Some((origem, biblioteca));
+                                    biblioteca
+                                }
+                                Err(erro) => {
+                                    let _ = resposta.send(Err(erro));
+                                    continue;
+                                }
+                            },
+                        };
+                        let documento = match biblioteca.load_pdf_from_file(&caminho, None) {
+                            Ok(documento) => documento,
+                            Err(erro) => {
+                                let _ = resposta.send(Err(format!(
+                                    "falha ao carregar PDF {}: {erro}",
+                                    caminho.display()
+                                )));
+                                continue;
+                            }
+                        };
+                        let total_paginas = documento.pages().len() as usize;
+                        let mut textos = Vec::with_capacity(total_paginas);
+                        let mut tamanhos = Vec::with_capacity(total_paginas);
+                        for indice in 0..total_paginas {
+                            let pagina = documento.pages().get(indice as u16).ok();
+                            let texto = pagina
+                                .as_ref()
+                                .map(|pagina| {
+                                    pagina
+                                        .text()
+                                        .map(|texto| texto.all())
+                                        .unwrap_or_default()
+                                })
+                                .unwrap_or_default();
+                            let tamanho = pagina
+                                .as_ref()
+                                .map(|pagina| {
+                                    (pagina.width().value, pagina.height().value)
+                                })
+                                .unwrap_or(crate::pdf::PONTOS_PAGINA_PADRAO);
+                            textos.push(texto);
+                            tamanhos.push(tamanho);
+                        }
+                        let id = proximo_id;
+                        proximo_id = proximo_id.wrapping_add(1);
+                        documentos.insert(id, documento);
+                        if resposta
+                            .send(Ok((id, total_paginas, textos, tamanhos)))
+                            .is_err()
+                        {
+                            documentos.remove(&id);
+                        }
+                    }
+                    ComandoPdfium::Renderizar {
+                        id,
+                        pagina_1based,
+                        escala,
+                        texto_pagina,
+                        termo_destaque,
+                        resposta,
+                    } => {
+                        let resultado = match documentos.get(&id) {
+                            Some(documento) => {
+                                let total_paginas = documento.pages().len() as usize;
+                                renderizar_no_worker(
+                                    documento,
+                                    total_paginas,
+                                    pagina_1based,
+                                    escala,
+                                    texto_pagina,
+                                    termo_destaque.as_deref(),
+                                )
+                            }
+                            None => Err("documento PDFium não está aberto".to_string()),
+                        };
+                        let _ = resposta.send(resultado);
+                    }
+                    ComandoPdfium::Fechar { id } => {
+                        documentos.remove(&id);
+                    }
+                }
+            }
+        })
+        .map_err(|erro| format!("não foi possível iniciar thread do PDFium: {erro}"))?;
+    Ok(Mutex::new(tx_comando))
+}
+
+fn sender_worker_pdfium() -> Result<Sender<ComandoPdfium>, String> {
+    match WORKER_PDFIUM.get_or_init(iniciar_worker_pdfium) {
+        Ok(sender) => sender
+            .lock()
+            .map(|sender| sender.clone())
+            .map_err(|_| "motor PDFium indisponível".to_string()),
+        Err(erro) => Err(erro.clone()),
+    }
 }
 
 pub struct PdfiumMotor {
+    id: u64,
     total_paginas: usize,
     textos: Vec<String>,
+    tamanhos: Vec<(f32, f32)>,
     comando: Mutex<Sender<ComandoPdfium>>,
 }
 
 impl PdfiumMotor {
     pub(crate) fn abrir(caminho_pdf: &Path, candidatos: &[PathBuf]) -> Result<Self, String> {
-        if candidatos.is_empty() {
-            return Err("nenhum candidato de biblioteca PDFium configurado".to_string());
-        }
-        let caminho_worker = caminho_pdf.to_path_buf();
-        let candidatos_worker = candidatos.to_vec();
-
-        let (tx_comando, rx_comando) = mpsc::channel::<ComandoPdfium>();
-        let (tx_inicio, rx_inicio) =
-            mpsc::channel::<Result<(usize, Vec<String>), String>>();
-
-        let _worker = std::thread::Builder::new()
-            .name("pdfium-worker".to_string())
-            .spawn(move || {
-                let pdfium = match carregar_pdfium(&candidatos_worker) {
-                    Ok(pdfium) => pdfium,
-                    Err(erro) => {
-                        let _ = tx_inicio.send(Err(erro));
-                        return;
-                    }
-                };
-                let documento = match pdfium.load_pdf_from_file(&caminho_worker, None) {
-                    Ok(documento) => documento,
-                    Err(erro) => {
-                        let _ = tx_inicio.send(Err(format!(
-                            "falha ao carregar PDF {}: {erro}",
-                            caminho_worker.display()
-                        )));
-                        return;
-                    }
-                };
-                let total_paginas = documento.pages().len() as usize;
-                let mut textos = Vec::with_capacity(total_paginas);
-                for indice in 0..total_paginas {
-                    let texto = documento
-                        .pages()
-                        .get(indice as u16)
-                        .ok()
-                        .map(|pagina| {
-                            pagina
-                                .text()
-                                .map(|texto| texto.all())
-                                .unwrap_or_default()
-                        })
-                        .unwrap_or_default();
-                    textos.push(texto);
-                }
-                if tx_inicio.send(Ok((total_paginas, textos))).is_err() {
-                    return;
-                }
-                for comando in rx_comando {
-                    match comando {
-                        ComandoPdfium::Renderizar {
-                            pagina_1based,
-                            escala,
-                            texto_pagina,
-                            termo_destaque,
-                            resposta,
-                        } => {
-                            let resultado = renderizar_no_worker(
-                                &documento,
-                                total_paginas,
-                                pagina_1based,
-                                escala,
-                                texto_pagina,
-                                termo_destaque.as_deref(),
-                            );
-                            let _ = resposta.send(resultado);
-                        }
-                    }
-                }
+        let sender = sender_worker_pdfium()?;
+        let (tx_resposta, rx_resposta) = mpsc::channel();
+        sender
+            .send(ComandoPdfium::Abrir {
+                caminho: caminho_pdf.to_path_buf(),
+                candidatos: candidatos.to_vec(),
+                resposta: tx_resposta,
             })
-            .map_err(|erro| format!("não foi possível iniciar thread do PDFium: {erro}"))?;
-
-        let (total_paginas, textos) = rx_inicio
+            .map_err(|_| "worker do PDFium encerrou inesperadamente".to_string())?;
+        let (id, total_paginas, textos, tamanhos) = rx_resposta
             .recv()
             .map_err(|_| "worker do PDFium encerrou inesperadamente".to_string())??;
 
         Ok(Self {
+            id,
             total_paginas,
             textos,
-            comando: Mutex::new(tx_comando),
+            tamanhos,
+            comando: Mutex::new(sender),
         })
     }
 }
 
-fn carregar_pdfium(candidatos: &[PathBuf]) -> Result<Pdfium, String> {
+impl Drop for PdfiumMotor {
+    fn drop(&mut self) {
+        if let Ok(sender) = self.comando.lock() {
+            let _ = sender.send(ComandoPdfium::Fechar { id: self.id });
+        }
+    }
+}
+
+fn caminho_biblioteca(candidato: &Path) -> PathBuf {
+    if candidato.is_dir() {
+        candidato.join(NOME_BIBLIOTECA_PDFIUM)
+    } else {
+        candidato.to_path_buf()
+    }
+}
+
+fn carregar_pdfium(candidatos: &[PathBuf]) -> Result<(PathBuf, &'static Pdfium), String> {
     let mut erros = Vec::new();
     for candidato in candidatos {
-        let caminho = if candidato.is_dir() {
-            candidato.join(NOME_BIBLIOTECA_PDFIUM)
-        } else {
-            candidato.clone()
-        };
+        let caminho = caminho_biblioteca(candidato);
         if !caminho.exists() {
             continue;
         }
         match Pdfium::bind_to_library(&caminho) {
-            Ok(bindings) => return Ok(Pdfium::new(bindings)),
+            Ok(bindings) => {
+                let pdfium: &'static Pdfium = Box::leak(Box::new(Pdfium::new(bindings)));
+                return Ok((caminho, pdfium));
+            }
             Err(erro) => erros.push(format!("{}: {erro}", caminho.display())),
         }
     }
@@ -184,7 +292,11 @@ fn renderizar_no_worker(
         .pages()
         .get(indice)
         .map_err(|erro| format!("página {pagina} indisponível: {erro}"))?;
-    let config = PdfRenderConfig::new().scale_page_by_factor(escala);
+    let largura_pt = pagina_pdf.width().value.max(1.0);
+    let altura_pt = pagina_pdf.height().value.max(1.0);
+    let maior_px = (largura_pt.max(altura_pt) * escala).max(1.0);
+    let fator_limite = (crate::ui::leitura::LIMITE_LADO_IMAGEM / maior_px).min(1.0);
+    let config = PdfRenderConfig::new().scale_page_by_factor(escala * fator_limite);
     let bitmap = pagina_pdf
         .render_with_config(&config)
         .map_err(|erro| format!("falha ao renderizar página {pagina}: {erro}"))?;
@@ -258,6 +370,14 @@ impl MotorPdf for PdfiumMotor {
         false
     }
 
+    fn tamanho_pagina_pontos(&self, pagina_1based: usize) -> (f32, f32) {
+        let pagina = clamp_pagina(pagina_1based, self.total_paginas);
+        self.tamanhos
+            .get(pagina.saturating_sub(1))
+            .copied()
+            .unwrap_or(crate::pdf::PONTOS_PAGINA_PADRAO)
+    }
+
     fn renderizar_pagina(
         &self,
         pagina_1based: usize,
@@ -278,6 +398,7 @@ impl MotorPdf for PdfiumMotor {
             .map_err(|_| "motor PDFium indisponível".to_string())?;
         sender
             .send(ComandoPdfium::Renderizar {
+                id: self.id,
                 pagina_1based: pagina,
                 escala,
                 texto_pagina,
