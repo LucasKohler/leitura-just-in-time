@@ -3684,7 +3684,11 @@ fn mapa_sem_offset_global_converte_conceito_com_offset_do_capitulo_e_abre() {
         .iter()
         .find(|conceito| conceito.conceito == "Conceito Fora")
         .expect("Conceito Fora");
-    assert_eq!(fora.destinos[0].pagina_pdf, None);
+    assert_eq!(
+        fora.destinos[0].pagina_pdf,
+        Some(64),
+        "página 40 + offset 24 do capítulo 1 declarado na coluna Cap."
+    );
     assert!(!fora.destinos[0].disponivel);
 
     let indice = app

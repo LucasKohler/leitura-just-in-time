@@ -1289,7 +1289,6 @@ impl TelaEstudio {
         if crate::ui::busca::entrada_bloqueada(ctx)
             || self.seletor_livro_aberto
             || self.foco_pagina
-            || self.busca_pdf_aberta
             || self.busca_pdf_focada
         {
             return;
@@ -1611,7 +1610,11 @@ impl TelaEstudio {
             Pendente::ZoomMenos => self.diminuir_zoom(),
             Pendente::ZoomMais => self.aumentar_zoom(),
             Pendente::MudarModo(modo) => {
+                let modo_anterior = self.preferencias.modo;
                 self.preferencias.modo = modo;
+                if modo != modo_anterior {
+                    self.busca_pdf_focada = false;
+                }
             }
             Pendente::AjustarLargura => self.ajustar_largura(),
             Pendente::AbrirBuscaPdf => self.abrir_busca_pdf(),

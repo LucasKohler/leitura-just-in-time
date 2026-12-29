@@ -749,12 +749,8 @@ impl AppLeitor {
             total,
             &relatorios,
         );
-        let disponiveis: Vec<PaginasDisponiveis> = com_paginas
-            .iter()
-            .map(|(_, paginas)| paginas.clone())
-            .collect();
         let mut tela_mapa = TelaMapa::de_resumo_com_relatorios(&resumo, &relatorios);
-        tela_mapa.aplicar_paginas_disponiveis(&disponiveis);
+        tela_mapa.aplicar_paginas_por_capitulo(&com_paginas, resumo.mapa.as_ref());
         let termo = normalizar_consulta_global(consulta);
         let offset = resumo.mapa.as_ref().and_then(|mapa| mapa.offset_pdf);
 

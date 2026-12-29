@@ -2370,6 +2370,9 @@ impl TelaFixacao {
         }
         let mut modo = self.preferencias.modo;
         if leitura::interagir_controle_modo(ui, geo.controle_modo, &mut modo, ROTULOS_MODO) {
+            if modo != self.preferencias.modo {
+                self.foco_busca_pdf = false;
+            }
             self.preferencias.modo = modo;
             self.erro_pdf = None;
             mudou = true;

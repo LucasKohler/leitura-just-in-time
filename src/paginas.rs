@@ -194,6 +194,9 @@ impl PaginasDisponiveis {
 
     pub fn rotulo_contador(&self, pagina: u32, total_paginas: usize) -> String {
         if !self.ilimitada {
+            if self.folha_anterior_a_numeracao_impressa(pagina) {
+                return format!("PDF {pagina}");
+            }
             if let Some((inicio, fim)) = self.faixa {
                 let impresso = self.numero_impresso(pagina);
                 if pagina < inicio || pagina > fim {
@@ -207,6 +210,13 @@ impl PaginasDisponiveis {
         }
         let total = total_paginas.max(1);
         format!("{pagina} / {total}")
+    }
+
+    fn folha_anterior_a_numeracao_impressa(&self, pagina: u32) -> bool {
+        match self.offset_pdf {
+            Some(offset) if offset > 0 => pagina as i64 <= offset as i64,
+            _ => false,
+        }
     }
 
     pub fn rodape_sincronia(&self, pagina: u32) -> Option<String> {
@@ -315,7 +325,7 @@ fn converter_impressa(pagina: u32, offset: Option<i32>) -> Option<u32> {
 fn texto_do_cabecalho(relatorio: &RelatorioCapitulo) -> Option<&str> {
     let mut blocos = relatorio.blocos.iter();
     match blocos.next()? {
-        BlocoRelatorio::Heading { .. } => {}
+        BlocoRelatorio::Heading { nivel: 1, .. } => {}
         _ => return None,
     }
     match blocos.next()? {
@@ -339,23 +349,27 @@ pub fn derivar_offset_do_cabecalho_valido(
     total_paginas: usize,
 ) -> Option<i32> {
     let texto = texto_do_cabecalho(relatorio)?;
-    let offset = derivar_offset_do_texto_cabecalho(texto)?;
-    let (inicio, fim) = parse_faixa_cabecalho_texto(texto, Some(offset))?;
+    let par = par_do_texto_cabecalho(texto)?;
     let total = total_paginas.min(u32::MAX as usize) as u32;
-    validar_faixa_cabecalho(inicio, fim, total)?;
-    Some(offset)
+    validar_faixa_cabecalho(par.pdf.0, par.pdf.1, total)?;
+    derivar_offset_do_par(&par)
 }
 
-fn derivar_offset_do_texto_cabecalho(texto: &str) -> Option<i32> {
+struct ParFaixaCabecalho {
+    impressa: (u32, u32),
+    pdf: (u32, u32),
+}
+
+fn par_do_texto_cabecalho(texto: &str) -> Option<ParFaixaCabecalho> {
     static RE: OnceLock<Regex> = OnceLock::new();
+    static RE_PDF: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
         Regex::new(
             r"(?i)p(?:á|a)ginas\s+(\d+)(?:\s*[-–—−]\s*(\d+))?(?:\s*\(([^)]*?PDF\s+\d+(?:\s*[-–—−]\s*\d+)?)[^)]*\))?",
         )
-        .expect("regex offset do cabeçalho")
+        .expect("regex par do cabeçalho")
     });
     let c = re.captures(texto)?;
-    let contexto_pdf = c.get(3)?.as_str();
     let inicio_impresso = c[1].parse::<u32>().ok()?;
     let fim_impresso = c
         .get(2)
@@ -364,7 +378,7 @@ fn derivar_offset_do_texto_cabecalho(texto: &str) -> Option<i32> {
     if inicio_impresso == 0 || fim_impresso < inicio_impresso {
         return None;
     }
-    static RE_PDF: OnceLock<Regex> = OnceLock::new();
+    let contexto_pdf = c.get(3)?.as_str();
     let re_pdf = RE_PDF.get_or_init(|| {
         Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
             .expect("regex PDF do cabeçalho")
@@ -378,19 +392,33 @@ fn derivar_offset_do_texto_cabecalho(texto: &str) -> Option<i32> {
     if inicio_pdf == 0 || fim_pdf < inicio_pdf {
         return None;
     }
-    let extensao_impressa = fim_impresso - inicio_impresso;
-    let extensao_pdf = fim_pdf - inicio_pdf;
-    if extensao_impressa != extensao_pdf {
+    if fim_impresso - inicio_impresso != fim_pdf - inicio_pdf {
         return None;
     }
-    let offset = inicio_pdf as i64 - inicio_impresso as i64;
+    Some(ParFaixaCabecalho {
+        impressa: (inicio_impresso, fim_impresso),
+        pdf: (inicio_pdf, fim_pdf),
+    })
+}
+
+fn derivar_offset_do_par(par: &ParFaixaCabecalho) -> Option<i32> {
+    let offset = par.pdf.0 as i64 - par.impressa.0 as i64;
     i32::try_from(offset).ok()
+}
+
+fn derivar_offset_do_texto_cabecalho(texto: &str) -> Option<i32> {
+    let par = par_do_texto_cabecalho(texto)?;
+    derivar_offset_do_par(&par)
 }
 
 fn parse_faixa_cabecalho_texto(texto: &str, offset: Option<i32>) -> Option<(u32, u32)> {
     static RE_SO_PDF: OnceLock<Regex> = OnceLock::new();
     static RE_IMPRESSA_PDF: OnceLock<Regex> = OnceLock::new();
     static RE_PDF: OnceLock<Regex> = OnceLock::new();
+
+    if let Some(par) = par_do_texto_cabecalho(texto) {
+        return Some(par.pdf);
+    }
 
     let re_so_pdf = RE_SO_PDF.get_or_init(|| {
         Regex::new(r"(?i)p(?:á|a)ginas\s+do\s+PDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
@@ -406,10 +434,8 @@ fn parse_faixa_cabecalho_texto(texto: &str, offset: Option<i32>) -> Option<(u32,
     }
 
     let re_impressa_pdf = RE_IMPRESSA_PDF.get_or_init(|| {
-        Regex::new(
-            r"(?i)p(?:á|a)ginas\s+(\d+)(?:\s*[-–—−]\s*(\d+))?(?:\s*\(([^)]*?PDF\s+\d+(?:\s*[-–—−]\s*\d+)?)[^)]*\))?",
-        )
-        .expect("regex faixa cabeçalho impressa/PDF")
+        Regex::new(r"(?i)p(?:á|a)ginas\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
+            .expect("regex faixa cabeçalho impressa/PDF")
     });
     if let Some(c) = re_impressa_pdf.captures(texto) {
         let inicio_impresso = c[1].parse::<u32>().ok()?;
@@ -417,22 +443,6 @@ fn parse_faixa_cabecalho_texto(texto: &str, offset: Option<i32>) -> Option<(u32,
             .get(2)
             .and_then(|m| m.as_str().parse::<u32>().ok())
             .unwrap_or(inicio_impresso);
-        if let Some(pdf_texto) = c.get(3).map(|m| m.as_str()) {
-            let re_pdf = RE_PDF.get_or_init(|| {
-                Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
-                    .expect("regex PDF no cabeçalho")
-            });
-            if let Some(capt) = re_pdf.captures(pdf_texto) {
-                let inicio = capt[1].parse::<u32>().ok()?;
-                let fim = capt
-                    .get(2)
-                    .and_then(|m| m.as_str().parse::<u32>().ok())
-                    .unwrap_or(inicio);
-                if inicio <= fim && inicio > 0 {
-                    return Some((inicio, fim));
-                }
-            }
-        }
         if inicio_impresso <= fim_impresso && inicio_impresso > 0 {
             let inicio = converter_impressa(inicio_impresso, offset)?;
             let fim = converter_impressa(fim_impresso, offset)?;
