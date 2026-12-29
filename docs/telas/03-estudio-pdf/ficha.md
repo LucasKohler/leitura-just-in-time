@@ -34,6 +34,7 @@ Dados da captura: livro `Fundamentals of Software Architecture`, aba `Leitura` a
 - Capítulo sem relatório fica apagado e não clica, e o contador de páginas vai só até o fim do capítulo | pedido do Lucas (spec `fluxo-leitura`).
 
 ## Comparação
+2026-12-29 | claude | texto e tabelas do relatório legíveis e tese inteira no Mapa (spec `fluxo-leitura`, fatia 4); app.png refeito em 1440x900 e telas conferidas com os livros reais em 960, 1100 e 1440 de largura
 2026-12-28 | claude | modos de leitura, zoom e páginas do relatório; app.png refeito em 1440x900 e telas conferidas com os livros reais em 960x640, 1440x900 e 1918x1064
 2026-12-28 | claude | topo refeito pela spec `fluxo-leitura`; app.png refeito em 1440x900 e telas conferidas com os livros reais em 960x640 e 1918x1064
 2026-12-28 | agy (gemini-4-neon, medium) | abertas: alta 0, média 0, baixa 3 (revalidado após R1; app.png conferido em 1440x900)
