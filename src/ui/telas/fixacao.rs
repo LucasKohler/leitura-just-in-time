@@ -2025,6 +2025,9 @@ impl TelaFixacao {
     }
 
     fn processar_scroll(&mut self, ctx: &Context, geo: &GeometriaFixacao) -> bool {
+        if crate::ui::busca::entrada_bloqueada(ctx) {
+            return false;
+        }
         let Some(pos) = ctx.pointer_hover_pos() else {
             return false;
         };
@@ -2386,14 +2389,18 @@ impl TelaFixacao {
             }
         }
 
-        let (eventos, clicou_primario, pos_clique) = ctx.input(|entrada| {
-            let clicou = entrada.pointer.button_clicked(PointerButton::Primary);
-            (
-                entrada.events.clone(),
-                clicou,
-                entrada.pointer.interact_pos(),
-            )
-        });
+        let (eventos, clicou_primario, pos_clique) = if crate::ui::busca::entrada_bloqueada(ctx) {
+            (Vec::new(), false, None)
+        } else {
+            ctx.input(|entrada| {
+                let clicou = entrada.pointer.button_clicked(PointerButton::Primary);
+                (
+                    entrada.events.clone(),
+                    clicou,
+                    entrada.pointer.interact_pos(),
+                )
+            })
+        };
         if clicou_primario {
             if let Some(pos) = pos_clique {
                 let em_textarea = geo.perguntas.iter().any(|gp| {

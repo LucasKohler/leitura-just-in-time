@@ -698,7 +698,7 @@ fn navegacao_completa_biblioteca_mapa_estudio_fixacao_mapa_enviar() {
 }
 
 #[test]
-fn ctrl_k_global_volta_para_biblioteca_e_foca_busca_em_qualquer_tela() {
+fn ctrl_k_global_abre_a_busca_global_em_qualquer_tela() {
     let dir = criar_raiz_com_livro();
     let ctx = egui::Context::default();
     ctx.set_pixels_per_point(1.0);
@@ -734,17 +734,21 @@ fn ctrl_k_global_volta_para_biblioteca_e_foca_busca_em_qualquer_tela() {
         aquecer_app(&mut app, &ctx);
         assert_eq!(app.tela_atual, tela);
         executar_app(&mut app, &ctx, vec![tecla(Key::K, ctrl)]);
-        assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
-        assert!(app.biblioteca.busca_focada, "Ctrl+K deveria focar a busca");
-        executar_app(&mut app, &ctx, vec![Event::Text("Livro".to_string())]);
-        assert_eq!(app.biblioteca.busca, "Livro");
-        assert_eq!(app.biblioteca.livros_visiveis().len(), 1);
+        assert_eq!(app.tela_atual, tela, "Ctrl+K não deve sair da tela");
+        assert!(app.busca.aberta, "Ctrl+K deveria abrir a busca global");
+        executar_app(&mut app, &ctx, vec![Event::Text("Conceito".to_string())]);
+        assert_eq!(app.busca.texto, "Conceito");
+        assert!(
+            !app.busca.grupos.is_empty(),
+            "busca global deveria achar conceitos"
+        );
         executar_app(
             &mut app,
             &ctx,
             vec![tecla(Key::Escape, Modifiers::default())],
         );
-        assert!(app.biblioteca.busca.is_empty());
+        assert!(!app.busca.aberta);
+        assert!(app.busca.texto.is_empty());
     }
 }
 
@@ -1285,8 +1289,9 @@ fn ctrl_k_e_ignorado_enquanto_enviar_esta_carregando() {
 
     app.enviar.as_mut().unwrap().carregando = false;
     executar_app(&mut app, &ctx, vec![tecla(Key::K, ctrl)]);
-    assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
-    assert!(app.biblioteca.busca_focada);
+    assert_eq!(app.tela_atual, TelaAtual::Enviar);
+    assert!(app.busca.aberta);
+    assert!(!app.biblioteca.busca_focada);
 }
 
 #[test]
@@ -2257,7 +2262,8 @@ fn ctrl_k_na_fixacao_guarda_o_rascunho() {
     aquecer_app(&mut app, &ctx);
     app.fixacao.as_mut().unwrap().perguntas[0].resposta = "Meu rascunho".to_string();
     executar_app(&mut app, &ctx, vec![tecla(Key::K, Modifiers::CTRL)]);
-    assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
+    assert_eq!(app.tela_atual, TelaAtual::Fixacao);
+    assert!(app.busca.aberta);
     assert!(app.abrir_fixacao("alfa", Some(1), None));
     assert_eq!(app.fixacao.as_ref().unwrap().perguntas[0].resposta, "Meu rascunho");
 }

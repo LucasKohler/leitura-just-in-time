@@ -15,8 +15,9 @@ use crate::ui::telas::{
     AcaoBiblioteca, AcaoEnvio, AcaoEstudio, AcaoFixacao, AcaoMapa, AbaEstudio, TelaBiblioteca,
     TelaEnviar, TelaEstudio, TelaFixacao, TelaMapa,
 };
+use crate::ui::busca::{self, BuscaGlobal, GrupoBusca, ResultadoBusca};
 use crate::ui::chrome;
-use crate::ui::leitura::PreferenciasLeitura;
+use crate::ui::leitura::{ModoLeitura, PreferenciasLeitura};
 use crate::ui::tema;
 use crate::ui::telas::estudio::CapituloEstudio;
 use crate::ui::telas::fixacao::CapituloSidebar;
@@ -77,6 +78,7 @@ pub struct AppLeitor {
     pub slug_estudio: Option<String>,
     pub numero_estudio: Option<u32>,
     pub lateral_visivel: bool,
+    pub busca: BuscaGlobal,
 }
 
 impl std::fmt::Debug for AppLeitor {
@@ -129,6 +131,7 @@ impl AppLeitor {
             slug_estudio: None,
             numero_estudio: None,
             lateral_visivel: true,
+            busca: BuscaGlobal::default(),
         }
     }
 
@@ -184,6 +187,7 @@ impl AppLeitor {
     }
 
     pub fn abrir_biblioteca(&mut self) {
+        self.busca.fechar();
         self.recarregar_biblioteca();
         self.tela_atual = TelaAtual::Biblioteca;
     }
@@ -248,6 +252,7 @@ impl AppLeitor {
     }
 
     pub fn abrir_mapa(&mut self, slug: &str) -> bool {
+        self.busca.fechar();
         let Some(resumo) = self.resumo_atualizado(slug) else {
             return false;
         };
@@ -279,6 +284,7 @@ impl AppLeitor {
         numero: Option<u32>,
         pagina: Option<u32>,
     ) -> bool {
+        self.busca.fechar();
         let Some(resumo) = self.resumo_atualizado(slug) else {
             return false;
         };
@@ -408,6 +414,7 @@ impl AppLeitor {
         numero: Option<u32>,
         pagina: Option<u32>,
     ) -> bool {
+        self.busca.fechar();
         let Some(resumo) = self.resumo_atualizado(slug) else {
             return false;
         };
@@ -540,6 +547,7 @@ impl AppLeitor {
     }
 
     pub fn abrir_enviar_novo(&mut self) {
+        self.busca.fechar();
         let mut tela = TelaEnviar::nova(self.raiz.clone());
         tela.definir_seletor_arquivo(selecionar_arquivo_nativo);
         tela.lateral_visivel = self.lateral_visivel;
@@ -549,6 +557,7 @@ impl AppLeitor {
     }
 
     pub fn abrir_enviar_para_livro(&mut self, slug: &str) -> bool {
+        self.busca.fechar();
         let Some(resumo) = self.resumo_atualizado(slug) else {
             self.abrir_enviar_novo();
             return false;
@@ -588,6 +597,9 @@ impl AppLeitor {
     }
 
     fn processar_atalho_global(&mut self, ctx: &egui::Context) {
+        if self.tela_atual == TelaAtual::Biblioteca {
+            return;
+        }
         let ctrl_k = ctx.input(|entrada| {
             let pelo_estado = entrada.modifiers.ctrl && entrada.key_pressed(Key::K);
             let pelo_evento = entrada.events.iter().any(|evento| {
@@ -614,16 +626,354 @@ impl AppLeitor {
         {
             return;
         }
-        if self.tela_atual == TelaAtual::Fixacao {
-            if let Some(fixacao) = self.fixacao.as_mut() {
-                fixacao.guardar_rascunhos();
-            }
-            self.sincronizar_estado_fixacao();
+        if self.busca.aberta {
+            self.busca.selecionar_tudo();
+            return;
         }
-        if self.tela_atual != TelaAtual::Biblioteca {
-            self.abrir_biblioteca();
-            self.biblioteca.busca_focada = true;
-            self.biblioteca.busca.clear();
+        self.abrir_busca_global();
+    }
+
+    fn guardar_rascunho_fixacao(&mut self) {
+        if let Some(fixacao) = self.fixacao.as_mut() {
+            fixacao.guardar_rascunhos();
+        }
+        self.sincronizar_estado_fixacao();
+    }
+
+    fn fechar_seletores(&mut self) {
+        if let Some(mapa) = self.mapa.as_mut() {
+            mapa.seletor_livro_aberto = false;
+        }
+        if let Some(estudio) = self.estudio.as_mut() {
+            estudio.seletor_livro_aberto = false;
+        }
+        if let Some(fixacao) = self.fixacao.as_mut() {
+            fixacao.seletor_livro_aberto = false;
+        }
+    }
+
+    fn abrir_busca_global(&mut self) {
+        if self.tela_atual == TelaAtual::Biblioteca {
+            return;
+        }
+        if self.tela_atual == TelaAtual::Enviar
+            && self
+                .enviar
+                .as_ref()
+                .is_some_and(|enviar| enviar.carregando)
+        {
+            return;
+        }
+        if self.tela_atual == TelaAtual::Fixacao {
+            self.guardar_rascunho_fixacao();
+        }
+        self.fechar_seletores();
+        self.busca.abrir();
+    }
+
+    fn campo_busca_atual(&self) -> Option<egui::Rect> {
+        match self.tela_atual {
+            TelaAtual::Biblioteca => self.biblioteca.ultimo_topo.busca,
+            TelaAtual::Mapa => self.mapa.as_ref().and_then(|tela| tela.ultimo_topo.busca),
+            TelaAtual::Estudio => self.estudio.as_ref().and_then(|tela| tela.ultimo_topo.busca),
+            TelaAtual::Fixacao => self.fixacao.as_ref().and_then(|tela| tela.ultimo_topo.busca),
+            TelaAtual::Enviar => self.enviar.as_ref().and_then(|tela| tela.ultimo_topo.busca),
+        }
+    }
+
+    fn fechar_busca_global(&mut self, ctx: &egui::Context) {
+        self.busca.fechar();
+        busca::publicar_aberta(ctx, false);
+    }
+
+    fn atualizar_resultados_busca_global(&mut self, ctx: &egui::Context) {
+        if !self.busca.aberta {
+            return;
+        }
+        let consulta = self.busca.texto.trim().to_string();
+        if self.busca.ultima_consulta.as_deref() == Some(consulta.as_str()) {
+            return;
+        }
+        self.busca.ultima_consulta = Some(consulta.clone());
+        self.busca.atualizacoes = self.busca.atualizacoes.saturating_add(1);
+        self.busca.selecao = 0;
+        self.busca.scroll_lista = 0.0;
+        if consulta.is_empty() {
+            self.busca.grupos.clear();
+            return;
+        }
+        let grupos = if self.tela_atual == TelaAtual::Enviar {
+            self.resultados_busca_enviar(&consulta)
+        } else {
+            self.resultados_busca_livro_atual(&consulta)
+        };
+        self.busca.grupos = grupos;
+        if self.busca.selecao >= self.busca.total_itens() {
+            self.busca.selecao = self.busca.total_itens().saturating_sub(1);
+        }
+        let _ = ctx;
+    }
+
+    fn resultados_busca_livro_atual(&mut self, consulta: &str) -> Vec<GrupoBusca> {
+        let slug = match self.tela_atual {
+            TelaAtual::Mapa => self.mapa.as_ref().map(|tela| tela.slug.clone()),
+            TelaAtual::Estudio => self.slug_estudio.clone(),
+            TelaAtual::Fixacao => self
+                .fixacao
+                .as_ref()
+                .map(|tela| tela.livro_slug.clone()),
+            TelaAtual::Enviar => Some(String::new()),
+            TelaAtual::Biblioteca => Some(String::new()),
+        };
+        let Some(slug) = slug.filter(|slug| !slug.is_empty()) else {
+            return Vec::new();
+        };
+        let Some(resumo) = self.resumo_por_slug(&slug).cloned() else {
+            return Vec::new();
+        };
+        let relatorios = listar_relatorios(&self.raiz, &slug);
+        let motor = self.abrir_motor_com_cache(&resumo).ok();
+        let total_motor = motor
+            .as_ref()
+            .map(|motor| motor.total_paginas())
+            .unwrap_or(0);
+        let total = if total_motor > 0 {
+            total_motor
+        } else {
+            total_paginas_fallback(&resumo)
+        };
+        let com_paginas = capitulos_com_paginas_com_lista(
+            &self.raiz,
+            &slug,
+            &resumo,
+            total,
+            &relatorios,
+        );
+        let disponiveis: Vec<PaginasDisponiveis> = com_paginas
+            .iter()
+            .map(|(_, paginas)| paginas.clone())
+            .collect();
+        let mut tela_mapa = TelaMapa::de_resumo_com_relatorios(&resumo, &relatorios);
+        tela_mapa.aplicar_paginas_disponiveis(&disponiveis);
+        let termo = normalizar_consulta_global(consulta);
+        let offset = resumo.mapa.as_ref().and_then(|mapa| mapa.offset_pdf);
+
+        let mut capitulos = Vec::new();
+        for capitulo in tela_mapa
+            .capitulos
+            .iter()
+            .filter(|capitulo| capitulo.relatorio_pronto)
+        {
+            let alvo = normalizar_consulta_global(&capitulo.rotulo);
+            let titulo = normalizar_consulta_global(&capitulo.titulo);
+            if alvo.contains(&termo) || titulo.contains(&termo) {
+                capitulos.push(ResultadoBusca::Capitulo {
+                    slug: slug.clone(),
+                    numero: capitulo.numero,
+                    rotulo: capitulo.rotulo.clone(),
+                });
+                if capitulos.len() >= 5 {
+                    break;
+                }
+            }
+        }
+
+        let mut conceitos = Vec::new();
+        for conceito in &tela_mapa.conceitos {
+            if !normalizar_consulta_global(&conceito.conceito).contains(&termo) {
+                continue;
+            }
+            let Some(destino) = conceito
+                .destinos
+                .iter()
+                .find(|destino| destino.disponivel && destino.pagina_pdf.is_some())
+            else {
+                continue;
+            };
+            let Some(pagina) = destino.pagina_pdf else {
+                continue;
+            };
+            let paginas = capitulo_para_pagina_disponivel(&com_paginas, pagina)
+                .and_then(|numero| {
+                    com_paginas
+                        .iter()
+                        .find(|(numero_cap, _)| *numero_cap == numero)
+                        .map(|(_, paginas)| paginas)
+                });
+            let impressa = paginas
+                .map(|paginas| paginas.numero_impresso(pagina))
+                .unwrap_or_else(|| numero_impresso(pagina, offset));
+            conceitos.push(ResultadoBusca::Conceito {
+                slug: slug.clone(),
+                livro_titulo: None,
+                nome: conceito.conceito.clone(),
+                pagina_pdf: Some(pagina),
+                pagina_rotulo: format!("p. {impressa}"),
+            });
+            if conceitos.len() >= 5 {
+                break;
+            }
+        }
+
+        let mut trechos = Vec::new();
+        let letras = consulta.chars().filter(|c| c.is_alphanumeric()).count();
+        if let Some(motor) = motor.as_ref() {
+            if letras >= 2 && !com_paginas.is_empty() {
+                let mut vistos = std::collections::HashSet::new();
+                for ocorrencia in motor.buscar_texto(consulta) {
+                    let pagina = ocorrencia.pagina_1based as u32;
+                    let Some(numero_capitulo) =
+                        capitulo_para_pagina_disponivel(&com_paginas, pagina)
+                    else {
+                        continue;
+                    };
+                    let Some((_, paginas)) = com_paginas
+                        .iter()
+                        .find(|(numero, _)| *numero == numero_capitulo)
+                    else {
+                        continue;
+                    };
+                    if !paginas.contem(pagina) {
+                        continue;
+                    }
+                    // Um trecho por página: o termo destacado mostra os outros ao abrir.
+                    if !vistos.insert(pagina) {
+                        continue;
+                    }
+                    let termo = busca::termo_no_trecho(&ocorrencia.trecho, consulta);
+                    trechos.push(ResultadoBusca::Trecho {
+                        slug: slug.clone(),
+                        capitulo: numero_capitulo,
+                        pagina_pdf: pagina,
+                        pagina_rotulo: format!("p. {}", paginas.numero_impresso(pagina)),
+                        texto: busca::aparar_trecho(&ocorrencia.trecho, consulta),
+                        termo,
+                    });
+                    if trechos.len() >= 8 {
+                        break;
+                    }
+                }
+            }
+        }
+
+        let mut grupos = Vec::new();
+        if !capitulos.is_empty() {
+            grupos.push(GrupoBusca::novo("Capítulos", capitulos));
+        }
+        if !conceitos.is_empty() {
+            grupos.push(GrupoBusca::novo("Conceitos", conceitos));
+        }
+        if !trechos.is_empty() {
+            grupos.push(GrupoBusca::novo("Trechos do livro", trechos));
+        }
+        grupos
+    }
+
+    fn resultados_busca_enviar(&mut self, consulta: &str) -> Vec<GrupoBusca> {
+        let rapidos = biblioteca::buscar_rapido(&self.resumos, consulta);
+        let mut livros = Vec::new();
+        let mut conceitos = Vec::new();
+        let mut disponibilidade: std::collections::HashMap<String, Vec<(u32, PaginasDisponiveis)>> =
+            std::collections::HashMap::new();
+        for resultado in rapidos {
+            match resultado {
+                biblioteca::ResultadoBuscaRapida::Livro { slug, titulo, .. } => {
+                    if livros.len() < 5 {
+                        livros.push(ResultadoBusca::Livro { slug, titulo });
+                    }
+                }
+                biblioteca::ResultadoBuscaRapida::Conceito {
+                    slug_livro,
+                    titulo_livro,
+                    conceito,
+                    pagina_pdf,
+                    ..
+                } => {
+                    if conceitos.len() >= 5 {
+                        continue;
+                    }
+                    let Some(pagina) = pagina_pdf else {
+                        continue;
+                    };
+                    let paginas = disponibilidade.entry(slug_livro.clone()).or_insert_with(|| {
+                        let Some(resumo) = self.resumo_por_slug(&slug_livro).cloned() else {
+                            return Vec::new();
+                        };
+                        let relatorios = listar_relatorios(&self.raiz, &slug_livro);
+                        let total = total_paginas_fallback(&resumo);
+                        capitulos_com_paginas_com_lista(
+                            &self.raiz,
+                            &slug_livro,
+                            &resumo,
+                            total,
+                            &relatorios,
+                        )
+                    });
+                    let disponivel = paginas
+                        .iter()
+                        .any(|(_, disponiveis)| disponiveis.contem(pagina));
+                    if !disponivel {
+                        continue;
+                    }
+                    conceitos.push(ResultadoBusca::Conceito {
+                        slug: slug_livro,
+                        livro_titulo: Some(titulo_livro),
+                        nome: conceito,
+                        pagina_pdf: Some(pagina),
+                        pagina_rotulo: String::new(),
+                    });
+                }
+            }
+        }
+        let mut grupos = Vec::new();
+        if !livros.is_empty() {
+            grupos.push(GrupoBusca::novo("Livros", livros));
+        }
+        if !conceitos.is_empty() {
+            grupos.push(GrupoBusca::novo("Conceitos", conceitos));
+        }
+        grupos
+    }
+
+    fn executar_resultado_busca(&mut self, ctx: &egui::Context, resultado: ResultadoBusca) {
+        if self.tela_atual == TelaAtual::Fixacao {
+            self.guardar_rascunho_fixacao();
+        }
+        self.fechar_busca_global(ctx);
+        let modo_texto = self.preferencias_leitura.modo == ModoLeitura::Texto;
+        match resultado {
+            ResultadoBusca::Livro { slug, .. } => {
+                if !self.abrir_estudio(&slug, None, None) {
+                    self.abrir_mapa(&slug);
+                }
+            }
+            ResultadoBusca::Capitulo { slug, numero, .. } => {
+                self.abrir_estudio(&slug, Some(numero), None);
+            }
+            ResultadoBusca::Conceito {
+                slug, pagina_pdf, ..
+            } => {
+                if modo_texto {
+                    self.preferencias_leitura.modo = ModoLeitura::Hibrido;
+                }
+                self.abrir_estudio(&slug, None, pagina_pdf);
+            }
+            ResultadoBusca::Trecho {
+                slug,
+                capitulo,
+                pagina_pdf,
+                termo,
+                ..
+            } => {
+                if modo_texto {
+                    self.preferencias_leitura.modo = ModoLeitura::Hibrido;
+                }
+                if self.abrir_estudio(&slug, Some(capitulo), Some(pagina_pdf)) {
+                    if let Some(estudio) = self.estudio.as_mut() {
+                        estudio.definir_termo_busca_ativo(Some(termo));
+                    }
+                }
+            }
         }
     }
 
@@ -877,7 +1227,20 @@ impl AppLeitor {
     pub fn mostrar(&mut self, ctx: &egui::Context) {
         tema::aplicar_tema(ctx);
         self.aplicar_estado_comum();
+        if self.tela_atual == TelaAtual::Enviar
+            && self
+                .enviar
+                .as_ref()
+                .is_some_and(|enviar| enviar.carregando)
+            && self.busca.aberta
+        {
+            self.busca.fechar();
+        }
         self.processar_atalho_global(ctx);
+        busca::publicar_aberta(
+            ctx,
+            self.tela_atual != TelaAtual::Biblioteca && self.busca.aberta,
+        );
 
         match self.tela_atual {
             TelaAtual::Biblioteca => {
@@ -1087,7 +1450,66 @@ impl AppLeitor {
                 }
             }
         }
+
+        if self.tela_atual != TelaAtual::Biblioteca {
+            let tela_rect = ctx.screen_rect();
+            let campo = self.campo_busca_atual();
+            if !self.busca.aberta {
+                if let Some(campo) = campo {
+                    let clicou_campo = ctx.input(|entrada| {
+                        entrada.pointer.button_clicked(egui::PointerButton::Primary)
+                            && entrada
+                                .pointer
+                                .interact_pos()
+                                .is_some_and(|pos| campo.contains(pos))
+                    });
+                    let carregando = self.tela_atual == TelaAtual::Enviar
+                        && self
+                            .enviar
+                            .as_ref()
+                            .is_some_and(|enviar| enviar.carregando);
+                    if clicou_campo && !carregando {
+                        self.abrir_busca_global();
+                        self.busca.ultimo_campo = Some(campo);
+                    }
+                }
+            } else {
+                self.busca.ultimo_campo = campo;
+            }
+            if self.busca.aberta {
+                busca::publicar_aberta(ctx, true);
+                busca::bloquear_fundo(ctx, tela_rect);
+                busca::mostrar_campo(ctx, &mut self.busca, tela_rect);
+                if self.busca.aberta {
+                    self.atualizar_resultados_busca_global(ctx);
+                    busca::mostrar_lista(ctx, &mut self.busca, tela_rect);
+                    if let Some(resultado) = self.busca.acao.take() {
+                        self.executar_resultado_busca(ctx, resultado);
+                    }
+                }
+            } else {
+                busca::publicar_aberta(ctx, false);
+            }
+        } else {
+            busca::publicar_aberta(ctx, false);
+        }
     }
+}
+
+fn numero_impresso(pagina: u32, offset: Option<i32>) -> u32 {
+    match offset {
+        Some(offset) => (pagina as i64 - offset as i64).max(1) as u32,
+        None => pagina,
+    }
+}
+
+fn normalizar_consulta_global(texto: &str) -> String {
+    let sem_acento: String = texto
+        .to_lowercase()
+        .chars()
+        .map(pdf::remover_acento)
+        .collect();
+    sem_acento.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl eframe::App for AppLeitor {

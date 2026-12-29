@@ -548,6 +548,7 @@ pub fn desenhar_barra_superior_com_lateral(
 
 pub fn tratar_escape_seletor(ctx: &egui::Context, aberto: &mut bool) -> bool {
     if *aberto
+        && !crate::ui::busca::entrada_bloqueada(ctx)
         && ctx.input_mut(|entrada| {
             entrada.consume_key(Modifiers::NONE, Key::Escape)
         })
@@ -771,7 +772,7 @@ pub fn mostrar_lista_livros(
     scroll: &mut f32,
     fechar_fora: bool,
 ) -> Option<String> {
-    if !*aberto || livros.len() <= 1 {
+    if !*aberto || livros.len() <= 1 || crate::ui::busca::entrada_bloqueada(ctx) {
         return None;
     }
     let layout_inicial = layout_lista_livros(seletor, tela, livros.len(), *scroll);

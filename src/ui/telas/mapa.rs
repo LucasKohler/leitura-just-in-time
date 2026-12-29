@@ -1223,6 +1223,9 @@ impl TelaMapa {
     }
 
     fn processar_entrada_busca(&mut self, ctx: &Context, area: Rect) {
+        if crate::ui::busca::entrada_bloqueada(ctx) {
+            return;
+        }
         let rect_busca = self.rect_busca_conceito(area);
         let id_busca = Id::new(ID_BUSCA_CONCEITO);
         let (clique_busca, clique_fora, eventos) = ctx.input(|entrada| {
@@ -1511,7 +1514,10 @@ impl TelaMapa {
 
         let mut geo = self.calcular_layout(area);
         let delta_roda = ctx.input(|entrada| entrada.raw_scroll_delta.y);
-        if !self.seletor_livro_aberto && delta_roda.abs() > f32::EPSILON {
+        if !self.seletor_livro_aberto
+            && !crate::ui::busca::entrada_bloqueada(&ctx)
+            && delta_roda.abs() > f32::EPSILON
+        {
             if let Some(posicao) = ctx.input(|entrada| entrada.pointer.hover_pos()) {
                 if geo.tabela_viewport.contains(posicao) || geo.cabecalho_tabela.contains(posicao) {
                     if geo.max_scroll_capitulos > 0.0 {

@@ -810,6 +810,9 @@ impl TelaEnviar {
     }
 
     fn processar_entrada(&mut self, ctx: &Context) {
+        if crate::ui::busca::entrada_bloqueada(ctx) {
+            return;
+        }
         let arquivos_soltos = ctx.input(|entrada| entrada.raw.dropped_files.clone());
         if let Some(caminho) = arquivos_soltos.into_iter().find_map(|arquivo| arquivo.path) {
             self.selecionar_arquivo(caminho);
@@ -975,9 +978,10 @@ impl TelaEnviar {
             TEXTO_PRIMARIO,
         );
 
-        let clique_fora_campos = ctx.input(|entrada| {
-            entrada.pointer.button_clicked(PointerButton::Primary)
-                && entrada
+        let clique_fora_campos = !crate::ui::busca::entrada_bloqueada(&ctx)
+            && ctx.input(|entrada| {
+                entrada.pointer.button_clicked(PointerButton::Primary)
+                    && entrada
                     .pointer
                     .interact_pos()
                     .map_or(false, |pos| {
