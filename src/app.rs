@@ -460,6 +460,12 @@ impl AppLeitor {
         {
             return;
         }
+        if self.tela_atual == TelaAtual::Fixacao {
+            if let Some(fixacao) = self.fixacao.as_mut() {
+                fixacao.guardar_rascunhos();
+            }
+            self.sincronizar_estado_fixacao();
+        }
         if self.tela_atual != TelaAtual::Biblioteca {
             self.abrir_biblioteca();
             self.biblioteca.busca_focada = true;
@@ -1247,6 +1253,18 @@ fn estado_para_biblioteca(estado: &EstadoLocal, resumos: &[ResumoLivro]) -> Esta
     sanitizado
 }
 
+/// Um rascunho nunca substitui a resposta que outra janela já verificou.
+fn mesclar_resposta(disco: &mut EstadoLocal, chave: &str, local: &estado::RespostaSalva) {
+    match disco.respostas.get_mut(chave) {
+        Some(salva) if salva.verificada && !local.verificada => {
+            salva.gabarito_revelado |= local.gabarito_revelado;
+        }
+        _ => {
+            disco.respostas.insert(chave.to_string(), local.clone());
+        }
+    }
+}
+
 fn mesclar_estado_local(
     base: &EstadoLocal,
     local: &EstadoLocal,
@@ -1277,7 +1295,7 @@ fn mesclar_estado_local(
     for (chave, valor_base) in &base.respostas {
         match local.respostas.get(chave) {
             Some(valor_local) if valor_local != valor_base => {
-                disco.respostas.insert(chave.clone(), valor_local.clone());
+                mesclar_resposta(&mut disco, chave, valor_local);
             }
             None => {
                 disco.respostas.remove(chave);
@@ -1287,7 +1305,7 @@ fn mesclar_estado_local(
     }
     for (chave, valor_local) in &local.respostas {
         if !base.respostas.contains_key(chave) {
-            disco.respostas.insert(chave.clone(), valor_local.clone());
+            mesclar_resposta(&mut disco, chave, valor_local);
         }
     }
     disco

@@ -2206,3 +2206,46 @@ fn roda_do_mouse_nao_move_o_mapa_com_a_lista_de_livros_aberta() {
     executar_app_em(&mut app, &ctx, screen, roda());
     assert!(app.mapa.as_ref().unwrap().scroll_capitulos > 0.0);
 }
+
+#[test]
+fn rascunho_nao_substitui_resposta_verificada_em_outra_janela() {
+    let dir = criar_raiz_com_dois_livros();
+    let screen = quadro_de_tamanho(1440.0, 900.0);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    aquecer_app_em(&mut app, &ctx, screen);
+
+    let enunciado = app.fixacao.as_ref().unwrap().perguntas[0].enunciado.clone();
+    let mut disco = estado::carregar_estado(dir.path());
+    estado::registrar_resposta(&mut disco, "alfa", "01", &enunciado, "Resposta verificada")
+        .expect("registrar na outra janela");
+    estado::salvar_estado(dir.path(), &disco).expect("salvar pela outra janela");
+
+    app.fixacao.as_mut().unwrap().perguntas[0].resposta = "Rascunho".to_string();
+    let mut tempo = 0.5;
+    let biblioteca = topo_da_tela(&app).migalhas[0].center();
+    clicar_com_quadros(&mut app, &ctx, screen, biblioteca, &mut tempo);
+    assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
+
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    let pergunta = &app.fixacao.as_ref().unwrap().perguntas[0];
+    assert_eq!(pergunta.resposta, "Resposta verificada");
+    assert!(pergunta.resposta_verificada.is_some());
+}
+
+#[test]
+fn ctrl_k_na_fixacao_guarda_o_rascunho() {
+    let dir = criar_raiz_com_dois_livros();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    aquecer_app(&mut app, &ctx);
+    app.fixacao.as_mut().unwrap().perguntas[0].resposta = "Meu rascunho".to_string();
+    executar_app(&mut app, &ctx, vec![tecla(Key::K, Modifiers::CTRL)]);
+    assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    assert_eq!(app.fixacao.as_ref().unwrap().perguntas[0].resposta, "Meu rascunho");
+}
