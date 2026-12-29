@@ -25,3 +25,4 @@ Fatias: 4, no `tasks.md`
 Páginas disponíveis: lista ordenada calculada do cabeçalho do relatório ("PDF 41–60"), com o mapa como reserva, mais as citações navegáveis. EPUB não tem páginas fixas: fica sem limite.
 Nitidez: hoje a página é desenhada em `zoom_pct / 100` e esticada; passa a ser desenhada no tamanho exibido.
 Conferir em 960x640, 1440x900 e 1918x1064. As capturas `app.png` e as fichas das telas mudam; as diferenças do protótipo ficam registradas nelas.
+Limite aceito pelo Lucas em 2026-12-28 ("Pode fazer o merge"), já existente antes deste change: com a mesma pergunta aberta em duas janelas, se uma salva o rascunho no instante em que a outra salva a resposta verificada, a verificada pode se perder, porque ler, mesclar e gravar o arquivo de estado não é uma operação única.

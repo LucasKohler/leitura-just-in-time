@@ -1,6 +1,6 @@
 # Tasks — fluxo-leitura
 
-- [ ] 1.1 [worker] Topo que funciona: caminho clicável, menu lateral, troca de livro, sem enfeites (cenários 1, 2, 11)
+- [x] 1.1 [worker] Topo que funciona: caminho clicável, menu lateral, troca de livro, sem enfeites (cenários 1, 2, 11)
   - ALVOS: `src/ui/chrome.rs`, `src/app.rs`, `src/ui/telas/biblioteca.rs`, `src/ui/telas/mapa.rs`, `src/ui/telas/estudio.rs`, `src/ui/telas/fixacao.rs`, `src/ui/telas/enviar.rs`, `tests/fluxo_integrado.rs`
   - DEPENDE DE: nada
   - REF: `openspec/changes/fluxo-leitura/proposal.md`
