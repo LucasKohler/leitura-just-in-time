@@ -57,3 +57,4 @@
 2026-12-28 | revisão páginas e modos R3 (autorizada pelo Lucas): 5 achados (4 médias, 1 baixa), decisão com o Lucas | revisão | ok (cargo test) | - | 3 | codex ctx_fd6423bb523b | claude
 2026-12-29 | fluxo-leitura 3 busca do topo e 5 achados da R3 do PR 20 | aceita | ok (cargo test) | - | 1 | pi | claude
 2026-12-29 | revisão busca R1 (PR 22): 5 achados (2 altas, 2 médias, 1 baixa), 4 aceitos e 1 recusado (relatório sem páginas fica livre por decisão do PR 20) | revisão | ok (cargo test) | - | 1 | codex ctx_3c6a9746402f | claude
+2026-12-29 | correções R1 do PR 22: 4 achados, mais a busca que reabria o PDF a cada letra (corrigida pelo orquestrador) | aceita | ok (cargo test) | - | 1 | pi | claude
