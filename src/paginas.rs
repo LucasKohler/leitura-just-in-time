@@ -366,8 +366,7 @@ fn derivar_offset_do_texto_cabecalho(texto: &str) -> Option<i32> {
     }
     static RE_PDF: OnceLock<Regex> = OnceLock::new();
     let re_pdf = RE_PDF.get_or_init(|| {
-        Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
-            .expect("regex PDF do cabeçalho")
+        Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?").expect("regex PDF do cabeçalho")
     });
     let pdf = re_pdf.captures(contexto_pdf)?;
     let inicio_pdf = pdf[1].parse::<u32>().ok()?;
@@ -444,8 +443,7 @@ fn parse_faixa_cabecalho_texto(texto: &str, offset: Option<i32>) -> Option<(u32,
     }
 
     let re_pdf = RE_PDF.get_or_init(|| {
-        Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
-            .expect("regex PDF no cabeçalho")
+        Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?").expect("regex PDF no cabeçalho")
     });
     if let Some(c) = re_pdf.captures(texto) {
         let inicio = c[1].parse::<u32>().ok()?;

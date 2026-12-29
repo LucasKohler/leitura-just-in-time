@@ -26,10 +26,14 @@ pub struct LeitorEpub {
 
 impl LeitorEpub {
     pub fn abrir(caminho: &Path) -> Result<Self, String> {
-        let arquivo = File::open(caminho)
-            .map_err(|erro| format!("não foi possível abrir o EPUB {}: {erro}", caminho.display()))?;
-        let mut zip = ZipArchive::new(arquivo)
-            .map_err(|erro| format!("EPUB inválido (ZIP): {erro}"))?;
+        let arquivo = File::open(caminho).map_err(|erro| {
+            format!(
+                "não foi possível abrir o EPUB {}: {erro}",
+                caminho.display()
+            )
+        })?;
+        let mut zip =
+            ZipArchive::new(arquivo).map_err(|erro| format!("EPUB inválido (ZIP): {erro}"))?;
 
         let container = ler_arquivo_zip(&mut zip, "META-INF/container.xml")?;
         let opf_path = extrair_container_xml(&container)?;
@@ -39,9 +43,10 @@ impl LeitorEpub {
         let base_opf = diretorio_pai(&opf_path);
         let mut capitulos = Vec::new();
         for (indice_zero, idref) in pacote.spine.iter().enumerate() {
-            let href = pacote.manifest.get(idref).ok_or_else(|| {
-                format!("spine referencia item ausente no manifest: {idref}")
-            })?;
+            let href = pacote
+                .manifest
+                .get(idref)
+                .ok_or_else(|| format!("spine referencia item ausente no manifest: {idref}"))?;
             let conteudo = ler_item_zip(&mut zip, base_opf, href)?;
             let indice = indice_zero + 1;
             let extraido = extrair_xhtml(&conteudo, &format!("Capítulo {indice}"))?;
@@ -137,11 +142,7 @@ fn ler_arquivo_zip(zip: &mut ZipArchive<File>, nome: &str) -> Result<String, Str
     Ok(conteudo)
 }
 
-fn ler_item_zip(
-    zip: &mut ZipArchive<File>,
-    base_opf: &str,
-    href: &str,
-) -> Result<String, String> {
+fn ler_item_zip(zip: &mut ZipArchive<File>, base_opf: &str, href: &str) -> Result<String, String> {
     let href_limpo = href.split('#').next().unwrap_or(href);
     let href_limpo = href_limpo.split('?').next().unwrap_or(href_limpo);
     let decodificado = percent_decodificar(href_limpo);
@@ -176,9 +177,10 @@ fn percent_decodificar(texto: &str) -> String {
     let mut indice = 0usize;
     while indice < bytes.len() {
         if bytes[indice] == b'%' && indice + 2 < bytes.len() {
-            if let (Some(alto), Some(baixo)) =
-                (valor_hexadecimal(bytes[indice + 1]), valor_hexadecimal(bytes[indice + 2]))
-            {
+            if let (Some(alto), Some(baixo)) = (
+                valor_hexadecimal(bytes[indice + 1]),
+                valor_hexadecimal(bytes[indice + 2]),
+            ) {
                 saida.push((alto << 4) | baixo);
                 indice += 3;
                 continue;
@@ -252,9 +254,7 @@ fn extrair_opf(xml: &str) -> Result<PacoteOpf, String> {
             Ok(Event::Start(tag)) | Ok(Event::Empty(tag)) => {
                 let nome = nome_tag(&tag);
                 if nome == "item" {
-                    if let (Some(id), Some(href)) =
-                        (atributo(&tag, "id"), atributo(&tag, "href"))
-                    {
+                    if let (Some(id), Some(href)) = (atributo(&tag, "id"), atributo(&tag, "href")) {
                         manifest.insert(id, href);
                     }
                 } else if nome == "itemref" {
@@ -336,8 +336,8 @@ fn extrair_xhtml(xml: &str, titulo_padrao: &str) -> Result<ConteudoXhtml, String
                         dentro_heading = true;
                         texto.push('\n');
                     }
-                    "p" | "div" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-                    | "blockquote" | "section" | "article" | "tr" | "br"
+                    "p" | "div" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote"
+                    | "section" | "article" | "tr" | "br"
                         if !dentro_head && ignorar == 0 =>
                     {
                         texto.push('\n');

@@ -27,7 +27,8 @@ pub enum ModoLeitura {
 }
 
 impl ModoLeitura {
-    pub const TODOS: [ModoLeitura; 3] = [ModoLeitura::Texto, ModoLeitura::Hibrido, ModoLeitura::Pdf];
+    pub const TODOS: [ModoLeitura; 3] =
+        [ModoLeitura::Texto, ModoLeitura::Hibrido, ModoLeitura::Pdf];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,9 +65,7 @@ impl PreferenciasLeitura {
         };
         match self.zoom {
             Zoom::Largura => Self::largura_disponivel(largura_painel).min(LARGURA_PAGINA_MAX),
-            Zoom::Pct(pct) => {
-                pontos * (pct.clamp(50, 300) as f32 / 100.0) * PX_POR_PONTO_100
-            }
+            Zoom::Pct(pct) => pontos * (pct.clamp(50, 300) as f32 / 100.0) * PX_POR_PONTO_100,
         }
     }
 
@@ -148,11 +147,9 @@ pub fn carregar_textura_imagem(
         let escala = max_side as f32 / largura.max(altura) as f32;
         let nova_largura = ((largura as f32 * escala).floor() as usize).max(1);
         let nova_altura = ((altura as f32 * escala).floor() as usize).max(1);
-        if let Some(original) = image::RgbaImage::from_raw(
-            largura as u32,
-            altura as u32,
-            rgba.to_vec(),
-        ) {
+        if let Some(original) =
+            image::RgbaImage::from_raw(largura as u32, altura as u32, rgba.to_vec())
+        {
             let reduzida = image::imageops::resize(
                 &original,
                 nova_largura as u32,
@@ -307,9 +304,7 @@ pub fn pintar_controle_modo(
 }
 
 fn tecla_ativacao(ui: &Ui) -> bool {
-    ui.input(|entrada| {
-        entrada.key_pressed(Key::Enter) || entrada.key_pressed(Key::Space)
-    })
+    ui.input(|entrada| entrada.key_pressed(Key::Enter) || entrada.key_pressed(Key::Space))
 }
 
 fn desenhar_icone_modo(painter: &Painter, centro: Pos2, indice: usize, cor: Color32) {

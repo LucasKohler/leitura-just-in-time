@@ -32,7 +32,12 @@ fn validar_captura_1440x900(caminho: &Path) {
     let mut pixels_nao_vazios = 0usize;
     for pixel in imagem.pixels() {
         let [r, g, b, a] = pixel.0;
-        assert_eq!(a, 255, "captura deveria ser RGBA opaca: {}", caminho.display());
+        assert_eq!(
+            a,
+            255,
+            "captura deveria ser RGBA opaca: {}",
+            caminho.display()
+        );
         if [r, g, b, a] != [0, 0, 0, 0] {
             pixels_nao_vazios += 1;
         }
@@ -50,16 +55,8 @@ fn validar_captura_1440x900(caminho: &Path) {
     );
 }
 
-fn capturar_e_publicar(
-    dir: &Path,
-    nome: &str,
-    mut desenhar: impl FnMut(&egui::Context),
-) {
-    let temporario = dir.join(format!(
-        ".tmp-consolidado-{}-{}",
-        std::process::id(),
-        nome
-    ));
+fn capturar_e_publicar(dir: &Path, nome: &str, mut desenhar: impl FnMut(&egui::Context)) {
+    let temporario = dir.join(format!(".tmp-consolidado-{}-{}", std::process::id(), nome));
     let destino = dir.join(nome);
     let _ = fs::remove_file(&temporario);
     captura::capturar_1440x900(&temporario, |ctx| desenhar(ctx))

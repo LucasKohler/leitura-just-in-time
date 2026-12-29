@@ -15,8 +15,7 @@ fn re_impressa() -> &'static Regex {
 fn re_pdf() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
-            .expect("regex de citação PDF válida")
+        Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?").expect("regex de citação PDF válida")
     })
 }
 
@@ -74,15 +73,8 @@ pub fn extrair_citacoes(texto: &str, offset: Option<i32>) -> Vec<CitacaoPagina> 
         let Ok(inicio) = capturas[1].parse::<u32>() else {
             continue;
         };
-        let fim = capturas
-            .get(2)
-            .and_then(|m| m.as_str().parse::<u32>().ok());
-        let citacao = citacao_intervalo(
-            marca.as_str().to_string(),
-            inicio,
-            fim,
-            offset,
-        );
+        let fim = capturas.get(2).and_then(|m| m.as_str().parse::<u32>().ok());
+        let citacao = citacao_intervalo(marca.as_str().to_string(), inicio, fim, offset);
         achadas.push(Achada {
             posicao: marca.start(),
             citacao,
@@ -150,9 +142,7 @@ pub fn extrair_citacoes_tabela(celula: &str, offset: Option<i32>) -> Vec<Citacao
             continue;
         }
 
-        if token.to_lowercase().contains("pdf")
-            || re_impressa().is_match(token)
-        {
+        if token.to_lowercase().contains("pdf") || re_impressa().is_match(token) {
             let citacoes = extrair_citacoes(token, offset);
             if !citacoes.is_empty() {
                 resultado.extend(citacoes);
@@ -164,9 +154,7 @@ pub fn extrair_citacoes_tabela(celula: &str, offset: Option<i32>) -> Vec<Citacao
             let Ok(inicio) = capturas[1].parse::<u32>() else {
                 continue;
             };
-            let fim = capturas
-                .get(2)
-                .and_then(|m| m.as_str().parse::<u32>().ok());
+            let fim = capturas.get(2).and_then(|m| m.as_str().parse::<u32>().ok());
             let aberto = capturas.get(3).is_some() && fim.is_none();
             let texto_original = token.to_string();
             if aberto {
@@ -180,12 +168,7 @@ pub fn extrair_citacoes_tabela(celula: &str, offset: Option<i32>) -> Vec<Citacao
                     explicita_pdf: false,
                 });
             } else {
-                resultado.push(citacao_intervalo(
-                    texto_original,
-                    inicio,
-                    fim,
-                    offset,
-                ));
+                resultado.push(citacao_intervalo(texto_original, inicio, fim, offset));
             }
         }
     }
