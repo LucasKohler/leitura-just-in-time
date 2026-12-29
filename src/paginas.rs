@@ -65,8 +65,20 @@ impl PaginasDisponiveis {
 
         let mut citadas = BTreeSet::new();
         if let Some(relatorio) = relatorio {
-            for bloco in &relatorio.blocos {
+            // A faixa escrita em PDF já vale pelo cabeçalho: a impressa que a acompanha não é citação.
+            let impressa_do_cabecalho = faixa_cabecalho
+                .and_then(|_| texto_do_cabecalho(relatorio))
+                .and_then(par_do_texto_cabecalho)
+                .map(|par| par.impressa);
+            for (indice, bloco) in relatorio.blocos.iter().enumerate() {
                 for citacao in citacoes_do_bloco(bloco) {
+                    if indice == 1 && impressa_do_cabecalho.is_some() {
+                        let inicio = citacao.pagina_impressa_inicio;
+                        let impressa = inicio.zip(citacao.pagina_impressa_fim.or(inicio));
+                        if impressa == impressa_do_cabecalho {
+                            continue;
+                        }
+                    }
                     adicionar_citacao(&mut citadas, citacao, offset, total);
                 }
             }

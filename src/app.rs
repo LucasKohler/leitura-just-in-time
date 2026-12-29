@@ -886,6 +886,7 @@ impl AppLeitor {
                     slug_livro,
                     titulo_livro,
                     conceito,
+                    paginas,
                     ..
                 } => {
                     if conceitos.len() >= 5 {
@@ -900,7 +901,7 @@ impl AppLeitor {
                     let Some(conceito_ref) = mapa
                         .conceitos
                         .iter()
-                        .find(|item| item.conceito == conceito)
+                        .find(|item| item.conceito == conceito && item.paginas == paginas)
                     else {
                         continue;
                     };

@@ -455,7 +455,7 @@ pub struct TelaBiblioteca {
     pub ultimo_topo: chrome::RespostaTopo,
     area_principal: Rect,
     raiz_busca: Option<PathBuf>,
-    contextos_busca: RefCell<HashMap<String, ContextoBuscaLivro>>,
+    contextos_busca: RefCell<(String, HashMap<String, ContextoBuscaLivro>)>,
 }
 
 impl std::fmt::Debug for TelaBiblioteca {
@@ -538,7 +538,7 @@ impl TelaBiblioteca {
             ultimo_topo: chrome::RespostaTopo::default(),
             area_principal: area_principal_padrao(),
             raiz_busca: None,
-            contextos_busca: RefCell::new(HashMap::new()),
+            contextos_busca: RefCell::default(),
         }
     }
 
@@ -597,14 +597,14 @@ impl TelaBiblioteca {
             ultimo_topo: chrome::RespostaTopo::default(),
             area_principal: area_principal_padrao(),
             raiz_busca: None,
-            contextos_busca: RefCell::new(HashMap::new()),
+            contextos_busca: RefCell::default(),
         }
     }
 
     pub fn definir_raiz_busca(&mut self, raiz: Option<PathBuf>) {
         if self.raiz_busca != raiz {
             self.raiz_busca = raiz;
-            self.contextos_busca.get_mut().clear();
+            *self.contextos_busca.get_mut() = Default::default();
         }
     }
 
@@ -683,6 +683,13 @@ impl TelaBiblioteca {
                 .filter(|resultado| matches!(resultado, ResultadoBuscaRapida::Conceito { .. }))
                 .collect();
         };
+        // Cada busca nova relê os relatórios; repetir o quadro com o mesmo texto não lê nada.
+        let mut busca_em_cache = self.contextos_busca.borrow_mut();
+        let (termo, cache) = &mut *busca_em_cache;
+        if *termo != self.busca {
+            termo.clone_from(&self.busca);
+            cache.clear();
+        }
         resultados
             .into_iter()
             .filter_map(|resultado| match resultado {
@@ -698,8 +705,7 @@ impl TelaBiblioteca {
                     let conceito_ref = mapa
                         .conceitos
                         .iter()
-                        .find(|item| item.conceito == conceito)?;
-                    let mut cache = self.contextos_busca.borrow_mut();
+                        .find(|item| item.conceito == conceito && item.paginas == paginas)?;
                     let contexto = cache.entry(slug_livro.clone()).or_insert_with(|| {
                         let total = total_paginas_do_livro(raiz, resumo);
                         contexto_busca_do_livro(raiz, resumo, total)

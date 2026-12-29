@@ -3,6 +3,7 @@ use std::path::Path;
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use leitura_just_in_time::app::{AppLeitor, TelaAtual};
+use leitura_just_in_time::biblioteca::ResultadoBuscaRapida;
 use leitura_just_in_time::ui::leitura::ModoLeitura;
 use leitura_just_in_time::ui::tema;
 use tempfile::TempDir;
@@ -1518,5 +1519,68 @@ fn busca_no_livro_rotula_folha_inicial_como_pdf() {
     assert!(
         texto.contains("PDF 2"),
         "trecho na folha anterior à numeração deve mostrar PDF 2: {texto}"
+    );
+}
+
+#[test]
+fn conceito_com_o_mesmo_nome_abre_a_pagina_da_sua_linha() {
+    let dir = criar_raiz_conceito_offset_conflitante();
+    let mapa = dir.path().join("relatorios/livro-conceito/00-mapa.md");
+    let texto = fs::read_to_string(&mapa).unwrap().replace(
+        "| Conceito Alvo | 2 | 39 |",
+        "| Conceito Alvo | 2 | 18 |\n| Conceito Alvo | 2 | 39 |",
+    );
+    fs::write(&mapa, texto).unwrap();
+
+    let screen = screen_padrao();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    app.biblioteca.busca = "Conceito Alvo".to_string();
+    let paginas: Vec<Option<u32>> = app
+        .biblioteca
+        .conceitos_encontrados()
+        .into_iter()
+        .map(|resultado| match resultado {
+            ResultadoBuscaRapida::Conceito { pagina_pdf, .. } => pagina_pdf,
+            ResultadoBuscaRapida::Livro { .. } => None,
+        })
+        .collect();
+    assert_eq!(paginas, [Some(42), Some(63)], "Biblioteca");
+
+    app.abrir_enviar_novo();
+    let mut tempo = 0.0;
+    aquecer(&mut app, &ctx, screen, &mut tempo);
+    for evento in [
+        tecla(Key::K, Modifiers::CTRL),
+        Event::Text("Conceito Alvo".to_string()),
+        tecla(Key::ArrowDown, Modifiers::NONE),
+        tecla(Key::Enter, Modifiers::NONE),
+    ] {
+        let _ = executar(&mut app, &ctx, screen, &mut tempo, vec![evento]);
+    }
+    assert_eq!(app.tela_atual, TelaAtual::Estudio);
+    assert_eq!(
+        app.estudio.as_ref().map(|estudio| estudio.pagina_atual),
+        Some(63),
+        "Enviar: o segundo resultado abre a página da segunda linha"
+    );
+}
+
+#[test]
+fn nova_busca_na_biblioteca_ve_o_relatorio_alterado() {
+    let dir = criar_raiz_conceito_offset_conflitante();
+    let mut app = AppLeitor::nova(dir.path());
+    app.biblioteca.busca = "Conceito Alvo".to_string();
+    assert_eq!(app.biblioteca.conceitos_encontrados().len(), 1);
+
+    escrever(
+        &dir.path().join("relatorios/livro-conceito/02-alvo.md"),
+        "# Capítulo 2 — Alvo\n\n> 🔴 **Essencial** · páginas 17–36 (PDF 41–60)\n\n## Ideia central\n\nSem citação.\n",
+    );
+    app.biblioteca.busca = "Conceito".to_string();
+    assert!(
+        app.biblioteca.conceitos_encontrados().is_empty(),
+        "a p. 39 deixou de ser coberta: a nova busca não pode oferecê-la"
     );
 }

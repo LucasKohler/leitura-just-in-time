@@ -645,6 +645,11 @@ Texto (p. 20).
         Some((41, 59)),
         "faixa PDF escrita no cabeçalho vence a faixa impressa convertida"
     );
+    assert_eq!(
+        paginas.paginas(),
+        (40..=59).collect::<Vec<u32>>(),
+        "só a faixa escrita e a p. 20 citada no texto; o cabeçalho não acrescenta as folhas 37–39"
+    );
 
     let md_invalido = r#"# Cap. 2 — Estilos
 
