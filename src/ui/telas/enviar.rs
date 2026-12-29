@@ -885,7 +885,7 @@ impl TelaEnviar {
 
         let fixture = fixtures::envio_livro();
         let breadcrumb: Vec<&str> = fixture.breadcrumb.to_vec();
-        let mut resposta = chrome::desenhar_barra_superior_com_lateral(
+        let mut resposta = chrome::desenhar_barra_superior_com_lateral_e_busca(
             ctx,
             &ConfigChrome {
                 breadcrumb: &breadcrumb,
@@ -895,6 +895,7 @@ impl TelaEnviar {
                 largura_busca: Some(LARGURA_BUSCA),
             },
             self.lateral_visivel,
+            self.carregando,
         );
         if self.carregando && matches!(resposta.acao, Some(chrome::AcaoTopo::Migalha(_))) {
             resposta.acao = None;

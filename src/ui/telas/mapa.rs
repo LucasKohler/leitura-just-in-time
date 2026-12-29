@@ -4,8 +4,12 @@ use egui::{
 };
 
 use crate::biblioteca::ResumoLivro;
-use crate::modelos::{CapituloMapa, CitacaoPagina, ConceitoIndice, MapaLivro, Prioridade};
-use crate::paginas::PaginasDisponiveis;
+use crate::modelos::{CapituloMapa, MapaLivro, Prioridade};
+pub use crate::paginas::DestinoConceito;
+use crate::paginas::{
+    capitulos_do_mapa, converter_pagina, destinos_do_conceito, rotulo_intervalo,
+    PaginasDisponiveis,
+};
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
 use crate::ui::fixtures;
@@ -36,13 +40,6 @@ const PADDING_CIMA_CHIPS: f32 = 3.0;
 const ESPACO_CHIPS_VERTICAL: f32 = 4.0;
 const PADDING_BAIXO_CHIPS: f32 = 4.0;
 const ID_BUSCA_CONCEITO: &str = "mapa_busca_conceito";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DestinoConceito {
-    pub rotulo: String,
-    pub pagina_pdf: Option<u32>,
-    pub disponivel: bool,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemConceitoMapa {
@@ -213,198 +210,6 @@ impl std::fmt::Debug for TelaMapa {
             .field("ultima_acao", &self.ultima_acao)
             .finish()
     }
-}
-
-fn converter_pagina(pagina_impressa: u32, offset: Option<i32>) -> Option<u32> {
-    let deslocamento = offset?;
-    let convertida = pagina_impressa as i64 + deslocamento as i64;
-    if convertida > 0 && convertida <= u32::MAX as i64 {
-        Some(convertida as u32)
-    } else {
-        None
-    }
-}
-
-fn rotulo_intervalo(prefixo: &str, inicio: u32, fim: Option<u32>) -> String {
-    match fim {
-        Some(f) if f != inicio && inicio > 0 => format!("{prefixo} {inicio}–{f}"),
-        _ => format!("{prefixo} {inicio}"),
-    }
-}
-
-fn numeros_do_texto(texto: &str) -> Vec<u32> {
-    let mut numeros = Vec::new();
-    let mut atual = String::new();
-    for caractere in texto.chars() {
-        if caractere.is_ascii_digit() {
-            atual.push(caractere);
-        } else if !atual.is_empty() {
-            if let Ok(numero) = atual.parse::<u32>() {
-                numeros.push(numero);
-            }
-            atual.clear();
-        }
-    }
-    if !atual.is_empty() {
-        if let Ok(numero) = atual.parse::<u32>() {
-            numeros.push(numero);
-        }
-    }
-    numeros
-}
-
-fn capitulos_declarados_do_conceito(conceito: &ConceitoIndice) -> Vec<u32> {
-    conceito
-        .capitulos
-        .iter()
-        .flat_map(|capitulo| numeros_do_texto(capitulo))
-        .filter(|numero| *numero > 0)
-        .collect()
-}
-
-fn converter_pagina_por_capitulo(
-    pagina_impressa: u32,
-    offset: Option<i32>,
-    capitulos: &[(u32, u32, u32, Option<i32>)],
-    declarados: &[u32],
-) -> Option<u32> {
-    let do_declarado = capitulos
-        .iter()
-        .filter(|(numero, _, _, _)| declarados.contains(numero))
-        .find(|(_, inicio, fim, _)| pagina_impressa >= *inicio && pagina_impressa <= *fim)
-        .or_else(|| {
-            capitulos
-                .iter()
-                .find(|(numero, _, _, _)| declarados.contains(numero))
-        })
-        .and_then(|(_, _, _, offset)| *offset);
-    let da_faixa = capitulos
-        .iter()
-        .find(|(_, inicio, fim, _)| pagina_impressa >= *inicio && pagina_impressa <= *fim)
-        .and_then(|(_, _, _, offset)| *offset);
-    converter_pagina(pagina_impressa, do_declarado.or(da_faixa).or(offset))
-}
-
-fn destino_de_citacao(
-    citacao: &CitacaoPagina,
-    offset: Option<i32>,
-    capitulos: &[(u32, u32, u32, Option<i32>)],
-    declarados: &[u32],
-) -> DestinoConceito {
-    let explicita_pdf = citacao.explicita_pdf
-        || (citacao.pagina_impressa_inicio.is_none() && citacao.pagina_pdf_inicio.is_some());
-    if explicita_pdf {
-        let inicio = citacao
-            .pagina_pdf_inicio
-            .or(citacao.pagina_impressa_inicio)
-            .unwrap_or(0);
-        let fim = citacao.pagina_pdf_fim.or(citacao.pagina_pdf_inicio);
-        return DestinoConceito {
-            rotulo: rotulo_intervalo("PDF", inicio, fim),
-            pagina_pdf: citacao.pagina_pdf_inicio.filter(|pagina| *pagina > 0),
-            disponivel: true,
-        };
-    }
-    let inicio = citacao
-        .pagina_impressa_inicio
-        .or(citacao.pagina_pdf_inicio)
-        .unwrap_or(0);
-    let fim = citacao.pagina_impressa_fim.or(citacao.pagina_impressa_inicio);
-    let pagina_pdf = converter_pagina_por_capitulo(inicio, offset, capitulos, declarados)
-        .or(citacao.pagina_pdf_inicio)
-        .filter(|pagina| *pagina > 0);
-    DestinoConceito {
-        rotulo: rotulo_intervalo("p.", inicio, fim),
-        pagina_pdf,
-        disponivel: true,
-    }
-}
-
-fn destinos_das_paginas_texto(
-    paginas: &str,
-    offset: Option<i32>,
-    capitulos: &[(u32, u32, u32, Option<i32>)],
-    declarados: &[u32],
-) -> Vec<DestinoConceito> {
-    let mut destinos = Vec::new();
-    for pedaco in paginas.split([',', ';']) {
-        let token = pedaco.trim();
-        if token.is_empty() {
-            continue;
-        }
-        let numeros = numeros_do_texto(token);
-        if numeros.is_empty() {
-            continue;
-        }
-        let explicita_pdf = token.to_lowercase().contains("pdf");
-        if explicita_pdf {
-            let inicio = numeros[0];
-            let fim = numeros.get(1).copied();
-            destinos.push(DestinoConceito {
-                rotulo: rotulo_intervalo("PDF", inicio, fim),
-                pagina_pdf: Some(inicio).filter(|pagina| *pagina > 0),
-                disponivel: true,
-            });
-        } else {
-            let inicio = numeros[0];
-            let fim = numeros.get(1).copied();
-            destinos.push(DestinoConceito {
-                rotulo: rotulo_intervalo("p.", inicio, fim),
-                pagina_pdf: converter_pagina_por_capitulo(
-                    inicio,
-                    offset,
-                    capitulos,
-                    declarados,
-                ),
-                disponivel: true,
-            });
-        }
-    }
-    destinos
-}
-
-fn destinos_do_conceito(
-    conceito: &ConceitoIndice,
-    offset: Option<i32>,
-    capitulos: &[(u32, u32, u32, Option<i32>)],
-) -> Vec<DestinoConceito> {
-    let declarados = capitulos_declarados_do_conceito(conceito);
-    if !conceito.citacoes.is_empty() {
-        return conceito
-            .citacoes
-            .iter()
-            .map(|citacao| destino_de_citacao(citacao, offset, capitulos, &declarados))
-            .collect();
-    }
-    destinos_das_paginas_texto(&conceito.paginas, offset, capitulos, &declarados)
-}
-
-fn capitulos_do_mapa(
-    mapa: &MapaLivro,
-    disponiveis: &[(u32, PaginasDisponiveis)],
-) -> Vec<(u32, u32, u32, Option<i32>)> {
-    mapa.capitulos
-        .iter()
-        .filter_map(|capitulo| {
-            if capitulo.paginas_inicio == 0 || capitulo.paginas_fim < capitulo.paginas_inicio {
-                return None;
-            }
-            let offset = disponiveis
-                .iter()
-                .find(|(numero, _)| *numero == capitulo.numero)
-                .and_then(|(_, paginas)| paginas.offset_pdf())
-                .or_else(|| {
-                    let pdf = capitulo.pagina_pdf_inicio.filter(|pagina| *pagina > 0)?;
-                    i32::try_from(pdf as i64 - capitulo.paginas_inicio as i64).ok()
-                });
-            Some((
-                capitulo.numero,
-                capitulo.paginas_inicio,
-                capitulo.paginas_fim,
-                offset,
-            ))
-        })
-        .collect()
 }
 
 fn juntar_autores(autores: &[String]) -> String {

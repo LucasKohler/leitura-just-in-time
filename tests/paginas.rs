@@ -605,3 +605,67 @@ Texto (PDF 5) e (p. 1).
     assert_eq!(paginas.rotulo_contador(25, 100), "p. 1");
     assert_eq!(paginas.pagina_pdf_de_impressa(1), 25);
 }
+
+#[test]
+fn cabecalho_com_faixas_de_tamanhos_diferentes_usa_pdf_escrito_sem_derivar_offset() {
+    let mapa_md = r#"# Mapa do livro — Contraditório
+
+A página do PDF é a página impressa + 20.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 2 | Estilos | 17–36 | 🔴 | 02-estilos.md |
+"#;
+    let mapa = parse_mapa(mapa_md);
+    let md = r#"# Cap. 2 — Estilos
+
+> 🔴 **Essencial** · páginas 17–36 (PDF 41–59) · leitura essencial
+
+## Ideia central
+
+Texto (p. 20).
+"#;
+    let relatorio = parse_relatorio(md, Some(20));
+    let paginas = PaginasDisponiveis::calcular(
+        Some(&relatorio),
+        Some(&mapa),
+        2,
+        100,
+        FormatoLivro::Pdf,
+    );
+    assert_eq!(
+        paginas.offset_pdf(),
+        Some(20),
+        "par com tamanhos diferentes não pode derivar offset; vale o offset do mapa"
+    );
+    assert_eq!(
+        paginas.faixa(),
+        Some((41, 59)),
+        "faixa PDF escrita no cabeçalho vence a faixa impressa convertida"
+    );
+
+    let md_invalido = r#"# Cap. 2 — Estilos
+
+> 🔴 **Essencial** · páginas 17–36 (PDF 91–109) · leitura essencial
+
+## Ideia central
+
+Texto (p. 20).
+"#;
+    let relatorio_invalido = parse_relatorio(md_invalido, Some(20));
+    let paginas_invalidas = PaginasDisponiveis::calcular(
+        Some(&relatorio_invalido),
+        Some(&mapa),
+        2,
+        100,
+        FormatoLivro::Pdf,
+    );
+    assert_eq!(paginas_invalidas.offset_pdf(), Some(20));
+    assert_eq!(
+        paginas_invalidas.faixa(),
+        Some((37, 56)),
+        "PDF escrito fora do livro é rejeitado e cai na reserva do mapa"
+    );
+}

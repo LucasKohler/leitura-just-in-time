@@ -8,7 +8,10 @@ use egui::Key;
 use crate::biblioteca::{self, ResumoLivro};
 use crate::estado::{self, EstadoLocal, UltimaLeitura};
 use crate::modelos::{CapituloMapa, FormatoLivro, Prioridade, RelatorioCapitulo};
-use crate::paginas::{derivar_offset_do_cabecalho_valido, PaginasDisponiveis};
+use crate::paginas::{
+    capitulos_do_mapa, derivar_offset_do_cabecalho_valido, pagina_do_conceito_disponivel,
+    PaginasDisponiveis,
+};
 use crate::parsers::relatorio::parse_relatorio;
 use crate::pdf::{self, MotorPdf, OcorrenciaBusca, PaginaRenderizada};
 use crate::ui::telas::{
@@ -114,8 +117,9 @@ impl AppLeitor {
         let estado = estado::carregar_estado(&raiz);
         let resumos = biblioteca::descobrir_livros(&raiz, &estado);
         let estado_biblioteca = estado_para_biblioteca(&estado, &resumos);
-        let biblioteca =
+        let mut biblioteca =
             TelaBiblioteca::de_resumos_com_estado(resumos.clone(), &estado_biblioteca);
+        biblioteca.definir_raiz_busca(Some(raiz.clone()));
         Self {
             raiz,
             preferencias_leitura: PreferenciasLeitura::default(),
@@ -150,6 +154,7 @@ impl AppLeitor {
         self.biblioteca =
             TelaBiblioteca::de_resumos_com_estado(self.resumos.clone(), &estado_biblioteca);
         self.biblioteca.lateral_visivel = self.lateral_visivel;
+        self.biblioteca.definir_raiz_busca(Some(self.raiz.clone()));
     }
 
     fn livros_para_seletor(&self) -> Vec<(String, String)> {
@@ -774,37 +779,35 @@ impl AppLeitor {
             }
         }
 
+        let capitulos_conceito = resumo
+            .mapa
+            .as_ref()
+            .map(|mapa| capitulos_do_mapa(mapa, &com_paginas))
+            .unwrap_or_default();
+        let conceitos_mapa = resumo
+            .mapa
+            .as_ref()
+            .map(|mapa| mapa.conceitos.as_slice())
+            .unwrap_or(&[]);
         let mut conceitos = Vec::new();
-        for conceito in &tela_mapa.conceitos {
+        for conceito in conceitos_mapa {
             if !normalizar_consulta_global(&conceito.conceito).contains(&termo) {
                 continue;
             }
-            let Some(destino) = conceito
-                .destinos
-                .iter()
-                .find(|destino| destino.disponivel && destino.pagina_pdf.is_some())
-            else {
+            let Some(pagina) = pagina_do_conceito_disponivel(
+                conceito,
+                offset,
+                &capitulos_conceito,
+                &com_paginas,
+            ) else {
                 continue;
             };
-            let Some(pagina) = destino.pagina_pdf else {
-                continue;
-            };
-            let paginas = capitulo_para_pagina_disponivel(&com_paginas, pagina)
-                .and_then(|numero| {
-                    com_paginas
-                        .iter()
-                        .find(|(numero_cap, _)| *numero_cap == numero)
-                        .map(|(_, paginas)| paginas)
-                });
-            let impressa = paginas
-                .map(|paginas| paginas.numero_impresso(pagina))
-                .unwrap_or_else(|| numero_impresso(pagina, offset));
             conceitos.push(ResultadoBusca::Conceito {
                 slug: slug.clone(),
                 livro_titulo: None,
                 nome: conceito.conceito.clone(),
                 pagina_pdf: Some(pagina),
-                pagina_rotulo: format!("p. {impressa}"),
+                pagina_rotulo: pagina_rotulo_busca(&com_paginas, pagina),
             });
             if conceitos.len() >= 5 {
                 break;
@@ -841,7 +844,7 @@ impl AppLeitor {
                         slug: slug.clone(),
                         capitulo: numero_capitulo,
                         pagina_pdf: pagina,
-                        pagina_rotulo: format!("p. {}", paginas.numero_impresso(pagina)),
+                        pagina_rotulo: paginas.rotulo_pagina(pagina),
                         texto: busca::aparar_trecho(&ocorrencia.trecho, consulta),
                         termo,
                     });
@@ -869,7 +872,7 @@ impl AppLeitor {
         let rapidos = biblioteca::buscar_rapido(&self.resumos, consulta);
         let mut livros = Vec::new();
         let mut conceitos = Vec::new();
-        let mut disponibilidade: std::collections::HashMap<String, Vec<(u32, PaginasDisponiveis)>> =
+        let mut disponibilidade: std::collections::HashMap<String, ContextoBuscaLivro> =
             std::collections::HashMap::new();
         for resultado in rapidos {
             match resultado {
@@ -882,35 +885,44 @@ impl AppLeitor {
                     slug_livro,
                     titulo_livro,
                     conceito,
-                    pagina_pdf,
                     ..
                 } => {
                     if conceitos.len() >= 5 {
                         continue;
                     }
-                    let Some(pagina) = pagina_pdf else {
+                    let Some(resumo) = self.resumo_por_slug(&slug_livro).cloned() else {
                         continue;
                     };
-                    let paginas = disponibilidade.entry(slug_livro.clone()).or_insert_with(|| {
-                        let Some(resumo) = self.resumo_por_slug(&slug_livro).cloned() else {
-                            return Vec::new();
-                        };
-                        let relatorios = listar_relatorios(&self.raiz, &slug_livro);
-                        let total = total_paginas_fallback(&resumo);
-                        capitulos_com_paginas_com_lista(
-                            &self.raiz,
-                            &slug_livro,
-                            &resumo,
-                            total,
-                            &relatorios,
-                        )
-                    });
-                    let disponivel = paginas
-                        .iter()
-                        .any(|(_, disponiveis)| disponiveis.contem(pagina));
-                    if !disponivel {
+                    let Some(mapa) = resumo.mapa.as_ref() else {
                         continue;
-                    }
+                    };
+                    let Some(conceito_ref) = mapa
+                        .conceitos
+                        .iter()
+                        .find(|item| item.conceito == conceito)
+                    else {
+                        continue;
+                    };
+                    let offset_mapa = mapa.offset_pdf;
+                    let contexto = disponibilidade
+                        .entry(slug_livro.clone())
+                        .or_insert_with(|| {
+                            let total = self
+                                .abrir_motor_com_cache(&resumo)
+                                .ok()
+                                .map(|motor| motor.total_paginas())
+                                .filter(|total| *total > 0)
+                                .unwrap_or_else(|| total_paginas_fallback(&resumo));
+                            contexto_busca_do_livro(&self.raiz, &resumo, total)
+                        });
+                    let Some(pagina) = pagina_do_conceito_disponivel(
+                        conceito_ref,
+                        offset_mapa,
+                        &contexto.capitulos,
+                        &contexto.com_paginas,
+                    ) else {
+                        continue;
+                    };
                     conceitos.push(ResultadoBusca::Conceito {
                         slug: slug_livro,
                         livro_titulo: Some(titulo_livro),
@@ -1492,13 +1504,6 @@ impl AppLeitor {
     }
 }
 
-fn numero_impresso(pagina: u32, offset: Option<i32>) -> u32 {
-    match offset {
-        Some(offset) => (pagina as i64 - offset as i64).max(1) as u32,
-        None => pagina,
-    }
-}
-
 fn normalizar_consulta_global(texto: &str) -> String {
     let sem_acento: String = texto
         .to_lowercase()
@@ -1794,6 +1799,45 @@ fn total_paginas_fallback(resumo: &ResumoLivro) -> usize {
         .unwrap_or(0) as usize
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ContextoBuscaLivro {
+    pub com_paginas: Vec<(u32, PaginasDisponiveis)>,
+    pub capitulos: Vec<(u32, u32, u32, Option<i32>)>,
+}
+
+pub(crate) fn contexto_busca_do_livro(
+    raiz: &Path,
+    resumo: &ResumoLivro,
+    total_paginas: usize,
+) -> ContextoBuscaLivro {
+    let relatorios = listar_relatorios(raiz, &resumo.slug);
+    let com_paginas =
+        capitulos_com_paginas_com_lista(raiz, &resumo.slug, resumo, total_paginas, &relatorios);
+    let capitulos = resumo
+        .mapa
+        .as_ref()
+        .map(|mapa| capitulos_do_mapa(mapa, &com_paginas))
+        .unwrap_or_default();
+    ContextoBuscaLivro {
+        com_paginas,
+        capitulos,
+    }
+}
+
+pub(crate) fn total_paginas_do_livro(raiz: &Path, resumo: &ResumoLivro) -> usize {
+    match abrir_motor(resumo, raiz) {
+        Ok(motor) => {
+            let total = motor.total_paginas();
+            if total > 0 {
+                total
+            } else {
+                total_paginas_fallback(resumo)
+            }
+        }
+        Err(_) => total_paginas_fallback(resumo),
+    }
+}
+
 fn capitulos_com_paginas(
     raiz: &Path,
     slug: &str,
@@ -1831,6 +1875,15 @@ fn capitulos_com_paginas_com_lista(
             (numero, paginas)
         })
         .collect()
+}
+
+fn pagina_rotulo_busca(com_paginas: &[(u32, PaginasDisponiveis)], pagina: u32) -> String {
+    if let Some(numero) = capitulo_para_pagina_disponivel(com_paginas, pagina) {
+        if let Some((_, paginas)) = com_paginas.iter().find(|(numero_cap, _)| *numero_cap == numero) {
+            return paginas.rotulo_pagina(pagina);
+        }
+    }
+    format!("p. {pagina}")
 }
 
 fn capitulo_para_pagina_disponivel(

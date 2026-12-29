@@ -1218,3 +1218,305 @@ fn trecho_com_acento_e_achado_sem_acento_e_destacado_como_esta_no_livro() {
         "decisão"
     );
 }
+
+fn criar_raiz_conceito_offset_conflitante() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros/livro-conceito.pdf"), 120);
+    escrever(
+        &raiz.join("relatorios/livro-conceito/objetivo.md"),
+        &objetivo_md(
+            "Livro Conceito",
+            "livros/livro-conceito.pdf",
+            "Buscar conceitos com offset correto",
+        ),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-conceito/00-mapa.md"),
+        r#"# Mapa do livro — Livro Conceito
+
+A página do PDF é a página impressa + 20.
+
+## 1. Tese central
+
+Conceitos devem abrir a página certa.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 2 | Alvo | 17–36 | 🔴 | 02-alvo.md |
+
+## 5. Índice de conceitos
+
+| Conceito | Cap. | Páginas |
+|---|---|---|
+| Conceito Alvo | 2 | 39 |
+| Conceito Fora | 2 | 90 |
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/livro-conceito/02-alvo.md"),
+        r#"# Capítulo 2 — Alvo
+
+> 🔴 **Essencial** · páginas 17–36 (PDF 41–60)
+
+## Ideia central
+
+Texto na página fora da faixa (p. 39).
+"#,
+    );
+    dir
+}
+
+fn criar_raiz_conceito_folha() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros/livro-folha.pdf"), 80);
+    escrever(
+        &raiz.join("relatorios/livro-folha/objetivo.md"),
+        &objetivo_md(
+            "Livro Folha",
+            "livros/livro-folha.pdf",
+            "Testar rótulos de folhas iniciais",
+        ),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-folha/00-mapa.md"),
+        r#"# Mapa do livro — Livro Folha
+
+A página do PDF é a página impressa + 20.
+
+## 1. Tese central
+
+Folhas anteriores à numeração impressa aparecem como PDF.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 1 | Início | 1–20 | 🟡 | 01-inicio.md |
+
+## 5. Índice de conceitos
+
+| Conceito | Cap. | Páginas |
+|---|---|---|
+| Conceito Folha | 1 | PDF 2 |
+"#,
+    );
+    escrever(
+        &raiz.join("relatorios/livro-folha/01-inicio.md"),
+        r#"# Capítulo 1 — Início
+
+> 🟡 **Só relatório** · páginas 1–20 (PDF 21–40)
+
+## Ideia central
+
+A folha inicial existe (PDF 2).
+"#,
+    );
+    dir
+}
+
+fn executar_busca_conceito_in_book(raiz: &Path, consulta: &str) -> Option<usize> {
+    let screen = screen_padrao();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+    assert!(app.abrir_mapa("livro-conceito"));
+    let mut tempo = 0.0;
+    aquecer(&mut app, &ctx, screen, &mut tempo);
+    let _ = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![tecla(Key::K, Modifiers::CTRL)],
+    );
+    let _ = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![Event::Text(consulta.to_string())],
+    );
+    let _ = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![tecla(Key::Enter, Modifiers::NONE)],
+    );
+    let _ = executar(&mut app, &ctx, screen, &mut tempo, Vec::new());
+    (app.tela_atual == TelaAtual::Estudio)
+        .then(|| app.estudio.as_ref().map(|estudio| estudio.pagina_atual))
+        .flatten()
+}
+
+fn executar_busca_conceito_enviar(raiz: &Path, consulta: &str) -> Option<usize> {
+    let screen = screen_padrao();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+    app.abrir_enviar_novo();
+    let mut tempo = 0.0;
+    aquecer(&mut app, &ctx, screen, &mut tempo);
+    let _ = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![tecla(Key::K, Modifiers::CTRL)],
+    );
+    let _ = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![Event::Text(consulta.to_string())],
+    );
+    let _ = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![tecla(Key::Enter, Modifiers::NONE)],
+    );
+    let _ = executar(&mut app, &ctx, screen, &mut tempo, Vec::new());
+    (app.tela_atual == TelaAtual::Estudio)
+        .then(|| app.estudio.as_ref().map(|estudio| estudio.pagina_atual))
+        .flatten()
+}
+
+fn executar_busca_conceito_biblioteca(raiz: &Path, consulta: &str) -> Option<usize> {
+    let screen = screen_padrao();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+    app.abrir_biblioteca();
+    let mut tempo = 0.0;
+    aquecer(&mut app, &ctx, screen, &mut tempo);
+    let _ = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![tecla(Key::K, Modifiers::CTRL)],
+    );
+    let _ = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![Event::Text(consulta.to_string())],
+    );
+    let _ = executar(&mut app, &ctx, screen, &mut tempo, Vec::new());
+    let rect = app
+        .biblioteca
+        .geometria()
+        .conceitos
+        .first()
+        .copied();
+    let Some(rect) = rect else {
+        return None;
+    };
+    clicar(&mut app, &ctx, screen, rect.center(), &mut tempo);
+    let _ = executar(&mut app, &ctx, screen, &mut tempo, Vec::new());
+    (app.tela_atual == TelaAtual::Estudio)
+        .then(|| app.estudio.as_ref().map(|estudio| estudio.pagina_atual))
+        .flatten()
+}
+
+#[test]
+fn busca_de_conceito_usa_o_mesmo_offset_do_capitulo_nos_tres_modos() {
+    let dir = criar_raiz_conceito_offset_conflitante();
+    let in_book = executar_busca_conceito_in_book(dir.path(), "Conceito Alvo");
+    let enviar = executar_busca_conceito_enviar(dir.path(), "Conceito Alvo");
+    let biblioteca = executar_busca_conceito_biblioteca(dir.path(), "Conceito Alvo");
+    assert_eq!(
+        [in_book, enviar, biblioteca],
+        [Some(63), Some(63), Some(63)],
+        "conceito do cap. 2 p. 39 com relatório PDF 41–60 deve abrir a página 63 nos três modos"
+    );
+}
+
+#[test]
+fn busca_da_biblioteca_nao_mostra_conceito_fora_das_paginas_do_relatorio() {
+    let dir = criar_raiz_conceito_offset_conflitante();
+    let screen = screen_padrao();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    app.abrir_biblioteca();
+    app.biblioteca.busca = "Conceito Fora".to_string();
+    let mut tempo = 0.0;
+    aquecer(&mut app, &ctx, screen, &mut tempo);
+    assert!(
+        app.biblioteca.conceitos_encontrados().is_empty(),
+        "conceito fora das páginas cobertas pelo relatório não pode aparecer na Biblioteca"
+    );
+}
+
+#[test]
+fn busca_no_livro_rotula_folha_inicial_como_pdf() {
+    let dir = criar_raiz_conceito_folha();
+    let screen = screen_padrao();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_mapa("livro-folha"));
+    let mut tempo = 0.0;
+    aquecer(&mut app, &ctx, screen, &mut tempo);
+
+    let _ = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![tecla(Key::K, Modifiers::CTRL)],
+    );
+    let saida = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![Event::Text("Conceito Folha".to_string())],
+    );
+    let textos = textos_da_saida(&saida);
+    let texto = textos.join(" ");
+    assert!(
+        texto.contains("PDF 2"),
+        "conceito na folha anterior à numeração deve mostrar PDF 2: {texto}"
+    );
+    assert!(
+        !textos.iter().any(|rotulo| rotulo.trim() == "p. 1"),
+        "folha anterior à numeração não pode aparecer como p. 1: {texto}"
+    );
+    let _ = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![tecla(Key::Escape, Modifiers::NONE)],
+    );
+
+    let _ = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![tecla(Key::K, Modifiers::CTRL)],
+    );
+    let saida = executar(
+        &mut app,
+        &ctx,
+        screen,
+        &mut tempo,
+        vec![Event::Text("Pagina 2".to_string())],
+    );
+    let texto = texto_da_saida(&saida);
+    assert!(
+        texto.contains("PDF 2"),
+        "trecho na folha anterior à numeração deve mostrar PDF 2: {texto}"
+    );
+}
