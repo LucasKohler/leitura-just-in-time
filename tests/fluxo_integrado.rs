@@ -2145,6 +2145,9 @@ fn rascunho_da_fixacao_continua_ao_sair_pelo_topo_e_ao_trocar_de_livro() {
     assert!(pergunta.resposta_verificada.is_none());
 
     app.fixacao.as_mut().unwrap().perguntas[0].resposta.clear();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tempo = 0.5;
     aquecer_app_em(&mut app, &ctx, screen);
     let biblioteca = topo_da_tela(&app).migalhas[0].center();
     clicar_com_quadros(&mut app, &ctx, screen, biblioteca, &mut tempo);
