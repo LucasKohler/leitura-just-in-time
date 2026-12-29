@@ -8,8 +8,8 @@ use pdfium_render::prelude::{
 };
 
 use crate::pdf::{
-    buscar_em_paginas, clamp_escala, clamp_pagina, MotorPdf, OcorrenciaBusca,
-    PaginaRenderizada, RetanguloNormalizado,
+    buscar_em_paginas, clamp_escala, clamp_pagina, MotorPdf, OcorrenciaBusca, PaginaRenderizada,
+    RetanguloNormalizado,
 };
 
 #[cfg(target_os = "windows")]
@@ -44,11 +44,13 @@ pub fn candidatos_biblioteca_pdfium(
     candidatos
 }
 
+type RespostaAbrirPdfium = Result<(u64, usize, Vec<String>, Vec<(f32, f32)>), String>;
+
 enum ComandoPdfium {
     Abrir {
         caminho: PathBuf,
         candidatos: Vec<PathBuf>,
-        resposta: Sender<Result<(u64, usize, Vec<String>, Vec<(f32, f32)>), String>>,
+        resposta: Sender<RespostaAbrirPdfium>,
     },
     Renderizar {
         id: u64,
@@ -82,18 +84,20 @@ fn iniciar_worker_pdfium() -> Result<Mutex<Sender<ComandoPdfium>>, String> {
                         resposta,
                     } => {
                         if candidatos.is_empty() {
-                            let _ = resposta.send(Err(
-                                "nenhum candidato de biblioteca PDFium configurado".to_string(),
-                            ));
+                            let _ =
+                                resposta
+                                    .send(Err("nenhum candidato de biblioteca PDFium configurado"
+                                        .to_string()));
                             continue;
                         }
                         if !candidatos
                             .iter()
                             .any(|candidato| caminho_biblioteca(candidato).exists())
                         {
-                            let _ = resposta.send(Err(
-                                "biblioteca PDFium não encontrada nos candidatos".to_string(),
-                            ));
+                            let _ =
+                                resposta
+                                    .send(Err("biblioteca PDFium não encontrada nos candidatos"
+                                        .to_string()));
                             continue;
                         }
                         let biblioteca = match &pdfium {
@@ -137,17 +141,12 @@ fn iniciar_worker_pdfium() -> Result<Mutex<Sender<ComandoPdfium>>, String> {
                             let texto = pagina
                                 .as_ref()
                                 .map(|pagina| {
-                                    pagina
-                                        .text()
-                                        .map(|texto| texto.all())
-                                        .unwrap_or_default()
+                                    pagina.text().map(|texto| texto.all()).unwrap_or_default()
                                 })
                                 .unwrap_or_default();
                             let tamanho = pagina
                                 .as_ref()
-                                .map(|pagina| {
-                                    (pagina.width().value, pagina.height().value)
-                                })
+                                .map(|pagina| (pagina.width().value, pagina.height().value))
                                 .unwrap_or(crate::pdf::PONTOS_PAGINA_PADRAO);
                             textos.push(texto);
                             tamanhos.push(tamanho);

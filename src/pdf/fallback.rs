@@ -11,10 +11,7 @@ pub struct FallbackTextoMotor {
 }
 
 impl FallbackTextoMotor {
-    pub fn abrir(
-        caminho_pdf: &Path,
-        caminho_txt_opcional: Option<&Path>,
-    ) -> Result<Self, String> {
+    pub fn abrir(caminho_pdf: &Path, caminho_txt_opcional: Option<&Path>) -> Result<Self, String> {
         let mut texto_pdf = Vec::new();
         let mut erro_pdf = None;
 

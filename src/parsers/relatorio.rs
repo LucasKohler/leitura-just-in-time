@@ -4,12 +4,8 @@ use std::sync::OnceLock;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 
-use crate::modelos::{
-    BlocoRelatorio, PerguntaFixacao, Prioridade, RelatorioCapitulo,
-};
-use crate::parsers::citacoes::{
-    eh_coluna_paginas, extrair_citacoes, extrair_citacoes_tabela,
-};
+use crate::modelos::{BlocoRelatorio, PerguntaFixacao, Prioridade, RelatorioCapitulo};
+use crate::parsers::citacoes::{eh_coluna_paginas, extrair_citacoes, extrair_citacoes_tabela};
 
 fn opcoes_markdown() -> Options {
     let mut opcoes = Options::empty();
@@ -25,7 +21,7 @@ fn normalizar_espacos(texto: &str) -> String {
 fn normalizar_item_lista(texto: &str) -> String {
     texto
         .lines()
-        .map(|linha| normalizar_espacos(linha))
+        .map(normalizar_espacos)
         .filter(|linha| !linha.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
@@ -209,9 +205,11 @@ fn processar_blocos(md: &str, offset: Option<i32>) -> Vec<BlocoRelatorio> {
                         let texto = normalizar_espacos(&estado.heading_buf);
                         if !texto.is_empty() {
                             let citacoes = extrair_citacoes(&texto, estado.offset);
-                            estado
-                                .blocos
-                                .push(BlocoRelatorio::Heading { nivel, texto, citacoes });
+                            estado.blocos.push(BlocoRelatorio::Heading {
+                                nivel,
+                                texto,
+                                citacoes,
+                            });
                         }
                     }
                     estado.heading_buf.clear();
@@ -244,8 +242,7 @@ fn processar_blocos(md: &str, offset: Option<i32>) -> Vec<BlocoRelatorio> {
                     estado.em_paragrafo = false;
                 }
                 TagEnd::BlockQuote(_) => {
-                    estado.profundidade_citacao =
-                        estado.profundidade_citacao.saturating_sub(1);
+                    estado.profundidade_citacao = estado.profundidade_citacao.saturating_sub(1);
                     if estado.profundidade_citacao == 0 {
                         let texto = normalizar_espacos(&estado.citacao_buf);
                         if !texto.is_empty() {
@@ -268,8 +265,7 @@ fn processar_blocos(md: &str, offset: Option<i32>) -> Vec<BlocoRelatorio> {
                 }
                 TagEnd::List(_) => {
                     if estado.profundidade_citacao == 0 {
-                        estado.profundidade_lista =
-                            estado.profundidade_lista.saturating_sub(1);
+                        estado.profundidade_lista = estado.profundidade_lista.saturating_sub(1);
                         if estado.profundidade_lista == 0 {
                             let itens = std::mem::take(&mut estado.lista_itens);
                             if !itens.is_empty() {
@@ -319,10 +315,7 @@ fn processar_blocos(md: &str, offset: Option<i32>) -> Vec<BlocoRelatorio> {
                         for linha in &linhas {
                             if let Some(celula) = linha.get(i) {
                                 if coluna_paginas {
-                                    citacoes.extend(extrair_citacoes_tabela(
-                                        celula,
-                                        estado.offset,
-                                    ));
+                                    citacoes.extend(extrair_citacoes_tabela(celula, estado.offset));
                                 } else {
                                     citacoes.extend(extrair_citacoes(celula, estado.offset));
                                 }
@@ -339,8 +332,7 @@ fn processar_blocos(md: &str, offset: Option<i32>) -> Vec<BlocoRelatorio> {
                     estado.em_celula = false;
                 }
                 TagEnd::TableHead => {
-                    estado.cabecalho_tabela =
-                        std::mem::take(&mut estado.linha_tabela_atual);
+                    estado.cabecalho_tabela = std::mem::take(&mut estado.linha_tabela_atual);
                 }
                 TagEnd::TableRow => {
                     let linha = std::mem::take(&mut estado.linha_tabela_atual);
@@ -604,8 +596,7 @@ fn re_citacao_final_entre_parenteses() -> &'static Regex {
 fn re_citacao_final_solta() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(&format!(r"(?i)\s*{PADRAO_CITACAO}\s*$"))
-            .expect("regex de citação final solta")
+        Regex::new(&format!(r"(?i)\s*{PADRAO_CITACAO}\s*$")).expect("regex de citação final solta")
     })
 }
 
@@ -621,9 +612,7 @@ fn remover_citacao_final(texto: &str) -> String {
             .replace(texto, "")
             .into_owned()
     } else if re_citacao_final_solta().is_match(texto) {
-        re_citacao_final_solta()
-            .replace(texto, "")
-            .into_owned()
+        re_citacao_final_solta().replace(texto, "").into_owned()
     } else {
         texto.to_string()
     };
@@ -633,10 +622,7 @@ fn remover_citacao_final(texto: &str) -> String {
 
 pub fn normalizar_enunciado(texto: &str) -> String {
     let minusculo = texto.to_lowercase();
-    let colapsado = minusculo
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let colapsado = minusculo.split_whitespace().collect::<Vec<_>>().join(" ");
     colapsado
         .trim_end_matches(|c: char| {
             c.is_whitespace() || matches!(c, '.' | '?' | '!' | ';' | ':' | ',' | '…')
@@ -655,11 +641,11 @@ pub fn hash_enunciado(texto: &str) -> String {
 }
 
 const STOPWORDS: &[&str] = &[
-    "que", "com", "para", "por", "uma", "um", "uns", "umas", "dos", "das", "nos", "nas",
-    "nao", "não", "mais", "como", "qual", "quais", "seu", "sua", "seus", "suas", "entre",
-    "sobre", "pelo", "pela", "pelos", "pelas", "ser", "são", "sao", "tem", "ter", "foi",
-    "the", "and", "of", "this", "that", "voce", "você", "pdf", "usando", "usar", "pode",
-    "poderia", "muda", "mudar", "algo", "todos", "todas", "quando", "onde", "porque",
+    "que", "com", "para", "por", "uma", "um", "uns", "umas", "dos", "das", "nos", "nas", "nao",
+    "não", "mais", "como", "qual", "quais", "seu", "sua", "seus", "suas", "entre", "sobre", "pelo",
+    "pela", "pelos", "pelas", "ser", "são", "sao", "tem", "ter", "foi", "the", "and", "of", "this",
+    "that", "voce", "você", "pdf", "usando", "usar", "pode", "poderia", "muda", "mudar", "algo",
+    "todos", "todas", "quando", "onde", "porque",
 ];
 
 fn tokenizar_para_busca(texto: &str) -> HashSet<String> {
@@ -796,9 +782,7 @@ pub fn parse_relatorio(md: &str, offset: Option<i32>) -> RelatorioCapitulo {
     let titulo = blocos
         .iter()
         .find_map(|bloco| match bloco {
-            BlocoRelatorio::Heading { nivel, texto, .. } if *nivel == 1 => {
-                Some(texto.clone())
-            }
+            BlocoRelatorio::Heading { nivel, texto, .. } if *nivel == 1 => Some(texto.clone()),
             _ => None,
         })
         .unwrap_or_default();

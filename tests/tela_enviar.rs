@@ -168,8 +168,8 @@ fn criar_epub(caminho: &Path) {
     }
     let arquivo = fs::File::create(caminho).expect("criar arquivo EPUB de teste");
     let mut zip = zip::ZipWriter::new(arquivo);
-    let opcoes = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Stored);
+    let opcoes =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
 
     zip.start_file("mimetype", opcoes).unwrap();
     zip.write_all(b"application/epub+zip").unwrap();
@@ -370,7 +370,10 @@ fn epub_desabilita_offset_e_mostra_aviso_claro() {
         "campo de offset desabilitado não deve receber foco"
     );
     let _ = executar(&mut tela, &ctx, vec![Event::Text("99".to_string())]);
-    assert_eq!(tela.offset, "14", "offset não deve mudar com EPUB selecionado");
+    assert_eq!(
+        tela.offset, "14",
+        "offset não deve mudar com EPUB selecionado"
+    );
     let _ = executar(&mut tela, &ctx, vec![Event::Paste("77".to_string())]);
     assert_eq!(
         tela.offset, "14",
@@ -463,7 +466,9 @@ fn validacao_inline_rejeita_extensao_invalida_arquivo_ausente_e_offset_nao_numer
 
     tela.offset.clear();
     tela.selecionar_arquivo(dir.path().join("fantasma.pdf"));
-    let erro = tela.submeter().expect_err("arquivo inexistente deve falhar");
+    let erro = tela
+        .submeter()
+        .expect_err("arquivo inexistente deve falhar");
     assert!(erro.contains("não encontrado"), "{erro}");
     assert!(tela
         .erro_arquivo
@@ -495,8 +500,8 @@ fn livro_preexistente_em_livros_sem_mapa_preserva_original_e_gera_relatorios() {
 
     tela.submeter()
         .expect("iniciar ingestão sobre livro pré-existente sem mapa");
-    let resultado = aguardar_ingestao(&mut tela, &ctx)
-        .expect("ingestão sobre livro pré-existente sem mapa");
+    let resultado =
+        aguardar_ingestao(&mut tela, &ctx).expect("ingestão sobre livro pré-existente sem mapa");
     assert_eq!(resultado.slug, "guia-existente");
     assert_eq!(resultado.caminho_livro, caminho);
     assert_eq!(
@@ -561,8 +566,8 @@ fn submissao_pela_ui_aciona_ingestao_atomica_e_cria_objetivo_e_mapa() {
 
     let geo = tela.geometria();
     clicar(&mut tela, &ctx, geo.botao_gerar.center());
-    let resultado_aguardado = aguardar_ingestao(&mut tela, &ctx)
-        .expect("ingestão assíncrona disparada pelo clique");
+    let resultado_aguardado =
+        aguardar_ingestao(&mut tela, &ctx).expect("ingestão assíncrona disparada pelo clique");
 
     let objetivo = dir
         .path()
@@ -861,7 +866,9 @@ fn submissao_assincrona_mostra_preparando_e_coleta_resultado() {
     assert!(resultado.caminho_objetivo.is_file());
     assert!(resultado.caminho_mapa.is_file());
     assert_eq!(
-        tela.ultima_ingestao.as_ref().map(|resultado| resultado.slug.as_str()),
+        tela.ultima_ingestao
+            .as_ref()
+            .map(|resultado| resultado.slug.as_str()),
         Some("assincrono")
     );
     assert!(tela.pode_gerar_mapa());

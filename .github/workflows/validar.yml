@@ -58,4 +58,7 @@ jobs:
       - name: Validador completo
         if: steps.escopo.outputs.codigo == 'true' && hashFiles('Cargo.toml') != ''
         run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
           cargo test

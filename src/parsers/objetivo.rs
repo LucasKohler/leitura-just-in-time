@@ -89,10 +89,8 @@ pub fn parse_objetivo(md: &str) -> ObjetivoLivro {
             if !valor.is_empty() {
                 objetivo.tipo = Some(valor);
             }
-        } else if chave == "status" {
-            if !valor.is_empty() {
-                objetivo.status = Some(valor);
-            }
+        } else if chave == "status" && !valor.is_empty() {
+            objetivo.status = Some(valor);
         }
     }
 

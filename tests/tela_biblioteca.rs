@@ -9,10 +9,8 @@ use leitura_just_in_time::modelos::{
     CitacaoPagina, ConceitoIndice, FormatoLivro, MapaLivro, Prioridade,
 };
 use leitura_just_in_time::ui::componentes;
+use leitura_just_in_time::ui::telas::biblioteca::{self, AcaoBiblioteca, TelaBiblioteca};
 use leitura_just_in_time::ui::tema;
-use leitura_just_in_time::ui::telas::biblioteca::{
-    self, AcaoBiblioteca, TelaBiblioteca,
-};
 
 fn rgb(cor: Color32) -> (u8, u8, u8) {
     let [r, g, b, _] = cor.to_array();
@@ -35,11 +33,7 @@ fn coletar_shape(shape: &egui::Shape, textos: &mut Vec<String>) {
     }
 }
 
-fn executar(
-    tela: &mut TelaBiblioteca,
-    ctx: &egui::Context,
-    eventos: Vec<Event>,
-) -> Vec<String> {
+fn executar(tela: &mut TelaBiblioteca, ctx: &egui::Context, eventos: Vec<Event>) -> Vec<String> {
     executar_com_tempo(tela, ctx, eventos, 0.0)
 }
 
@@ -338,7 +332,10 @@ fn faixa_de_erro_discreta_nao_esconde_livros_validos() {
     assert!(unido.contains("Rob Fitzpatrick"));
     assert_eq!(tela.livros_visiveis().len(), 4);
     let geo = tela.geometria();
-    assert!(geo.faixa_erro.is_some(), "faixa de erro deveria ocupar espaço acima da grade");
+    assert!(
+        geo.faixa_erro.is_some(),
+        "faixa de erro deveria ocupar espaço acima da grade"
+    );
 }
 
 #[test]
@@ -363,12 +360,22 @@ fn ctrl_k_foca_busca_e_filtra_livros_e_conceitos() {
     assert!(!unido.contains("Mark Richards e Neal Ford"));
     assert!(!unido.contains("Sam Newman"));
 
-    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Escape, Modifiers::default())]);
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![tecla(Key::Escape, Modifiers::default())],
+    );
     assert!(!tela.busca_focada);
 
     // Conceito do mapa também encontra o livro pela busca rápida.
-    let mut tela_conceito =
-        TelaBiblioteca::de_resumos(vec![resumo("algo", "Livro Alfa", &["Ana Silva"], 40, true, true)]);
+    let mut tela_conceito = TelaBiblioteca::de_resumos(vec![resumo(
+        "algo",
+        "Livro Alfa",
+        &["Ana Silva"],
+        40,
+        true,
+        true,
+    )]);
     let _ = aquecer(&mut tela_conceito, &ctx);
     tela_conceito.busca = "fitness functions".to_string();
     let textos = executar(&mut tela_conceito, &ctx, Vec::new());
@@ -423,12 +430,7 @@ fn grade_com_nove_livros_permite_rolar_ate_a_terceira_fileira() {
     );
     tela.ultima_acao = None;
     let pos_acao = Pos2::new(card.left() + 40.0, card.bottom() - 24.0);
-    let _ = executar_com_tempo(
-        &mut tela,
-        &ctx,
-        vec![Event::PointerMoved(pos_acao)],
-        0.55,
-    );
+    let _ = executar_com_tempo(&mut tela, &ctx, vec![Event::PointerMoved(pos_acao)], 0.55);
     for (indice, pressed) in [true, false].into_iter().enumerate() {
         let entrada = RawInput {
             screen_rect: Some(tela_input()),
@@ -476,7 +478,10 @@ fn busca_exibe_resultado_de_conceito_e_clique_abre_pagina_pdf() {
         vec![Event::Text("fitness functions".to_string())],
     );
     let unido = textos.join(" ");
-    assert!(unido.contains("Conceitos"), "seção de conceitos deveria aparecer: {unido}");
+    assert!(
+        unido.contains("Conceitos"),
+        "seção de conceitos deveria aparecer: {unido}"
+    );
     assert!(unido.contains("Fitness Functions"));
     assert!(unido.contains("Abrir p. 91 no PDF"));
 
@@ -518,7 +523,10 @@ fn de_resumos_com_estado_preenche_retomar_leitura() {
         ..Default::default()
     };
     let mut tela = TelaBiblioteca::de_resumos_com_estado(resumos.clone(), &estado);
-    let retomar = tela.retomar.as_ref().expect("faixa Retomar leitura preenchida");
+    let retomar = tela
+        .retomar
+        .as_ref()
+        .expect("faixa Retomar leitura preenchida");
     assert_eq!(retomar.slug, "algo");
     assert_eq!(retomar.titulo, "Livro Alfa");
     assert_eq!(retomar.capitulo, "Cap. 4 — Teste");
@@ -555,18 +563,33 @@ fn esc_limpa_a_consulta_mesmo_com_foco_ou_sem_foco() {
     let _ = executar(&mut tela, &ctx, vec![tecla(Key::K, ctrl)]);
     let _ = executar(&mut tela, &ctx, vec![Event::Text("mom".to_string())]);
     assert_eq!(tela.busca, "mom");
-    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Escape, Modifiers::default())]);
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![tecla(Key::Escape, Modifiers::default())],
+    );
     assert!(!tela.busca_focada);
     assert!(tela.busca.is_empty(), "Esc deve limpar a consulta");
     assert_eq!(tela.livros_visiveis().len(), 4);
 
     let _ = executar(&mut tela, &ctx, vec![tecla(Key::K, ctrl)]);
     let _ = executar(&mut tela, &ctx, vec![Event::Text("mom".to_string())]);
-    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![tecla(Key::Enter, Modifiers::default())],
+    );
     assert!(!tela.busca_focada);
     assert_eq!(tela.busca, "mom");
-    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Escape, Modifiers::default())]);
-    assert!(tela.busca.is_empty(), "Esc sem foco também deve limpar a consulta");
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![tecla(Key::Escape, Modifiers::default())],
+    );
+    assert!(
+        tela.busca.is_empty(),
+        "Esc sem foco também deve limpar a consulta"
+    );
     assert_eq!(tela.livros_visiveis().len(), 4);
 }
 
@@ -587,7 +610,9 @@ fn carregando_bloqueia_navegacao_em_recentes_e_retomar() {
     );
 
     let geo = tela.geometria();
-    let retomar = geo.retomar.expect("faixa Retomar visível durante carregamento");
+    let retomar = geo
+        .retomar
+        .expect("faixa Retomar visível durante carregamento");
     clicar(
         &mut tela,
         &ctx,
@@ -662,8 +687,7 @@ fn carregando_exibe_um_unico_skeleton_na_grade() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     let png = dir.path().join("carregando.png");
-    captura::capturar_1440x900(&png, |ctx| tela.mostrar(ctx))
-        .expect("captura de carregamento");
+    captura::capturar_1440x900(&png, |ctx| tela.mostrar(ctx)).expect("captura de carregamento");
     let imagem = image::open(&png).expect("abrir captura").to_rgba8();
     let card = geo.cards[0];
     let skeleton = imagem.get_pixel(
@@ -710,10 +734,7 @@ fn captura_01_biblioteca_1440x900_com_dados_da_fixture() {
     let geo = biblioteca::geometria_1440();
     // Quatro cards presentes: colunas brancas nas posições esperadas.
     for card in &geo.cards {
-        let branco = pixel(
-            (card.right() - 8.0) as u32,
-            (card.top() + 60.0) as u32,
-        );
+        let branco = pixel((card.right() - 8.0) as u32, (card.top() + 60.0) as u32);
         assert_eq!(
             branco,
             [0xFF, 0xFF, 0xFF, 0xFF],
@@ -743,9 +764,7 @@ fn captura_01_biblioteca_1440x900_com_dados_da_fixture() {
     let card_prioridades = geo.cards[0].translate(egui::vec2(0.0, -4.0));
     let y_prioridades = (card_prioridades.bottom() - 16.0 - 20.0 - 8.0 - 8.0) as u32;
     for y in y_prioridades..(y_prioridades + 16) {
-        for x in (geo.cards[0].left() + 16.0) as u32
-            ..(geo.cards[0].right() - 16.0) as u32
-        {
+        for x in (geo.cards[0].left() + 16.0) as u32..(geo.cards[0].right() - 16.0) as u32 {
             match pixel(x, y) {
                 [0xC2, 0x41, 0x0C, 0xFF] => pixels_prioridade_original += 1,
                 [0xB4, 0x53, 0x09, 0xFF] => pixels_prioridade_relatorio += 1,
@@ -795,8 +814,16 @@ fn geometria_usa_tamanho_real_desenhado_com_padrao_1440x900() {
         let _ = executar_em_tela(&mut tela, &ctx, screen, Vec::new());
         let _ = executar_em_tela(&mut tela, &ctx, screen, Vec::new());
         let geo = tela.geometria();
-        assert_eq!(geo.tela.width(), largura, "largura da tela em {largura}x{altura}");
-        assert_eq!(geo.tela.height(), altura, "altura da tela em {largura}x{altura}");
+        assert_eq!(
+            geo.tela.width(),
+            largura,
+            "largura da tela em {largura}x{altura}"
+        );
+        assert_eq!(
+            geo.tela.height(),
+            altura,
+            "altura da tela em {largura}x{altura}"
+        );
         assert_eq!(geo.cards.len(), 4);
         let topo_primeira_linha = geo.cards[0].top();
         for card in &geo.cards {
@@ -885,7 +912,11 @@ fn rotulos_das_acoes_do_card_nao_se_sobrepoem_em_960() {
             })
             .map(|(_, rect)| *rect)
             .collect();
-        assert_eq!(abrir.len(), 1, "card {indice} deveria ter um rótulo Abrir leitor");
+        assert_eq!(
+            abrir.len(),
+            1,
+            "card {indice} deveria ter um rótulo Abrir leitor"
+        );
         assert_eq!(mapa.len(), 1, "card {indice} deveria ter um rótulo de mapa");
         assert!(
             !abrir[0].intersects(mapa[0]),

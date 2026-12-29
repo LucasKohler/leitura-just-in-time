@@ -1,5 +1,29 @@
 # Configuração da fábrica para o Leitura Just-in-Time.
+# Lido por classificar_risco, provar_falha e merge_seguro (MCP eng-fluxo), sempre da branch base.
+# risco: caminhos que pedem a trilha Completa. Migração e dependência nova já são detectadas.
 risco:
+  renderização PDF e carga do PDFium:
+    - src/pdf/**
+    - src/paginas.rs
+    - scripts/baixar_pdfium.py
+    - assets/pdfium/**
+  leitura de arquivos:
+    - src/ingestao.rs
+    - src/parsers/**
+    - src/biblioteca.rs
+    - src/pdf/epub.rs
+    - src/pdf/fallback.rs
+    - src/ui/telas/enviar.rs
+  persistência:
+    - src/estado.rs
+    - src/ingestao.rs
+    - src/biblioteca.rs
+    - src/app.rs
+  estado da UI:
+    - src/app.rs
+    - src/ui/**
+    - src/captura.rs
+  # Sem chamadas de rede ou LLM neste app. Incluir aqui se forem adicionadas.
 gerados:
   - target/**
 provas:
