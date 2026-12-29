@@ -2117,3 +2117,89 @@ fn trocar_de_livro_nao_leva_o_capitulo_do_livro_anterior() {
         assert_eq!(numero, Some(1), "{tela:?}: deveria abrir o primeiro capítulo do livro novo");
     }
 }
+
+#[test]
+fn rascunho_da_fixacao_continua_ao_sair_pelo_topo_e_ao_trocar_de_livro() {
+    let dir = criar_raiz_com_dois_livros();
+    let screen = quadro_de_tamanho(1440.0, 900.0);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    aquecer_app_em(&mut app, &ctx, screen);
+    let mut tempo = 0.5;
+
+    app.fixacao.as_mut().unwrap().perguntas[0].resposta = "Meu rascunho".to_string();
+    let seletor = retangulo_seletor(&app).center();
+    clicar_com_quadros(&mut app, &ctx, screen, seletor, &mut tempo);
+    let indice = livros_da_tela(&app)
+        .iter()
+        .position(|(slug, _)| slug == "beta")
+        .expect("beta na lista");
+    let item = itens_seletor(&app)[indice].center();
+    clicar_com_quadros(&mut app, &ctx, screen, item, &mut tempo);
+    assert_eq!(slug_da_tela(&app), "beta");
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    let pergunta = &app.fixacao.as_ref().unwrap().perguntas[0];
+    assert_eq!(pergunta.resposta, "Meu rascunho");
+    assert!(pergunta.resposta_verificada.is_none());
+
+    app.fixacao.as_mut().unwrap().perguntas[0].resposta.clear();
+    aquecer_app_em(&mut app, &ctx, screen);
+    let biblioteca = topo_da_tela(&app).migalhas[0].center();
+    clicar_com_quadros(&mut app, &ctx, screen, biblioteca, &mut tempo);
+    assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
+    let mut outra = AppLeitor::nova(dir.path());
+    assert!(outra.abrir_fixacao("alfa", Some(1), None));
+    assert_eq!(outra.fixacao.as_ref().unwrap().perguntas[0].resposta, "");
+}
+
+#[test]
+fn migalha_do_capitulo_na_fixacao_volta_a_pagina_em_que_a_leitura_parou() {
+    let dir = criar_raiz_com_dois_livros();
+    let screen = quadro_de_tamanho(1440.0, 900.0);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_estudio("alfa", Some(1), None));
+    let pagina = app.estudio.as_ref().unwrap().pagina_atual + 3;
+    app.estudio.as_mut().unwrap().pagina_atual = pagina;
+    aquecer_app_em(&mut app, &ctx, screen);
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    aquecer_app_em(&mut app, &ctx, screen);
+    let mut tempo = 0.5;
+    let capitulo = topo_da_tela(&app).migalhas[2].center();
+    clicar_com_quadros(&mut app, &ctx, screen, capitulo, &mut tempo);
+    assert_eq!(app.tela_atual, TelaAtual::Estudio);
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, pagina);
+}
+
+#[test]
+fn roda_do_mouse_nao_move_o_mapa_com_a_lista_de_livros_aberta() {
+    let dir = criar_raiz_com_dois_livros();
+    let screen = quadro_de_tamanho(960.0, 400.0);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_mapa("alfa"));
+    aquecer_app_em(&mut app, &ctx, screen);
+    let geometria = app.mapa.as_ref().unwrap().geometria();
+    assert!(geometria.max_scroll_capitulos > 0.0, "a tabela precisa rolar neste tamanho");
+    let ponto = geometria.tabela_viewport.center();
+    let roda = || {
+        vec![
+            Event::PointerMoved(ponto),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -40.0),
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    app.mapa.as_mut().unwrap().seletor_livro_aberto = true;
+    executar_app_em(&mut app, &ctx, screen, roda());
+    assert_eq!(app.mapa.as_ref().unwrap().scroll_capitulos, 0.0);
+    app.mapa.as_mut().unwrap().seletor_livro_aberto = false;
+    executar_app_em(&mut app, &ctx, screen, roda());
+    assert!(app.mapa.as_ref().unwrap().scroll_capitulos > 0.0);
+}

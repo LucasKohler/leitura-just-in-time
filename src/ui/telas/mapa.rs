@@ -1435,7 +1435,7 @@ impl TelaMapa {
 
         let mut geo = self.calcular_layout(area);
         let delta_roda = ctx.input(|entrada| entrada.raw_scroll_delta.y);
-        if delta_roda.abs() > f32::EPSILON {
+        if !self.seletor_livro_aberto && delta_roda.abs() > f32::EPSILON {
             if let Some(posicao) = ctx.input(|entrada| entrada.pointer.hover_pos()) {
                 if geo.tabela_viewport.contains(posicao) || geo.cabecalho_tabela.contains(posicao) {
                     if geo.max_scroll_capitulos > 0.0 {

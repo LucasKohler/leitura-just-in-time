@@ -2430,6 +2430,20 @@ impl TelaFixacao {
         mudou
     }
 
+    pub fn guardar_rascunhos(&mut self) {
+        for pergunta in &self.perguntas {
+            if pergunta.estado != EstadoPergunta::Respondida {
+                estado::guardar_rascunho(
+                    &mut self.estado_local,
+                    &self.livro_slug,
+                    &self.capitulo_id,
+                    &pergunta.enunciado,
+                    &pergunta.resposta,
+                );
+            }
+        }
+    }
+
     fn revelar_gabarito_de(&mut self, indice: usize) {
         let Some(pergunta) = self.perguntas.get_mut(indice) else {
             return;

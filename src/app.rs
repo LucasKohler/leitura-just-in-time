@@ -832,7 +832,12 @@ impl AppLeitor {
                         return;
                     };
                     fixacao.mostrar(ctx);
-                    (fixacao.ultimo_topo.acao.take(), fixacao.ultima_acao.take())
+                    let topo = fixacao.ultimo_topo.acao.take();
+                    let acao = fixacao.ultima_acao.take();
+                    if topo.is_some() || acao.is_some() {
+                        fixacao.guardar_rascunhos();
+                    }
+                    (topo, acao)
                 };
                 self.sincronizar_estado_fixacao();
                 let (slug, numero, pagina) = self
@@ -859,7 +864,16 @@ impl AppLeitor {
                             navegou = true;
                         }
                         chrome::AcaoTopo::Migalha(2) => {
-                            self.abrir_estudio(&slug, Some(numero), None);
+                            let pagina = self
+                                .estado
+                                .ultima_leitura
+                                .as_ref()
+                                .filter(|ultima| {
+                                    ultima.livro_slug == slug
+                                        && ultima.capitulo_id == format!("{numero:02}")
+                                })
+                                .map(|ultima| ultima.pagina_pdf);
+                            self.abrir_estudio(&slug, Some(numero), pagina);
                             navegou = true;
                         }
                         chrome::AcaoTopo::Migalha(_) => {}
