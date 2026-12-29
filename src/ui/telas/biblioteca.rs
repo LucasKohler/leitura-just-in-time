@@ -14,6 +14,7 @@ use crate::biblioteca::{
 use crate::estado::{EstadoLocal, UltimaLeitura};
 use crate::modelos::{FormatoLivro, Prioridade};
 use crate::paginas::pagina_do_conceito_disponivel;
+use crate::parsers::sanitizar_markdown;
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
 use crate::ui::fixtures::{self, LivroBiblioteca, PrioridadesLivro, RetomarLeitura};
@@ -89,19 +90,27 @@ const PALETA_CAPAS: [(Color32, Color32, IconeCapa); 4] = [
     ),
 ];
 
+fn limpar_texto_biblioteca(texto: &str) -> String {
+    sanitizar_markdown(texto)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 impl ItemBiblioteca {
     pub fn da_fixture(livro: &LivroBiblioteca, indice: usize) -> Self {
         let (_, _, icone) = PALETA_CAPAS[indice % PALETA_CAPAS.len()];
+        let titulo = limpar_texto_biblioteca(livro.titulo);
         Self {
-            slug: slug_de(&livro.titulo),
-            titulo: livro.titulo.to_string(),
-            autores: livro.autores.to_string(),
-            objetivo: livro.objetivo.to_string(),
+            slug: slug_de(&titulo),
+            titulo: titulo.clone(),
+            autores: limpar_texto_biblioteca(livro.autores),
+            objetivo: limpar_texto_biblioteca(livro.objetivo),
             formato: livro.formato.to_string(),
             pdf_ausente: false,
             progresso_pct: livro.progresso_pct,
             prioridades: livro.prioridades,
-            capa_titulo: livro.capa_titulo.to_string(),
+            capa_titulo: limpar_texto_biblioteca(livro.capa_titulo),
             capa_cor: livro.capa_cor,
             capa_lombada: livro.capa_lombada,
             marcador: livro.marcador,
@@ -127,15 +136,21 @@ impl ItemBiblioteca {
             .map(|mapa| {
                 mapa.conceitos
                     .iter()
-                    .map(|conceito| conceito.conceito.clone())
+                    .map(|conceito| limpar_texto_biblioteca(&conceito.conceito))
                     .collect()
             })
             .unwrap_or_default();
+        let titulo = limpar_texto_biblioteca(&resumo.titulo);
+        let autores = resumo
+            .autores
+            .iter()
+            .map(|autor| limpar_texto_biblioteca(autor))
+            .collect::<Vec<_>>();
         Self {
             slug: resumo.slug.clone(),
-            titulo: resumo.titulo.clone(),
-            autores: juntar_autores(&resumo.autores),
-            objetivo: resumo.objetivo.clone(),
+            titulo: titulo.clone(),
+            autores: limpar_texto_biblioteca(&juntar_autores(&autores)),
+            objetivo: limpar_texto_biblioteca(&resumo.objetivo),
             formato,
             pdf_ausente,
             progresso_pct: resumo.progresso_pct.min(100),
@@ -144,7 +159,7 @@ impl ItemBiblioteca {
                 relatorio: resumo.total_so_relatorio.min(255) as u8,
                 referencia: resumo.total_referencia.min(255) as u8,
             },
-            capa_titulo: resumo.titulo.clone(),
+            capa_titulo: titulo,
             capa_cor,
             capa_lombada,
             marcador: resumo.progresso_pct > 0 && resumo.progresso_pct < 100,
@@ -215,12 +230,12 @@ pub struct ResumoRetomar {
 impl ResumoRetomar {
     fn da_fixture(retomar: &RetomarLeitura) -> Self {
         Self {
-            slug: slug_de(retomar.titulo),
-            rotulo: retomar.rotulo.to_string(),
-            titulo: retomar.titulo.to_string(),
-            capitulo: retomar.capitulo.to_string(),
-            pill_pagina: retomar.pill_pagina.to_string(),
-            acao: retomar.acao.to_string(),
+            slug: slug_de(&limpar_texto_biblioteca(retomar.titulo)),
+            rotulo: limpar_texto_biblioteca(retomar.rotulo),
+            titulo: limpar_texto_biblioteca(retomar.titulo),
+            capitulo: limpar_texto_biblioteca(retomar.capitulo),
+            pill_pagina: limpar_texto_biblioteca(retomar.pill_pagina),
+            acao: limpar_texto_biblioteca(retomar.acao),
         }
     }
 
@@ -230,7 +245,7 @@ impl ResumoRetomar {
             return None;
         }
         let capitulo = if !ultima.capitulo_titulo.trim().is_empty() {
-            ultima.capitulo_titulo.trim().to_string()
+            limpar_texto_biblioteca(&ultima.capitulo_titulo)
         } else if !ultima.capitulo_id.trim().is_empty() {
             format!("Cap. {}", ultima.capitulo_id.trim())
         } else {
@@ -239,7 +254,7 @@ impl ResumoRetomar {
         let titulo = resumos
             .iter()
             .find(|resumo| resumo.slug == slug)
-            .map(|resumo| resumo.titulo.clone())
+            .map(|resumo| limpar_texto_biblioteca(&resumo.titulo))
             .unwrap_or_else(|| slug.to_string());
         Some(Self {
             slug: slug.to_string(),
@@ -1276,17 +1291,20 @@ fn desenhar_resultado_conceito(
         desenhar_anel_foco(&painter, rect);
     }
     let x = rect.left() + 16.0;
+    let conceito_limpo = limpar_texto_biblioteca(conceito);
     painter.text(
         Pos2::new(x, rect.top() + 16.0),
         Align2::LEFT_CENTER,
-        conceito,
+        conceito_limpo,
         tema::fonte_ui(14.0),
         TEXTO_PRIMARIO,
     );
-    let meta = if paginas.trim().is_empty() {
-        titulo_livro.clone()
+    let titulo_livro_limpo = limpar_texto_biblioteca(titulo_livro);
+    let paginas_limpo = limpar_texto_biblioteca(paginas);
+    let meta = if paginas_limpo.trim().is_empty() {
+        titulo_livro_limpo
     } else {
-        format!("{} · {}", titulo_livro, paginas.trim())
+        format!("{} · {}", titulo_livro_limpo, paginas_limpo.trim())
     };
     painter.text(
         Pos2::new(x, rect.top() + 34.0),

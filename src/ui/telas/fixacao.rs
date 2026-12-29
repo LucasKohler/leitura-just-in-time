@@ -10,6 +10,7 @@ use crate::estado::{self, EstadoLocal};
 use crate::modelos::{CitacaoPagina, Prioridade, RelatorioCapitulo};
 use crate::paginas::PaginasDisponiveis;
 use crate::parsers::relatorio::hash_enunciado;
+use crate::parsers::sanitizar_markdown;
 use crate::pdf::{clamp_escala, clamp_pagina, MotorPdf, OcorrenciaBusca, RetanguloNormalizado};
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
@@ -486,7 +487,12 @@ fn montar_titulo_fixacao(relatorio: &RelatorioCapitulo) -> String {
 fn formatar_pontos(pontos: &[String]) -> String {
     pontos
         .iter()
-        .map(|ponto| ponto.trim())
+        .map(|ponto| {
+            sanitizar_markdown(ponto)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .filter(|ponto| !ponto.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -941,7 +947,7 @@ impl TelaFixacao {
             capitulo.clone(),
             "Fixação".to_string(),
         ];
-        Self {
+        let mut tela = Self {
             breadcrumb,
             texto_busca: fixture.texto_busca.to_string(),
             livro: livro.to_string(),
@@ -988,7 +994,9 @@ impl TelaFixacao {
             dimensoes_textura: None,
             destaques_pdf: Vec::new(),
             erro_pdf: None,
-        }
+        };
+        tela.sanitizar_textos();
+        tela
     }
 
     pub fn motor_compartilhado(&self) -> Option<Arc<dyn MotorPdf>> {
@@ -1133,8 +1141,68 @@ impl TelaFixacao {
             .unwrap_or(false)
     }
 
+    fn sanitizar_textos(&mut self) {
+        fn limpar(texto: &str) -> String {
+            sanitizar_markdown(texto)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        self.titulo = limpar(&self.titulo);
+        self.capitulo = limpar(&self.capitulo);
+        self.livro = limpar(&self.livro);
+        self.aba_ativa = limpar(&self.aba_ativa);
+        for item in &mut self.breadcrumb {
+            *item = limpar(item);
+        }
+        for capitulo in &mut self.capitulos {
+            capitulo.rotulo = limpar(&capitulo.rotulo);
+        }
+        for livro in &mut self.livros {
+            livro.0 = limpar(&livro.0);
+            livro.1 = limpar(&livro.1);
+        }
+        self.pdf.cabecalho_pagina = limpar(&self.pdf.cabecalho_pagina);
+        self.pdf.destaque_titulo = limpar(&self.pdf.destaque_titulo);
+        self.pdf.destaque_texto = limpar(&self.pdf.destaque_texto);
+        self.pdf.titulo_pagina = limpar(&self.pdf.titulo_pagina);
+        self.pdf.folha_rodape = limpar(&self.pdf.folha_rodape);
+        self.pdf.rodape_esquerdo = limpar(&self.pdf.rodape_esquerdo);
+        for paragrafo in &mut self.pdf.paragrafos {
+            *paragrafo = limpar(paragrafo);
+        }
+        for paragrafo in &mut self.pdf.paragrafos_secundarios {
+            *paragrafo = limpar(paragrafo);
+        }
+        for pergunta in &mut self.perguntas {
+            pergunta.enunciado = limpar(&pergunta.enunciado);
+            pergunta.feedback = pergunta.feedback.as_ref().map(|f| limpar(f));
+            pergunta.rotulo_pagina = limpar(&pergunta.rotulo_pagina);
+            pergunta.placeholder = limpar(&pergunta.placeholder);
+            pergunta.resposta_verificada = pergunta
+                .resposta_verificada
+                .as_ref()
+                .map(|texto| limpar(texto));
+            pergunta.link_aprofundar = pergunta
+                .link_aprofundar
+                .as_ref()
+                .map(|texto| limpar(texto));
+            pergunta.erro_validacao = pergunta
+                .erro_validacao
+                .as_ref()
+                .map(|texto| limpar(texto));
+            for acao in &mut pergunta.acoes {
+                *acao = limpar(acao);
+            }
+            for ponto in &mut pergunta.pontos_gabarito {
+                *ponto = limpar(ponto);
+            }
+        }
+    }
+
     pub fn mostrar(&mut self, ctx: &Context) {
         tema::aplicar_tema(ctx);
+        self.sanitizar_textos();
         chrome::tratar_escape_seletor(ctx, &mut self.seletor_livro_aberto);
         let seletor_estava_aberto = self.seletor_livro_aberto;
         let tela_rect = ctx.screen_rect();

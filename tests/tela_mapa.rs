@@ -953,3 +953,162 @@ Texto (p. 39).
         })
     );
 }
+
+fn coletar_textos_rect(shape: &egui::Shape, textos: &mut Vec<(String, Rect)>) {
+    match shape {
+        egui::Shape::Text(texto) => {
+            let rect = Rect::from_min_size(texto.pos, texto.galley.size());
+            textos.push((texto.galley.text().to_string(), rect));
+        }
+        egui::Shape::Vec(formas) => {
+            for forma in formas {
+                coletar_textos_rect(forma, textos);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn executar_mapa_textos(
+    tela: &mut TelaMapa,
+    ctx: &egui::Context,
+) -> Vec<(String, Rect)> {
+    let saida = executar_saida(tela, ctx, Vec::new());
+    let mut textos = Vec::new();
+    for clipped in &saida.shapes {
+        coletar_textos_rect(&clipped.shape, &mut textos);
+    }
+    textos
+}
+
+fn executar_saida(
+    tela: &mut TelaMapa,
+    ctx: &egui::Context,
+    eventos: Vec<Event>,
+) -> egui::FullOutput {
+    ctx.run(
+        RawInput {
+            screen_rect: Some(tela_input()),
+            time: Some(0.0),
+            events: eventos,
+            ..Default::default()
+        },
+        |ctx| tela.mostrar(ctx),
+    )
+}
+
+#[test]
+fn tese_cortada_termina_com_reticencia_unica_e_mostrar_mais_revela_tudo() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let md = include_str!("../relatorios/fundamentals-of-software-architecture/00-mapa.md");
+    let resumo = resumo_com_mapa(
+        "fundamentals",
+        "Fundamentals of Software Architecture",
+        &["Mark Richards", "Neal Ford"],
+        Some(parse_mapa(md)),
+    );
+    let mut tela = TelaMapa::de_resumo(&resumo);
+    let _ = executar_mapa_textos(&mut tela, &ctx);
+    let textos = executar_mapa_textos(&mut tela, &ctx);
+    let geo = tela.geometria();
+    let linhas_tese: Vec<(&str, Rect)> = textos
+        .iter()
+        .filter(|(texto, rect)| {
+            rect.center().x >= geo.conteudo.left()
+                && rect.center().x <= geo.conteudo.right()
+                && rect.top() >= geo.conteudo.top() + 70.0
+                && rect.bottom() <= geo.cabecalho_tabela.top()
+                && texto.contains('…')
+        })
+        .map(|(texto, rect)| (texto.as_str(), *rect))
+        .collect();
+    assert!(!linhas_tese.is_empty(), "tese cortada com reticência ausente");
+    let (ultima_tese, rect_ultima_tese) = linhas_tese
+        .iter()
+        .max_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+        .copied()
+        .unwrap();
+    assert!(
+        !ultima_tese.ends_with(".…") && !ultima_tese.ends_with("..…"),
+        "reticência única sem ponto antes: {ultima_tese:?}"
+    );
+    assert_eq!(
+        ultima_tese.matches('…').count(),
+        1,
+        "uma única reticência no corte: {ultima_tese:?}"
+    );
+
+    let botao_mais = textos
+        .iter()
+        .find(|(texto, _)| texto == "Mostrar mais")
+        .unwrap_or_else(|| panic!("botão Mostrar mais ausente: {:?}", textos.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>()))
+        .1;
+    assert!(
+        botao_mais.top() >= rect_ultima_tese.bottom() - 1.0,
+        "Mostrar mais logo abaixo da tese: tese={rect_ultima_tese:?} botao={botao_mais:?}"
+    );
+    assert!(
+        botao_mais.bottom() <= geo.cabecalho_tabela.top() + 1.0,
+        "botão antes da tabela: botao={botao_mais:?} cabecalho={:?}",
+        geo.cabecalho_tabela
+    );
+
+    let cabecalho_antes = geo.cabecalho_tabela.top();
+    let primeira_linha_antes = geo.linhas.first().map(|linha| linha.top()).unwrap_or(0.0);
+    clicar(&mut tela, &ctx, botao_mais.center());
+    let textos_depois = executar_mapa_textos(&mut tela, &ctx);
+    let unido = textos_depois
+        .iter()
+        .map(|(texto, _)| texto.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(unido.contains("Mostrar menos"), "botão vira Mostrar menos: {unido}");
+    assert!(!unido.contains("Mostrar mais"), "Mostrar mais some ao expandir");
+    for trecho in ["governa", "degrade", "fitness functions"] {
+        assert!(
+            unido.contains(trecho),
+            "tese inteira legível, faltou {trecho:?}: {unido}"
+        );
+    }
+    let geo_depois = tela.geometria();
+    assert!(
+        geo_depois.cabecalho_tabela.top() > cabecalho_antes + 20.0,
+        "tabela desce junto com a tese: antes={cabecalho_antes} depois={}",
+        geo_depois.cabecalho_tabela.top()
+    );
+    let primeira_linha_depois = geo_depois
+        .linhas
+        .first()
+        .map(|linha| linha.top())
+        .unwrap_or(0.0);
+    assert!(
+        primeira_linha_depois > primeira_linha_antes + 20.0,
+        "linhas da tabela descem: antes={primeira_linha_antes} depois={primeira_linha_depois}"
+    );
+    assert!(
+        geo_depois.max_scroll_capitulos > 0.0,
+        "rolagem da tabela continua disponível"
+    );
+    rolar_roda(&mut tela, &ctx, geo_depois.tabela_viewport.center(), -120.0);
+    let _ = executar_mapa_textos(&mut tela, &ctx);
+    assert!(
+        tela.scroll_capitulos > 0.0,
+        "roda rola a tabela depois de expandir a tese: {}",
+        tela.scroll_capitulos
+    );
+
+    let botao_menos = textos_depois
+        .iter()
+        .find(|(texto, _)| texto == "Mostrar menos")
+        .expect("botão Mostrar menos depois de expandir")
+        .1;
+    clicar(&mut tela, &ctx, botao_menos.center());
+    let textos_recolhidos = executar_mapa_textos(&mut tela, &ctx);
+    assert!(
+        textos_recolhidos
+            .iter()
+            .any(|(texto, _)| texto == "Mostrar mais"),
+        "clicar de novo recolhe a tese"
+    );
+}

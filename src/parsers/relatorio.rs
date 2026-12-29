@@ -201,6 +201,11 @@ fn processar_blocos(md: &str, offset: Option<i32>) -> Vec<BlocoRelatorio> {
                     estado.em_celula = true;
                     estado.celula_tabela_atual.clear();
                 }
+                Tag::Strong => {
+                    if estado.em_celula {
+                        estado.celula_tabela_atual.push_str("**");
+                    }
+                }
                 _ => {}
             },
             Event::End(fim) => match fim {
@@ -353,6 +358,11 @@ fn processar_blocos(md: &str, offset: Option<i32>) -> Vec<BlocoRelatorio> {
                     let celula = normalizar_espacos(&estado.celula_tabela_atual);
                     estado.celula_tabela_atual.clear();
                     estado.linha_tabela_atual.push(celula);
+                }
+                TagEnd::Strong => {
+                    if estado.em_celula {
+                        estado.celula_tabela_atual.push_str("**");
+                    }
                 }
                 _ => {}
             },

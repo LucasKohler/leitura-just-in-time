@@ -1,4 +1,12 @@
 use crate::modelos::ObjetivoLivro;
+use crate::parsers::sanitizar_markdown;
+
+fn texto_limpo(texto: &str) -> String {
+    sanitizar_markdown(texto)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 fn parse_campo_negrito(linha: &str) -> Option<(String, String)> {
     let resto = linha.trim().strip_prefix("**")?;
@@ -59,7 +67,7 @@ pub fn parse_objetivo(md: &str) -> ObjetivoLivro {
 
     for linha in &linhas {
         if let Some(titulo) = linha.trim().strip_prefix("# ") {
-            objetivo.titulo = titulo.trim().to_string();
+            objetivo.titulo = texto_limpo(titulo);
             break;
         }
     }
@@ -75,21 +83,22 @@ pub fn parse_objetivo(md: &str) -> ObjetivoLivro {
         if chave.starts_with("autor") {
             objetivo.autores = valor
                 .split([',', ';'])
-                .map(str::trim)
+                .map(texto_limpo)
                 .filter(|nome| !nome.is_empty())
-                .map(str::to_string)
                 .collect();
         } else if chave.contains("editora") {
             let (editora, ano) = extrair_editora_e_ano(&valor);
-            objetivo.editora = editora;
+            objetivo.editora = editora.map(|nome| texto_limpo(&nome));
             objetivo.ano = ano;
         } else if chave == "arquivo" {
             objetivo.arquivo_pdf = extrair_arquivo(&valor);
         } else if chave == "tipo" {
+            let valor = texto_limpo(&valor);
             if !valor.is_empty() {
                 objetivo.tipo = Some(valor);
             }
         } else if chave == "status" {
+            let valor = texto_limpo(&valor);
             if !valor.is_empty() {
                 objetivo.status = Some(valor);
             }
@@ -112,7 +121,7 @@ pub fn parse_objetivo(md: &str) -> ObjetivoLivro {
             partes.push(limpa);
         }
     }
-    objetivo.objetivo_aprendizado = partes.join(" ");
+    objetivo.objetivo_aprendizado = texto_limpo(&partes.join(" "));
 
     objetivo
 }
