@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use egui::Key;
@@ -38,7 +39,7 @@ pub const TITULO_JANELA: &str = "Leitura Just-in-Time";
 pub const LARGURA_JANELA: f32 = 1440.0;
 pub const ALTURA_JANELA: f32 = 900.0;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct IdentidadeArquivo {
     caminho: PathBuf,
     tamanho: u64,
@@ -907,12 +908,7 @@ impl AppLeitor {
                     let contexto = disponibilidade
                         .entry(slug_livro.clone())
                         .or_insert_with(|| {
-                            let total = self
-                                .abrir_motor_com_cache(&resumo)
-                                .ok()
-                                .map(|motor| motor.total_paginas())
-                                .filter(|total| *total > 0)
-                                .unwrap_or_else(|| total_paginas_fallback(&resumo));
+                            let total = total_paginas_do_livro(&self.raiz, &resumo);
                             contexto_busca_do_livro(&self.raiz, &resumo, total)
                         });
                     let Some(pagina) = pagina_do_conceito_disponivel(
@@ -1824,18 +1820,32 @@ pub(crate) fn contexto_busca_do_livro(
     }
 }
 
+type ChaveTotal = (IdentidadeArquivo, Option<IdentidadeArquivo>);
+
+/// Contar as páginas abre o PDF inteiro (cerca de 0,4 s), e a busca precisa disso a cada letra:
+/// o total fica guardado enquanto o arquivo não muda.
 pub(crate) fn total_paginas_do_livro(raiz: &Path, resumo: &ResumoLivro) -> usize {
-    match abrir_motor(resumo, raiz) {
-        Ok(motor) => {
-            let total = motor.total_paginas();
-            if total > 0 {
-                total
-            } else {
-                total_paginas_fallback(resumo)
-            }
+    static TOTAIS: OnceLock<Mutex<HashMap<ChaveTotal, usize>>> = OnceLock::new();
+    let chave = resumo.arquivo_origem.as_ref().and_then(|caminho| {
+        let txt = raiz.join("livros").join(format!("{}.txt", resumo.slug));
+        Some((identidade_arquivo(caminho)?, identidade_arquivo(&txt)))
+    });
+    let totais = TOTAIS.get_or_init(Default::default);
+    if let Some(chave) = &chave {
+        if let Some(total) = totais.lock().ok().and_then(|totais| totais.get(chave).copied()) {
+            return total;
         }
-        Err(_) => total_paginas_fallback(resumo),
     }
+    let total = abrir_motor(resumo, raiz)
+        .map(|motor| motor.total_paginas())
+        .unwrap_or(0);
+    if total == 0 {
+        return total_paginas_fallback(resumo);
+    }
+    if let (Some(chave), Ok(mut totais)) = (chave, totais.lock()) {
+        totais.insert(chave, total);
+    }
+    total
 }
 
 fn capitulos_com_paginas(
@@ -2030,5 +2040,68 @@ fn abrir_motor(resumo: &ResumoLivro, raiz: &Path) -> Result<Box<dyn MotorPdf>, S
             let leitor = pdf::epub::LeitorEpub::abrir(caminho)?;
             Ok(Box::new(MotorEpubTexto(leitor)))
         }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use lopdf::{dictionary, Document, Object};
+
+    fn salvar_pdf(caminho: &Path, paginas: usize) {
+        let mut doc = Document::with_version("1.5");
+        let raiz = doc.new_object_id();
+        let folhas: Vec<Object> = (0..paginas)
+            .map(|_| {
+                doc.add_object(dictionary! {
+                    "Type" => "Page",
+                    "Parent" => raiz,
+                    "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                })
+                .into()
+            })
+            .collect();
+        doc.objects.insert(
+            raiz,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => folhas,
+                "Count" => paginas as i64,
+            }),
+        );
+        let catalogo = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => raiz });
+        doc.trailer.set("Root", catalogo);
+        doc.save(caminho).expect("salvar PDF de teste");
+    }
+
+    #[test]
+    fn total_de_paginas_nao_reabre_arquivo_intacto_e_reconta_quando_ele_muda() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let raiz = dir.path();
+        fs::create_dir_all(raiz.join("livros")).unwrap();
+        fs::create_dir_all(raiz.join("relatorios/alfa")).unwrap();
+        let pdf = raiz.join("livros/alfa.pdf");
+        salvar_pdf(&pdf, 7);
+        fs::write(
+            raiz.join("relatorios/alfa/objetivo.md"),
+            "# Livro Alfa\n\n**Arquivo:** `livros/alfa.pdf`\n",
+        )
+        .unwrap();
+        let resumo = biblioteca::descobrir_livros(raiz, &EstadoLocal::default()).remove(0);
+        assert_eq!(total_paginas_do_livro(raiz, &resumo), 7);
+
+        // Mesmo tamanho e mesma data, conteúdo ilegível: só responde 7 quem não reabriu.
+        let meta = fs::metadata(&pdf).unwrap();
+        fs::write(&pdf, vec![b'x'; meta.len() as usize]).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&pdf)
+            .unwrap()
+            .set_modified(meta.modified().unwrap())
+            .unwrap();
+        assert_eq!(total_paginas_do_livro(raiz, &resumo), 7);
+
+        salvar_pdf(&pdf, 9);
+        assert_eq!(total_paginas_do_livro(raiz, &resumo), 9);
     }
 }
