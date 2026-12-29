@@ -55,3 +55,4 @@
 2026-12-28 | revisão páginas e modos R2: 6 achados (6 médias), todos aceitos para correção | revisão | ok (cargo test) | - | 2 | codex ctx_c61084aac60d | claude
 2026-12-28 | correções R2 do PR 20: 6 achados (o 1º veio invertido do worker; refeito pelo orquestrador) | aceita | ok (cargo test) | - | 1 | pi | claude
 2026-12-28 | revisão páginas e modos R3 (autorizada pelo Lucas): 5 achados (4 médias, 1 baixa), decisão com o Lucas | revisão | ok (cargo test) | - | 3 | codex ctx_fd6423bb523b | claude
+2026-12-29 | fluxo-leitura 3 busca do topo e 5 achados da R3 do PR 20 | aceita | ok (cargo test) | - | 1 | pi | claude
