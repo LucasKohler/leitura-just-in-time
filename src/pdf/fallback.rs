@@ -90,6 +90,10 @@ impl MotorPdf for FallbackTextoMotor {
         true
     }
 
+    fn tamanho_pagina_pontos(&self, _pagina_1based: usize) -> (f32, f32) {
+        crate::pdf::PONTOS_PAGINA_PADRAO
+    }
+
     fn renderizar_pagina(
         &self,
         pagina_1based: usize,

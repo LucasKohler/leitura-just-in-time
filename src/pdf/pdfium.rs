@@ -48,7 +48,7 @@ enum ComandoPdfium {
     Abrir {
         caminho: PathBuf,
         candidatos: Vec<PathBuf>,
-        resposta: Sender<Result<(u64, usize, Vec<String>), String>>,
+        resposta: Sender<Result<(u64, usize, Vec<String>, Vec<(f32, f32)>), String>>,
     },
     Renderizar {
         id: u64,
@@ -131,11 +131,11 @@ fn iniciar_worker_pdfium() -> Result<Mutex<Sender<ComandoPdfium>>, String> {
                         };
                         let total_paginas = documento.pages().len() as usize;
                         let mut textos = Vec::with_capacity(total_paginas);
+                        let mut tamanhos = Vec::with_capacity(total_paginas);
                         for indice in 0..total_paginas {
-                            let texto = documento
-                                .pages()
-                                .get(indice as u16)
-                                .ok()
+                            let pagina = documento.pages().get(indice as u16).ok();
+                            let texto = pagina
+                                .as_ref()
                                 .map(|pagina| {
                                     pagina
                                         .text()
@@ -143,12 +143,22 @@ fn iniciar_worker_pdfium() -> Result<Mutex<Sender<ComandoPdfium>>, String> {
                                         .unwrap_or_default()
                                 })
                                 .unwrap_or_default();
+                            let tamanho = pagina
+                                .as_ref()
+                                .map(|pagina| {
+                                    (pagina.width().value, pagina.height().value)
+                                })
+                                .unwrap_or(crate::pdf::PONTOS_PAGINA_PADRAO);
                             textos.push(texto);
+                            tamanhos.push(tamanho);
                         }
                         let id = proximo_id;
                         proximo_id = proximo_id.wrapping_add(1);
                         documentos.insert(id, documento);
-                        if resposta.send(Ok((id, total_paginas, textos))).is_err() {
+                        if resposta
+                            .send(Ok((id, total_paginas, textos, tamanhos)))
+                            .is_err()
+                        {
                             documentos.remove(&id);
                         }
                     }
@@ -200,6 +210,7 @@ pub struct PdfiumMotor {
     id: u64,
     total_paginas: usize,
     textos: Vec<String>,
+    tamanhos: Vec<(f32, f32)>,
     comando: Mutex<Sender<ComandoPdfium>>,
 }
 
@@ -214,7 +225,7 @@ impl PdfiumMotor {
                 resposta: tx_resposta,
             })
             .map_err(|_| "worker do PDFium encerrou inesperadamente".to_string())?;
-        let (id, total_paginas, textos) = rx_resposta
+        let (id, total_paginas, textos, tamanhos) = rx_resposta
             .recv()
             .map_err(|_| "worker do PDFium encerrou inesperadamente".to_string())??;
 
@@ -222,6 +233,7 @@ impl PdfiumMotor {
             id,
             total_paginas,
             textos,
+            tamanhos,
             comando: Mutex::new(sender),
         })
     }
@@ -280,7 +292,11 @@ fn renderizar_no_worker(
         .pages()
         .get(indice)
         .map_err(|erro| format!("página {pagina} indisponível: {erro}"))?;
-    let config = PdfRenderConfig::new().scale_page_by_factor(escala);
+    let largura_pt = pagina_pdf.width().value.max(1.0);
+    let altura_pt = pagina_pdf.height().value.max(1.0);
+    let maior_px = (largura_pt.max(altura_pt) * escala).max(1.0);
+    let fator_limite = (crate::ui::leitura::LIMITE_LADO_IMAGEM / maior_px).min(1.0);
+    let config = PdfRenderConfig::new().scale_page_by_factor(escala * fator_limite);
     let bitmap = pagina_pdf
         .render_with_config(&config)
         .map_err(|erro| format!("falha ao renderizar página {pagina}: {erro}"))?;
@@ -352,6 +368,14 @@ impl MotorPdf for PdfiumMotor {
 
     fn modo_fallback(&self) -> bool {
         false
+    }
+
+    fn tamanho_pagina_pontos(&self, pagina_1based: usize) -> (f32, f32) {
+        let pagina = clamp_pagina(pagina_1based, self.total_paginas);
+        self.tamanhos
+            .get(pagina.saturating_sub(1))
+            .copied()
+            .unwrap_or(crate::pdf::PONTOS_PAGINA_PADRAO)
     }
 
     fn renderizar_pagina(

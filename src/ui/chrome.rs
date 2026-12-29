@@ -603,24 +603,11 @@ pub fn botao_seletor_livro(
     let margem_direita = if pode_abrir { 28.0 } else { 8.0 };
     let largura_texto_disponivel = (rect.width() - 16.0 - margem_direita).max(0.0);
     let fonte_titulo = fonte_ui(13.0);
-    let tem_subtitulo = subtitulo.is_some();
-    let y_titulo = if tem_subtitulo {
-        rect.top() + 9.0
-    } else {
-        rect.center().y
-    };
     let (titulo_exibido, _) = truncar_texto(
         &painter,
         titulo,
         fonte_titulo.clone(),
         largura_texto_disponivel,
-    );
-    painter.text(
-        Pos2::new(rect.left() + 8.0, y_titulo),
-        Align2::LEFT_CENTER,
-        titulo_exibido,
-        fonte_titulo,
-        TEXTO_PRIMARIO,
     );
     if let Some(edicao) = subtitulo {
         let fonte_sub = fonte_mono(12.0);
@@ -630,12 +617,35 @@ pub fn botao_seletor_livro(
             fonte_sub.clone(),
             largura_texto_disponivel,
         );
+        let altura_linha_titulo = 15.0;
+        let altura_linha_sub = 14.0;
+        let gap = 2.0;
+        let bloco = altura_linha_titulo + gap + altura_linha_sub;
+        let topo = rect.center().y - bloco / 2.0;
         painter.text(
-            Pos2::new(rect.left() + 8.0, rect.top() + 27.0),
+            Pos2::new(rect.left() + 8.0, topo + altura_linha_titulo / 2.0),
+            Align2::LEFT_CENTER,
+            titulo_exibido,
+            fonte_titulo,
+            TEXTO_PRIMARIO,
+        );
+        painter.text(
+            Pos2::new(
+                rect.left() + 8.0,
+                topo + altura_linha_titulo + gap + altura_linha_sub / 2.0,
+            ),
             Align2::LEFT_CENTER,
             edicao_exibida,
             fonte_sub,
             TEXTO_SECUNDARIO,
+        );
+    } else {
+        painter.text(
+            Pos2::new(rect.left() + 8.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            titulo_exibido,
+            fonte_titulo,
+            TEXTO_PRIMARIO,
         );
     }
     if pode_abrir {

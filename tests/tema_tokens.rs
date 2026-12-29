@@ -245,7 +245,6 @@ fn fixtures_dos_cinco_prototipos_estao_preenchidos() {
     assert_eq!(estudio.secoes.len(), 3);
     assert_eq!(estudio.pdf.pagina_atual, 61);
     assert_eq!(estudio.pdf.total_paginas, 422);
-    assert_eq!(estudio.pdf.zoom_pct, 110);
     assert_eq!(estudio.rodape_sincronia, "Sincronizado com folha 61 do PDF");
     assert_eq!(estudio.acao_primaria, "Praticar fixação");
 
