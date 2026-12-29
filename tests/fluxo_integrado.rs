@@ -2950,6 +2950,7 @@ fn zoom_largura_teto_100_por_cento_e_mais_proximo_multiplo_dez() {
         Zoom::Pct(esperado.min(300)),
         "+ deveria partir de {exibido}% para o próximo múltiplo de 10"
     );
+    avancar_um_quadro(&mut app, &ctx, screen, &mut tempo);
     let geo = app.estudio.as_ref().unwrap().geometria();
     let antes_largura = geo.folha.unwrap().width();
     clicar_com_quadros(
@@ -2960,8 +2961,11 @@ fn zoom_largura_teto_100_por_cento_e_mais_proximo_multiplo_dez() {
         &mut tempo,
     );
     assert_eq!(app.estudio.as_ref().unwrap().preferencias.zoom, Zoom::Largura);
+    avancar_um_quadro(&mut app, &ctx, screen, &mut tempo);
     let geo = app.estudio.as_ref().unwrap().geometria();
-    assert!((geo.folha.unwrap().width() - antes_largura).abs() > 20.0);
+    // Sem PDFium a página tem 595 pt e 140% fica a só 11 px do teto: compara com o teto.
+    assert_ne!(geo.folha.unwrap().width(), antes_largura);
+    assert!((geo.folha.unwrap().width() - 1100.0).abs() <= 0.5);
     // Fixação também respeita o teto de 1100px em Largura no modo PDF.
     assert!(app.abrir_fixacao("livro-paginas", Some(1), Some(20)));
     app.fixacao.as_mut().unwrap().preferencias.modo = ModoLeitura::Pdf;
