@@ -13,6 +13,7 @@ use crate::ui::telas::{
     AcaoBiblioteca, AcaoEnvio, AcaoEstudio, AcaoFixacao, AcaoMapa, AbaEstudio, TelaBiblioteca,
     TelaEnviar, TelaEstudio, TelaFixacao, TelaMapa,
 };
+use crate::ui::chrome;
 use crate::ui::tema;
 use crate::ui::telas::estudio::CapituloEstudio;
 use crate::ui::telas::fixacao::CapituloSidebar;
@@ -42,6 +43,7 @@ pub struct AppLeitor {
     pub enviar: Option<TelaEnviar>,
     pub slug_estudio: Option<String>,
     pub numero_estudio: Option<u32>,
+    pub lateral_visivel: bool,
 }
 
 impl std::fmt::Debug for AppLeitor {
@@ -91,6 +93,7 @@ impl AppLeitor {
             enviar: None,
             slug_estudio: None,
             numero_estudio: None,
+            lateral_visivel: true,
         }
     }
 
@@ -108,6 +111,41 @@ impl AppLeitor {
         let estado_biblioteca = estado_para_biblioteca(&self.estado, &self.resumos);
         self.biblioteca =
             TelaBiblioteca::de_resumos_com_estado(self.resumos.clone(), &estado_biblioteca);
+        self.biblioteca.lateral_visivel = self.lateral_visivel;
+    }
+
+    fn livros_para_seletor(&self) -> Vec<(String, String)> {
+        self.resumos
+            .iter()
+            .map(|resumo| (resumo.slug.clone(), resumo.titulo.clone()))
+            .collect()
+    }
+
+    fn aplicar_estado_comum(&mut self) {
+        let lateral = self.lateral_visivel;
+        let livros = self.livros_para_seletor();
+        self.biblioteca.lateral_visivel = lateral;
+        if let Some(mapa) = self.mapa.as_mut() {
+            mapa.lateral_visivel = lateral;
+            mapa.livros = livros.clone();
+        }
+        if let Some(estudio) = self.estudio.as_mut() {
+            estudio.lateral_visivel = lateral;
+            estudio.livros = livros.clone();
+        }
+        if let Some(fixacao) = self.fixacao.as_mut() {
+            fixacao.lateral_visivel = lateral;
+            fixacao.livros = livros.clone();
+        }
+        if let Some(enviar) = self.enviar.as_mut() {
+            enviar.lateral_visivel = lateral;
+            enviar.livros = livros;
+        }
+    }
+
+    fn alternar_lateral(&mut self) {
+        self.lateral_visivel = !self.lateral_visivel;
+        self.aplicar_estado_comum();
     }
 
     pub fn abrir_biblioteca(&mut self) {
@@ -132,7 +170,9 @@ impl AppLeitor {
             return false;
         };
         let relatorios = listar_relatorios(&self.raiz, slug);
-        let tela = TelaMapa::de_resumo_com_relatorios(&resumo, &relatorios);
+        let mut tela = TelaMapa::de_resumo_com_relatorios(&resumo, &relatorios);
+        tela.lateral_visivel = self.lateral_visivel;
+        tela.livros = self.livros_para_seletor();
         self.mapa = Some(tela);
         self.tela_atual = TelaAtual::Mapa;
         true
@@ -210,6 +250,9 @@ impl AppLeitor {
 
         let relatorio = carregar_relatorio(&self.raiz, slug, &resumo, Some(numero_alvo));
         let mut tela = TelaEstudio::de_relatorio(resumo.titulo.clone(), &relatorio);
+        tela.livro_slug = slug.to_string();
+        tela.lateral_visivel = self.lateral_visivel;
+        tela.livros = self.livros_para_seletor();
         let capitulos = montar_capitulos_estudio(&self.raiz, slug, &resumo, numero_alvo);
         let indice_ativo = capitulos
             .iter()
@@ -307,9 +350,13 @@ impl AppLeitor {
         tela.capitulos = montar_capitulos_fixacao(&self.raiz, slug, &resumo, numero_alvo);
         tela.capitulo_selecionado = Some(numero_alvo);
         tela.breadcrumb = vec![
+            "Biblioteca".to_string(),
             resumo.titulo.clone(),
-            format!("{} — Fixação", tela.capitulo),
+            tela.capitulo.clone(),
+            "Fixação".to_string(),
         ];
+        tela.lateral_visivel = self.lateral_visivel;
+        tela.livros = self.livros_para_seletor();
         if let Some(pagina) = pagina.filter(|pagina| *pagina > 0) {
             if tela.pdf.pagina_destaque_pdf != Some(pagina) {
                 tela.pdf.mostrar_destaque = false;
@@ -341,6 +388,8 @@ impl AppLeitor {
     pub fn abrir_enviar_novo(&mut self) {
         let mut tela = TelaEnviar::nova(self.raiz.clone());
         tela.definir_seletor_arquivo(selecionar_arquivo_nativo);
+        tela.lateral_visivel = self.lateral_visivel;
+        tela.livros = self.livros_para_seletor();
         self.enviar = Some(tela);
         self.tela_atual = TelaAtual::Enviar;
     }
@@ -352,6 +401,8 @@ impl AppLeitor {
         };
         let mut tela = TelaEnviar::nova(self.raiz.clone());
         tela.definir_seletor_arquivo(selecionar_arquivo_nativo);
+        tela.lateral_visivel = self.lateral_visivel;
+        tela.livros = self.livros_para_seletor();
         if let Some(caminho) = resumo.arquivo_origem.as_ref().filter(|caminho| caminho.is_file()) {
             tela.selecionar_arquivo(caminho.clone());
         }
@@ -408,6 +459,12 @@ impl AppLeitor {
                 .is_some_and(|enviar| enviar.carregando)
         {
             return;
+        }
+        if self.tela_atual == TelaAtual::Fixacao {
+            if let Some(fixacao) = self.fixacao.as_mut() {
+                fixacao.guardar_rascunhos();
+            }
+            self.sincronizar_estado_fixacao();
         }
         if self.tela_atual != TelaAtual::Biblioteca {
             self.abrir_biblioteca();
@@ -552,6 +609,9 @@ impl AppLeitor {
             AcaoMapa::GerarMapa => {
                 self.abrir_enviar_para_livro(slug);
             }
+            AcaoMapa::TrocarLivro(slug_novo) => {
+                self.abrir_mapa(&slug_novo);
+            }
         }
     }
 
@@ -605,6 +665,9 @@ impl AppLeitor {
             AcaoEstudio::AbrirLeitor => {
                 self.tela_atual = TelaAtual::Estudio;
             }
+            AcaoEstudio::TrocarLivro(slug_novo) => {
+                self.abrir_estudio(&slug_novo, None, None);
+            }
         }
     }
 
@@ -641,6 +704,9 @@ impl AppLeitor {
                 self.abrir_estudio(slug, Some(numero), Some(pagina_pdf));
             }
             AcaoFixacao::SincronizarPdf { .. } | AcaoFixacao::ModoFocoPdf => {}
+            AcaoFixacao::TrocarLivro(slug_novo) => {
+                self.abrir_fixacao(&slug_novo, None, None);
+            }
         }
     }
 
@@ -662,90 +728,212 @@ impl AppLeitor {
 
     pub fn mostrar(&mut self, ctx: &egui::Context) {
         tema::aplicar_tema(ctx);
+        self.aplicar_estado_comum();
         self.processar_atalho_global(ctx);
 
         match self.tela_atual {
             TelaAtual::Biblioteca => {
                 self.biblioteca.mostrar(ctx);
+                let topo = self.biblioteca.ultimo_topo.acao.take();
+                if let Some(acao) = topo {
+                    match acao {
+                        chrome::AcaoTopo::AlternarLateral => self.alternar_lateral(),
+                        chrome::AcaoTopo::Migalha(_) => {}
+                    }
+                } else {
+                    self.lateral_visivel = self.biblioteca.lateral_visivel;
+                }
                 if let Some(acao) = self.biblioteca.ultima_acao.take() {
                     self.tratar_acao_biblioteca(acao);
                 }
             }
             TelaAtual::Mapa => {
-                let Some(mapa) = self.mapa.as_mut() else {
-                    self.abrir_biblioteca();
-                    self.biblioteca.mostrar(ctx);
-                    return;
+                let (topo, acao, slug) = {
+                    let Some(mapa) = self.mapa.as_mut() else {
+                        self.abrir_biblioteca();
+                        self.biblioteca.mostrar(ctx);
+                        return;
+                    };
+                    mapa.mostrar(ctx);
+                    (
+                        mapa.ultimo_topo.acao.take(),
+                        mapa.ultima_acao.take(),
+                        mapa.slug.clone(),
+                    )
                 };
-                mapa.mostrar(ctx);
-                let slug = mapa.slug.clone();
-                let acao = mapa.ultima_acao.take();
-                if let Some(acao) = acao {
-                    self.tratar_acao_mapa(acao, &slug);
+                let mut navegou = false;
+                if let Some(acao_topo) = topo {
+                    match acao_topo {
+                        chrome::AcaoTopo::AlternarLateral => self.alternar_lateral(),
+                        chrome::AcaoTopo::Migalha(0) => {
+                            self.abrir_biblioteca();
+                            navegou = true;
+                        }
+                        chrome::AcaoTopo::Migalha(_) => {}
+                    }
+                } else {
+                    self.lateral_visivel = self
+                        .mapa
+                        .as_ref()
+                        .map(|mapa| mapa.lateral_visivel)
+                        .unwrap_or(self.lateral_visivel);
+                }
+                if !navegou {
+                    if let Some(acao) = acao {
+                        self.tratar_acao_mapa(acao, &slug);
+                    }
                 }
             }
             TelaAtual::Estudio => {
-                let Some(estudio) = self.estudio.as_mut() else {
-                    self.abrir_biblioteca();
-                    self.biblioteca.mostrar(ctx);
-                    return;
+                let (topo, acao) = {
+                    let Some(estudio) = self.estudio.as_mut() else {
+                        self.abrir_biblioteca();
+                        self.biblioteca.mostrar(ctx);
+                        return;
+                    };
+                    estudio.mostrar(ctx);
+                    (estudio.ultimo_topo.acao.take(), estudio.ultima_acao.take())
                 };
-                estudio.mostrar(ctx);
                 self.sincronizar_ultima_leitura_estudio();
-                let acao = self
-                    .estudio
-                    .as_mut()
-                    .and_then(|estudio| estudio.ultima_acao.take());
-                if let Some(acao) = acao {
-                    let slug = self.slug_estudio.clone().unwrap_or_default();
-                    let numero = self.numero_estudio.unwrap_or(1);
-                    let pagina = self
+                let mut navegou = false;
+                if let Some(acao_topo) = topo {
+                    match acao_topo {
+                        chrome::AcaoTopo::AlternarLateral => self.alternar_lateral(),
+                        chrome::AcaoTopo::Migalha(0) => {
+                            self.abrir_biblioteca();
+                            navegou = true;
+                        }
+                        chrome::AcaoTopo::Migalha(1) => {
+                            let slug = self.slug_estudio.clone().unwrap_or_default();
+                            self.abrir_mapa(&slug);
+                            navegou = true;
+                        }
+                        chrome::AcaoTopo::Migalha(_) => {}
+                    }
+                } else {
+                    self.lateral_visivel = self
                         .estudio
                         .as_ref()
-                        .map(|estudio| estudio.pagina_atual.max(1) as u32)
-                        .unwrap_or(1);
-                    self.tratar_acao_estudio(acao, &slug, numero, pagina);
+                        .map(|estudio| estudio.lateral_visivel)
+                        .unwrap_or(self.lateral_visivel);
+                }
+                if !navegou {
+                    if let Some(acao) = acao {
+                        let slug = self.slug_estudio.clone().unwrap_or_default();
+                        let numero = self.numero_estudio.unwrap_or(1);
+                        let pagina = self
+                            .estudio
+                            .as_ref()
+                            .map(|estudio| estudio.pagina_atual.max(1) as u32)
+                            .unwrap_or(1);
+                        self.tratar_acao_estudio(acao, &slug, numero, pagina);
+                    }
                 }
             }
             TelaAtual::Fixacao => {
-                let Some(fixacao) = self.fixacao.as_mut() else {
-                    self.abrir_biblioteca();
-                    self.biblioteca.mostrar(ctx);
-                    return;
+                let (topo, acao) = {
+                    let Some(fixacao) = self.fixacao.as_mut() else {
+                        self.abrir_biblioteca();
+                        self.biblioteca.mostrar(ctx);
+                        return;
+                    };
+                    fixacao.mostrar(ctx);
+                    let topo = fixacao.ultimo_topo.acao.take();
+                    let acao = fixacao.ultima_acao.take();
+                    if topo.is_some() || acao.is_some() {
+                        fixacao.guardar_rascunhos();
+                    }
+                    (topo, acao)
                 };
-                fixacao.mostrar(ctx);
                 self.sincronizar_estado_fixacao();
-                let acao = self
+                let (slug, numero, pagina) = self
                     .fixacao
-                    .as_mut()
-                    .and_then(|fixacao| fixacao.ultima_acao.take());
-                if let Some(acao) = acao {
-                    let (slug, numero, pagina) = self
+                    .as_ref()
+                    .map(|fixacao| {
+                        (
+                            fixacao.livro_slug.clone(),
+                            fixacao.capitulo_selecionado.unwrap_or(1),
+                            fixacao.pdf.pagina_atual.max(1),
+                        )
+                    })
+                    .unwrap_or_default();
+                let mut navegou = false;
+                if let Some(acao_topo) = topo {
+                    match acao_topo {
+                        chrome::AcaoTopo::AlternarLateral => self.alternar_lateral(),
+                        chrome::AcaoTopo::Migalha(0) => {
+                            self.abrir_biblioteca();
+                            navegou = true;
+                        }
+                        chrome::AcaoTopo::Migalha(1) => {
+                            self.abrir_mapa(&slug);
+                            navegou = true;
+                        }
+                        chrome::AcaoTopo::Migalha(2) => {
+                            let pagina = self
+                                .estado
+                                .ultima_leitura
+                                .as_ref()
+                                .filter(|ultima| {
+                                    ultima.livro_slug == slug
+                                        && ultima.capitulo_id == format!("{numero:02}")
+                                })
+                                .map(|ultima| ultima.pagina_pdf);
+                            self.abrir_estudio(&slug, Some(numero), pagina);
+                            navegou = true;
+                        }
+                        chrome::AcaoTopo::Migalha(_) => {}
+                    }
+                } else {
+                    self.lateral_visivel = self
                         .fixacao
                         .as_ref()
-                        .map(|fixacao| {
-                            (
-                                fixacao.livro_slug.clone(),
-                                fixacao
-                                    .capitulo_selecionado
-                                    .unwrap_or(1),
-                                fixacao.pdf.pagina_atual.max(1),
-                            )
-                        })
-                        .unwrap_or_default();
-                    self.tratar_acao_fixacao(acao, &slug, numero, pagina);
+                        .map(|fixacao| fixacao.lateral_visivel)
+                        .unwrap_or(self.lateral_visivel);
+                }
+                if !navegou {
+                    if let Some(acao) = acao {
+                        self.tratar_acao_fixacao(acao, &slug, numero, pagina);
+                    }
                 }
             }
             TelaAtual::Enviar => {
-                let Some(enviar) = self.enviar.as_mut() else {
-                    self.abrir_biblioteca();
-                    self.biblioteca.mostrar(ctx);
-                    return;
+                let (topo, acao, carregando) = {
+                    let Some(enviar) = self.enviar.as_mut() else {
+                        self.abrir_biblioteca();
+                        self.biblioteca.mostrar(ctx);
+                        return;
+                    };
+                    enviar.mostrar(ctx);
+                    (
+                        enviar.ultimo_topo.acao.take(),
+                        enviar.ultima_acao.take(),
+                        enviar.carregando,
+                    )
                 };
-                enviar.mostrar(ctx);
-                let acao = enviar.ultima_acao.take();
-                if let Some(acao) = acao {
-                    self.tratar_acao_envio(acao);
+                let mut navegou = false;
+                if let Some(acao_topo) = topo {
+                    match acao_topo {
+                        chrome::AcaoTopo::AlternarLateral => self.alternar_lateral(),
+                        chrome::AcaoTopo::Migalha(_) => {
+                            if !carregando {
+                                self.enviar = None;
+                                self.abrir_biblioteca();
+                                navegou = true;
+                            }
+                        }
+                    }
+                } else {
+                    self.lateral_visivel = self
+                        .enviar
+                        .as_ref()
+                        .map(|enviar| enviar.lateral_visivel)
+                        .unwrap_or(self.lateral_visivel);
+                }
+                if !navegou {
+                    if let Some(acao) = acao {
+                        self.tratar_acao_envio(acao);
+                    }
                 }
             }
         }
@@ -1065,6 +1253,18 @@ fn estado_para_biblioteca(estado: &EstadoLocal, resumos: &[ResumoLivro]) -> Esta
     sanitizado
 }
 
+/// Um rascunho nunca substitui a resposta que outra janela já verificou.
+fn mesclar_resposta(disco: &mut EstadoLocal, chave: &str, local: &estado::RespostaSalva) {
+    match disco.respostas.get_mut(chave) {
+        Some(salva) if salva.verificada && !local.verificada => {
+            salva.gabarito_revelado |= local.gabarito_revelado;
+        }
+        _ => {
+            disco.respostas.insert(chave.to_string(), local.clone());
+        }
+    }
+}
+
 fn mesclar_estado_local(
     base: &EstadoLocal,
     local: &EstadoLocal,
@@ -1095,7 +1295,7 @@ fn mesclar_estado_local(
     for (chave, valor_base) in &base.respostas {
         match local.respostas.get(chave) {
             Some(valor_local) if valor_local != valor_base => {
-                disco.respostas.insert(chave.clone(), valor_local.clone());
+                mesclar_resposta(&mut disco, chave, valor_local);
             }
             None => {
                 disco.respostas.remove(chave);
@@ -1105,7 +1305,7 @@ fn mesclar_estado_local(
     }
     for (chave, valor_local) in &local.respostas {
         if !base.respostas.contains_key(chave) {
-            disco.respostas.insert(chave.clone(), valor_local.clone());
+            mesclar_resposta(&mut disco, chave, valor_local);
         }
     }
     disco

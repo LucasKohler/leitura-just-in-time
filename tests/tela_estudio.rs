@@ -625,7 +625,7 @@ fn captura_03_estudio_pdf_1440x900_com_dados_da_fixture() {
     assert_eq!(imagem.dimensions(), (1440, 900));
 
     let pixel = |x: u32, y: u32| imagem.get_pixel(x, y).0;
-    assert_eq!(pixel(500, 20), [0xF4, 0xF1, 0xEA, 0xFF]);
+    assert_eq!(pixel(950, 20), [0xF4, 0xF1, 0xEA, 0xFF]);
     assert_eq!(pixel(600, 39), [0xE2, 0xDD, 0xD3, 0xFF]);
     assert_eq!(pixel(100, 500), [0xF4, 0xF1, 0xEA, 0xFF]);
     assert_eq!(pixel(219, 500), [0xE2, 0xDD, 0xD3, 0xFF]);

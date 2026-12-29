@@ -92,6 +92,7 @@ pub enum AcaoMapa {
         pagina_pdf: Option<u32>,
     },
     GerarMapa,
+    TrocarLivro(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +117,8 @@ pub struct GeometriaMapa {
     pub destinos: Vec<Vec<Rect>>,
     pub max_scroll_conceitos: f32,
     pub seletor_livro: Rect,
+    pub lista_livros: Option<Rect>,
+    pub itens_livros: Vec<Rect>,
     pub item_mapa: Rect,
     pub item_estudio: Rect,
     pub item_fixacao: Rect,
@@ -147,6 +150,12 @@ pub struct TelaMapa {
     pub tem_mapa: bool,
     pub estado_vazio_titulo: String,
     pub estado_vazio_subtitulo: String,
+    pub lateral_visivel: bool,
+    pub livros: Vec<(String, String)>,
+    pub seletor_livro_aberto: bool,
+    pub scroll_lista_livros: f32,
+    pub ultimo_topo: chrome::RespostaTopo,
+    pub ultima_tela: Rect,
     linhas_tese: usize,
     largura_botao_abrir: f32,
     larguras_destinos: Vec<Vec<f32>>,
@@ -179,6 +188,12 @@ impl Clone for TelaMapa {
             tem_mapa: self.tem_mapa,
             estado_vazio_titulo: self.estado_vazio_titulo.clone(),
             estado_vazio_subtitulo: self.estado_vazio_subtitulo.clone(),
+            lateral_visivel: self.lateral_visivel,
+            livros: self.livros.clone(),
+            seletor_livro_aberto: self.seletor_livro_aberto,
+            scroll_lista_livros: self.scroll_lista_livros,
+            ultimo_topo: self.ultimo_topo.clone(),
+            ultima_tela: self.ultima_tela,
             linhas_tese: self.linhas_tese,
             largura_botao_abrir: self.largura_botao_abrir,
             larguras_destinos: self.larguras_destinos.clone(),
@@ -532,6 +547,12 @@ impl TelaMapa {
             estado_vazio_titulo: "Mapa do livro ainda não gerado".to_string(),
             estado_vazio_subtitulo:
                 "Gere o mapa para organizar capítulos, prioridades e conceitos.".to_string(),
+            lateral_visivel: true,
+            livros: Vec::new(),
+            seletor_livro_aberto: false,
+            scroll_lista_livros: 0.0,
+            ultimo_topo: chrome::RespostaTopo::default(),
+            ultima_tela: Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0)),
             linhas_tese,
             largura_botao_abrir: 104.0,
             larguras_destinos: Vec::new(),
@@ -677,19 +698,7 @@ impl TelaMapa {
         } else {
             "Gerar mapa".to_string()
         };
-        let breadcrumb = if tem_mapa {
-            vec![
-                "Biblioteca".to_string(),
-                titulo.clone(),
-                "Mapa do livro".to_string(),
-            ]
-        } else {
-            vec![
-                "Biblioteca".to_string(),
-                titulo.clone(),
-                "Mapa do livro".to_string(),
-            ]
-        };
+        let breadcrumb = vec!["Biblioteca".to_string(), titulo.clone()];
         Self {
             slug: resumo.slug.clone(),
             breadcrumb,
@@ -716,6 +725,12 @@ impl TelaMapa {
             estado_vazio_titulo: "Mapa do livro ainda não gerado".to_string(),
             estado_vazio_subtitulo:
                 "Gere o mapa para organizar capítulos, prioridades e conceitos.".to_string(),
+            lateral_visivel: true,
+            livros: Vec::new(),
+            seletor_livro_aberto: false,
+            scroll_lista_livros: 0.0,
+            ultimo_topo: chrome::RespostaTopo::default(),
+            ultima_tela: Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0)),
             linhas_tese,
             largura_botao_abrir: 104.0,
             larguras_destinos: Vec::new(),
@@ -755,9 +770,14 @@ impl TelaMapa {
     }
 
     pub fn geometria(&self) -> GeometriaMapa {
-        let tela = Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0));
+        let tela = self.ultima_tela;
+        let largura_lateral = if self.lateral_visivel {
+            LARGURA_SIDEBAR_PRINCIPAL
+        } else {
+            0.0
+        };
         let principal = Rect::from_min_max(
-            Pos2::new(tela.left() + LARGURA_SIDEBAR_PRINCIPAL, tela.top() + ALTURA_CHROME),
+            Pos2::new(tela.left() + largura_lateral, tela.top() + ALTURA_CHROME),
             tela.max,
         );
         self.calcular_layout(principal)
@@ -967,14 +987,47 @@ impl TelaMapa {
             .collect();
 
         // Geometria da sidebar (coordenadas absolutas da janela).
-        let seletor_livro = Rect::from_min_size(Pos2::new(12.0, 56.0), Vec2::new(208.0, 50.0));
+        let sidebar_visivel = self.lateral_visivel && sidebar.width() > 0.0;
+        let seletor_livro = if sidebar_visivel {
+            Rect::from_min_size(Pos2::new(12.0, 56.0), Vec2::new(208.0, 50.0))
+        } else {
+            Rect::ZERO
+        };
         let nav_top = 56.0 + 50.0 + 24.0;
-        let item_mapa = Rect::from_min_size(Pos2::new(8.0, nav_top), Vec2::new(216.0, 32.0));
-        let item_estudio =
-            Rect::from_min_size(Pos2::new(8.0, nav_top + 36.0), Vec2::new(216.0, 32.0));
-        let item_fixacao =
-            Rect::from_min_size(Pos2::new(8.0, nav_top + 72.0), Vec2::new(216.0, 32.0));
-        let voltar = Rect::from_min_size(Pos2::new(16.0, 867.0), Vec2::new(200.0, 16.0));
+        let item_mapa = if sidebar_visivel {
+            Rect::from_min_size(Pos2::new(8.0, nav_top), Vec2::new(216.0, 32.0))
+        } else {
+            Rect::ZERO
+        };
+        let item_estudio = if sidebar_visivel {
+            Rect::from_min_size(Pos2::new(8.0, nav_top + 36.0), Vec2::new(216.0, 32.0))
+        } else {
+            Rect::ZERO
+        };
+        let item_fixacao = if sidebar_visivel {
+            Rect::from_min_size(Pos2::new(8.0, nav_top + 72.0), Vec2::new(216.0, 32.0))
+        } else {
+            Rect::ZERO
+        };
+        let voltar = if sidebar_visivel {
+            Rect::from_min_size(Pos2::new(16.0, 867.0), Vec2::new(200.0, 16.0))
+        } else {
+            Rect::ZERO
+        };
+        let (lista_livros, itens_livros) = if sidebar_visivel
+            && self.seletor_livro_aberto
+            && self.livros.len() > 1
+        {
+            let layout = chrome::layout_lista_livros(
+                seletor_livro,
+                tela,
+                self.livros.len(),
+                self.scroll_lista_livros,
+            );
+            (Some(layout.lista), layout.itens)
+        } else {
+            (None, Vec::new())
+        };
 
         GeometriaMapa {
             tela,
@@ -997,6 +1050,8 @@ impl TelaMapa {
             destinos,
             max_scroll_conceitos,
             seletor_livro,
+            lista_livros,
+            itens_livros,
             item_mapa,
             item_estudio,
             item_fixacao,
@@ -1007,21 +1062,32 @@ impl TelaMapa {
     pub fn mostrar(&mut self, ctx: &Context) {
         tema::aplicar_tema(ctx);
         let tela_rect = ctx.screen_rect();
+        self.ultima_tela = tela_rect;
+        chrome::tratar_escape_seletor(ctx, &mut self.seletor_livro_aberto);
+        let seletor_estava_aberto = self.seletor_livro_aberto;
+        let largura_lateral = if self.lateral_visivel {
+            LARGURA_SIDEBAR_PRINCIPAL
+        } else {
+            0.0
+        };
         let principal = Rect::from_min_max(
             Pos2::new(
-                tela_rect.left() + LARGURA_SIDEBAR_PRINCIPAL,
+                tela_rect.left() + largura_lateral,
                 tela_rect.top() + ALTURA_CHROME,
             ),
             tela_rect.max,
         );
-        self.processar_entrada_busca(ctx, principal);
+        if !self.seletor_livro_aberto {
+            self.processar_entrada_busca(ctx, principal);
+        }
 
-        let breadcrumb: Vec<&str> = if self.breadcrumb.is_empty() {
-            vec!["Biblioteca", "Mapa do livro"]
+        let breadcrumb_owned: Vec<String> = if self.breadcrumb.is_empty() {
+            vec!["Biblioteca".to_string(), self.livro.clone()]
         } else {
-            self.breadcrumb.iter().map(String::as_str).collect()
+            self.breadcrumb.clone()
         };
-        chrome::desenhar_barra_superior(
+        let breadcrumb: Vec<&str> = breadcrumb_owned.iter().map(String::as_str).collect();
+        let resposta = chrome::desenhar_barra_superior_com_lateral(
             ctx,
             &ConfigChrome {
                 breadcrumb: &breadcrumb,
@@ -1030,12 +1096,23 @@ impl TelaMapa {
                 acao_direita: None,
                 largura_busca: Some(LARGURA_BUSCA_SUPERIOR),
             },
+            self.lateral_visivel,
         );
+        if resposta.acao == Some(chrome::AcaoTopo::AlternarLateral) {
+            self.lateral_visivel = !self.lateral_visivel;
+            if !self.lateral_visivel {
+                self.seletor_livro_aberto = false;
+            }
+        }
+        self.ultimo_topo = resposta;
 
-        chrome::desenhar_sidebar_base(ctx, LARGURA_SIDEBAR_PRINCIPAL, |ui| {
-            self.desenhar_sidebar(ui);
-        });
+        if self.lateral_visivel {
+            chrome::desenhar_sidebar_base(ctx, LARGURA_SIDEBAR_PRINCIPAL, |ui| {
+                self.desenhar_sidebar(ui);
+            });
+        }
 
+        let mut area_principal = principal;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -1044,8 +1121,25 @@ impl TelaMapa {
             )
             .show(ctx, |ui| {
                 let area = ui.max_rect();
+                area_principal = area;
                 self.desenhar_principal(ui, area);
             });
+
+        if self.seletor_livro_aberto && self.lateral_visivel && self.livros.len() > 1 {
+            let seletor = self.calcular_layout(area_principal).seletor_livro;
+            if let Some(slug) = chrome::mostrar_lista_livros(
+                ctx,
+                tela_rect,
+                seletor,
+                &self.livros,
+                &self.slug,
+                &mut self.seletor_livro_aberto,
+                &mut self.scroll_lista_livros,
+                seletor_estava_aberto,
+            ) {
+                self.ultima_acao = Some(AcaoMapa::TrocarLivro(slug));
+            }
+        }
     }
 
     fn rect_busca_conceito(&self, area: Rect) -> Rect {
@@ -1143,55 +1237,25 @@ impl TelaMapa {
         let painter = ui.painter().clone();
         let mut nova_acao: Option<AcaoMapa> = None;
 
+        if self.livros.len() <= 1 {
+            self.seletor_livro_aberto = false;
+        }
         let seletor = Rect::from_min_size(
             Pos2::new(area.left() + 4.0, area.top()),
             Vec2::new((area.width() - 8.0).max(0.0), 50.0),
         );
-        let resp_seletor = ui.interact(seletor, Id::new("mapa_seletor_livro"), Sense::click());
-        painter.rect_filled(seletor, RAIO_BOTAO, FUNDO_PRINCIPAL);
-        painter.rect_stroke(
+        let retorno_seletor = chrome::botao_seletor_livro(
+            ui,
+            Id::new("mapa_seletor_livro"),
             seletor,
-            RAIO_BOTAO,
-            Stroke::new(1.0_f32, DIVISORIA),
-            StrokeKind::Inside,
-        );
-        let x_texto = seletor.left() + 8.0;
-        let largura_texto_livro = (seletor.width() - 16.0 - 16.0 - 8.0).max(0.0);
-        let fonte_livro = tema::fonte_ui(13.0);
-        let linhas_livro = quebrar_texto(
-            &painter,
             &self.livro,
-            &fonte_livro,
-            largura_texto_livro,
-            1,
-            true,
+            Some(&self.edicao),
+            self.livros.len() > 1,
+            self.seletor_livro_aberto,
         );
-        if let Some(linha) = linhas_livro.first() {
-            painter.text(
-                Pos2::new(x_texto, seletor.top() + 9.0),
-                Align2::LEFT_CENTER,
-                linha,
-                fonte_livro,
-                TEXTO_PRIMARIO,
-            );
-        }
-        painter.text(
-            Pos2::new(x_texto, seletor.top() + 27.0),
-            Align2::LEFT_CENTER,
-            &self.edicao,
-            tema::fonte_mono(12.0),
-            TEXTO_SECUNDARIO,
-        );
-        desenhar_icone_unfold(
-            &painter,
-            Rect::from_min_size(
-                Pos2::new(seletor.right() - 8.0 - 16.0, seletor.center().y - 8.0),
-                Vec2::splat(16.0),
-            ),
-            TEXTO_SECUNDARIO,
-        );
-        if resp_seletor.has_focus() {
-            desenhar_anel_foco(&painter, seletor);
+        if retorno_seletor.alternar {
+            self.seletor_livro_aberto = !self.seletor_livro_aberto;
+            self.scroll_lista_livros = 0.0;
         }
 
         let nav_top = area.top() + 50.0 + 24.0;
@@ -1371,7 +1435,7 @@ impl TelaMapa {
 
         let mut geo = self.calcular_layout(area);
         let delta_roda = ctx.input(|entrada| entrada.raw_scroll_delta.y);
-        if delta_roda.abs() > f32::EPSILON {
+        if !self.seletor_livro_aberto && delta_roda.abs() > f32::EPSILON {
             if let Some(posicao) = ctx.input(|entrada| entrada.pointer.hover_pos()) {
                 if geo.tabela_viewport.contains(posicao) || geo.cabecalho_tabela.contains(posicao) {
                     if geo.max_scroll_capitulos > 0.0 {
@@ -2151,13 +2215,6 @@ fn circulo_icone(
         r * tamanho / 24.0,
         Stroke::new(espessura, cor),
     );
-}
-
-fn desenhar_icone_unfold(painter: &Painter, rect: Rect, cor: Color32) {
-    let o = rect.left_top();
-    let t = rect.width();
-    linha_icone(painter, o, t, &[(5.0, 9.0), (12.0, 4.0), (19.0, 9.0)], cor);
-    linha_icone(painter, o, t, &[(5.0, 15.0), (12.0, 20.0), (19.0, 15.0)], cor);
 }
 
 fn desenhar_icone_mapa(painter: &Painter, rect: Rect, cor: Color32) {

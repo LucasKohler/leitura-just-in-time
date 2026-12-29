@@ -418,8 +418,8 @@ fn chrome_aplica_largura_de_busca_e_nao_sobrepoe_controles() {
         "campo de busca não pode invadir os controles à esquerda (x mínimo {min_estreito})"
     );
     assert!(
-        max_estreito <= 400 - 16 - 28 - 8,
-        "campo de busca deve terminar antes do botão de ajustes (x máximo {max_estreito})"
+        max_estreito <= 400 - 16,
+        "campo de busca deve terminar na margem direita de 16px (x máximo {max_estreito})"
     );
     assert!(
         largura_estreita < 320,

@@ -480,6 +480,19 @@ fn clicar_com_quadros(
     );
 }
 
+fn avancar_quadros(
+    app: &mut AppLeitor,
+    ctx: &egui::Context,
+    screen: Rect,
+    tempo: &mut f64,
+    quadros: usize,
+) {
+    for _ in 0..quadros {
+        *tempo += 0.016;
+        let _ = executar_app_em_tempo(app, ctx, screen, *tempo, Vec::new());
+    }
+}
+
 fn clicar_app(app: &mut AppLeitor, ctx: &egui::Context, pos: Pos2) {
     for pressed in [true, false] {
         executar_app(
@@ -1499,4 +1512,740 @@ fn ponteiro_fora_dos_cards_nao_destaca_nenhum_em_tres_tamanhos() {
             "{largura}x{altura}: ponteiro fora dos cards não deveria destacar nenhum: {bordas:?}"
         );
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TelaTopoTeste {
+    Biblioteca,
+    Mapa,
+    Estudio,
+    Fixacao,
+    Enviar,
+}
+
+fn preparar_app_tela(dir: &Path, tela: TelaTopoTeste) -> AppLeitor {
+    let mut app = AppLeitor::nova(dir);
+    match tela {
+        TelaTopoTeste::Biblioteca => {}
+        TelaTopoTeste::Mapa => assert!(app.abrir_mapa("alfa")),
+        TelaTopoTeste::Estudio => assert!(app.abrir_estudio("alfa", Some(1), None)),
+        TelaTopoTeste::Fixacao => assert!(app.abrir_fixacao("alfa", Some(1), None)),
+        TelaTopoTeste::Enviar => app.abrir_enviar_novo(),
+    }
+    app
+}
+
+fn topo_da_tela(app: &AppLeitor) -> &leitura_just_in_time::ui::chrome::RespostaTopo {
+    match app.tela_atual {
+        TelaAtual::Biblioteca => &app.biblioteca.ultimo_topo,
+        TelaAtual::Mapa => &app.mapa.as_ref().expect("mapa aberto").ultimo_topo,
+        TelaAtual::Estudio => &app.estudio.as_ref().expect("estudio aberto").ultimo_topo,
+        TelaAtual::Fixacao => &app.fixacao.as_ref().expect("fixacao aberta").ultimo_topo,
+        TelaAtual::Enviar => &app.enviar.as_ref().expect("enviar aberta").ultimo_topo,
+    }
+}
+
+fn lateral_da_tela(app: &AppLeitor) -> bool {
+    match app.tela_atual {
+        TelaAtual::Biblioteca => app.biblioteca.lateral_visivel,
+        TelaAtual::Mapa => app.mapa.as_ref().expect("mapa aberto").lateral_visivel,
+        TelaAtual::Estudio => app.estudio.as_ref().expect("estudio aberto").lateral_visivel,
+        TelaAtual::Fixacao => app.fixacao.as_ref().expect("fixacao aberta").lateral_visivel,
+        TelaAtual::Enviar => app.enviar.as_ref().expect("enviar aberta").lateral_visivel,
+    }
+}
+
+fn largura_lateral_e_esquerda_conteudo(app: &AppLeitor) -> (f32, f32) {
+    match app.tela_atual {
+        TelaAtual::Biblioteca => {
+            let geo = app.biblioteca.geometria();
+            (geo.sidebar.width(), geo.principal.left())
+        }
+        TelaAtual::Mapa => {
+            let geo = app.mapa.as_ref().expect("mapa aberto").geometria();
+            (geo.sidebar.width(), geo.principal.left())
+        }
+        TelaAtual::Estudio => {
+            let geo = app.estudio.as_ref().expect("estudio aberto").geometria();
+            (
+                geo.sidebar.width(),
+                geo.relatorio
+                    .or(geo.folha)
+                    .map(|r| r.left())
+                    .unwrap_or(geo.sidebar.right()),
+            )
+        }
+        TelaAtual::Fixacao => {
+            let geo = app.fixacao.as_ref().expect("fixacao aberta").geometria();
+            (geo.sidebar.width(), geo.central.left())
+        }
+        TelaAtual::Enviar => {
+            let geo = app.enviar.as_ref().expect("enviar aberta").geometria();
+            (geo.sidebar.width(), geo.principal.left())
+        }
+    }
+}
+
+fn retangulo_seletor(app: &AppLeitor) -> Rect {
+    match app.tela_atual {
+        TelaAtual::Mapa => app.mapa.as_ref().expect("mapa aberto").geometria().seletor_livro,
+        TelaAtual::Estudio => app
+            .estudio
+            .as_ref()
+            .expect("estudio aberto")
+            .geometria()
+            .seletor_livro,
+        TelaAtual::Fixacao => app
+            .fixacao
+            .as_ref()
+            .expect("fixacao aberta")
+            .geometria()
+            .seletor_livro,
+        _ => panic!("tela sem seletor de livro"),
+    }
+}
+
+fn itens_seletor(app: &AppLeitor) -> Vec<Rect> {
+    match app.tela_atual {
+        TelaAtual::Mapa => app
+            .mapa
+            .as_ref()
+            .expect("mapa aberto")
+            .geometria()
+            .itens_livros,
+        TelaAtual::Estudio => app
+            .estudio
+            .as_ref()
+            .expect("estudio aberto")
+            .geometria()
+            .itens_livros,
+        TelaAtual::Fixacao => app
+            .fixacao
+            .as_ref()
+            .expect("fixacao aberta")
+            .geometria()
+            .itens_livros,
+        _ => panic!("tela sem seletor de livro"),
+    }
+}
+
+fn livros_da_tela(app: &AppLeitor) -> &[(String, String)] {
+    match app.tela_atual {
+        TelaAtual::Biblioteca => &[],
+        TelaAtual::Mapa => &app.mapa.as_ref().expect("mapa aberto").livros,
+        TelaAtual::Estudio => &app.estudio.as_ref().expect("estudio aberto").livros,
+        TelaAtual::Fixacao => &app.fixacao.as_ref().expect("fixacao aberta").livros,
+        TelaAtual::Enviar => &app.enviar.as_ref().expect("enviar aberta").livros,
+    }
+}
+
+fn seletor_aberto_da_tela(app: &AppLeitor) -> bool {
+    match app.tela_atual {
+        TelaAtual::Mapa => app.mapa.as_ref().expect("mapa aberto").seletor_livro_aberto,
+        TelaAtual::Estudio => app
+            .estudio
+            .as_ref()
+            .expect("estudio aberto")
+            .seletor_livro_aberto,
+        TelaAtual::Fixacao => app
+            .fixacao
+            .as_ref()
+            .expect("fixacao aberta")
+            .seletor_livro_aberto,
+        _ => false,
+    }
+}
+
+fn slug_da_tela(app: &AppLeitor) -> &str {
+    match app.tela_atual {
+        TelaAtual::Mapa => &app.mapa.as_ref().expect("mapa aberto").slug,
+        TelaAtual::Estudio => &app.estudio.as_ref().expect("estudio aberto").livro_slug,
+        TelaAtual::Fixacao => &app.fixacao.as_ref().expect("fixacao aberta").livro_slug,
+        _ => "",
+    }
+}
+
+fn sobrepoe(a: Rect, b: Rect) -> bool {
+    let interseccao = a.intersect(b);
+    interseccao.width() > 0.01 && interseccao.height() > 0.01
+}
+
+fn pressionar_tecla(
+    app: &mut AppLeitor,
+    ctx: &egui::Context,
+    screen: Rect,
+    tempo: &mut f64,
+    key: Key,
+) {
+    *tempo += 0.016;
+    let _ = executar_app_em_tempo(app, ctx, screen, *tempo, vec![tecla(key, Modifiers::default())]);
+    *tempo += 0.016;
+    let _ = executar_app_em_tempo(app, ctx, screen, *tempo, Vec::new());
+}
+
+#[test]
+fn migalhas_do_topo_navegam_biblioteca_livro_e_capitulo_em_tres_tamanhos() {
+    let tamanhos = [(960.0, 640.0), (1440.0, 900.0), (1918.0, 1064.0)];
+    for (largura, altura) in tamanhos {
+        let dir = criar_raiz_com_dois_livros();
+        let screen = quadro_de_tamanho(largura, altura);
+
+        for tela in [
+            TelaTopoTeste::Mapa,
+            TelaTopoTeste::Estudio,
+            TelaTopoTeste::Fixacao,
+            TelaTopoTeste::Enviar,
+        ] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(1.0);
+            let mut app = preparar_app_tela(dir.path(), tela);
+            aquecer_app_em(&mut app, &ctx, screen);
+            let topo = topo_da_tela(&app).clone();
+            assert!(
+                !topo.migalhas.is_empty(),
+                "{largura}x{altura} {tela:?}: migalhas deveriam ter retângulos reais"
+            );
+            let mut tempo = 0.5;
+            clicar_com_quadros(&mut app, &ctx, screen, topo.migalhas[0].center(), &mut tempo);
+            assert_eq!(
+                app.tela_atual,
+                TelaAtual::Biblioteca,
+                "{largura}x{altura} {tela:?}: clique em Biblioteca deveria voltar à Biblioteca"
+            );
+            assert!(
+                app.biblioteca.breadcrumb == vec!["Biblioteca".to_string()],
+                "{largura}x{altura} {tela:?}: Biblioteca deveria ter apenas a migalha Biblioteca"
+            );
+        }
+
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        let mut app = preparar_app_tela(dir.path(), TelaTopoTeste::Estudio);
+        aquecer_app_em(&mut app, &ctx, screen);
+        let topo = topo_da_tela(&app).clone();
+        assert!(
+            topo.migalhas.len() >= 2,
+            "{largura}x{altura} Estúdio: deveria ter migalha do livro"
+        );
+        let mut tempo = 0.5;
+        clicar_com_quadros(&mut app, &ctx, screen, topo.migalhas[1].center(), &mut tempo);
+        assert_eq!(
+            app.tela_atual,
+            TelaAtual::Mapa,
+            "{largura}x{altura}: clique na migalha do livro no Estúdio deveria abrir o Mapa"
+        );
+        assert_eq!(
+            slug_da_tela(&app),
+            "alfa",
+            "{largura}x{altura}: Mapa deveria ser do livro atual"
+        );
+
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        let mut app = preparar_app_tela(dir.path(), TelaTopoTeste::Fixacao);
+        aquecer_app_em(&mut app, &ctx, screen);
+        let topo = topo_da_tela(&app).clone();
+        assert!(
+            topo.migalhas.len() >= 3,
+            "{largura}x{altura} Fixação: deveria ter migalha do capítulo"
+        );
+        let mut tempo = 0.5;
+        clicar_com_quadros(&mut app, &ctx, screen, topo.migalhas[1].center(), &mut tempo);
+        assert_eq!(
+            app.tela_atual,
+            TelaAtual::Mapa,
+            "{largura}x{altura}: clique na migalha do livro na Fixação deveria abrir o Mapa"
+        );
+        assert_eq!(slug_da_tela(&app), "alfa");
+
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        let mut app = preparar_app_tela(dir.path(), TelaTopoTeste::Fixacao);
+        aquecer_app_em(&mut app, &ctx, screen);
+        let topo = topo_da_tela(&app).clone();
+        let mut tempo = 0.5;
+        clicar_com_quadros(&mut app, &ctx, screen, topo.migalhas[2].center(), &mut tempo);
+        assert_eq!(
+            app.tela_atual,
+            TelaAtual::Estudio,
+            "{largura}x{altura}: clique na migalha do capítulo na Fixação deveria abrir o Estúdio"
+        );
+        assert_eq!(app.slug_estudio.as_deref(), Some("alfa"));
+        assert_eq!(
+            app.numero_estudio,
+            Some(1),
+            "{largura}x{altura}: Estúdio deveria abrir no mesmo capítulo"
+        );
+    }
+}
+
+#[test]
+fn crumb_biblioteca_ignorado_enquanto_enviar_esta_carregando() {
+    let dir = criar_raiz_com_dois_livros();
+    let screen = quadro_de_tamanho(1440.0, 900.0);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = preparar_app_tela(dir.path(), TelaTopoTeste::Enviar);
+    app.enviar.as_mut().expect("enviar aberta").carregando = true;
+    aquecer_app_em(&mut app, &ctx, screen);
+    let crumb = topo_da_tela(&app).migalhas[0];
+    let mut tempo = 0.5;
+    clicar_com_quadros(&mut app, &ctx, screen, crumb.center(), &mut tempo);
+    assert_eq!(
+        app.tela_atual,
+        TelaAtual::Enviar,
+        "clique em Biblioteca durante o envio não deveria navegar"
+    );
+    assert!(app.enviar.as_ref().expect("enviar aberta").carregando);
+}
+
+#[test]
+fn botao_de_menu_oculta_e_mostra_a_lateral_em_cada_tela_e_persiste_ao_navegar() {
+    let tamanhos = [(960.0, 640.0), (1440.0, 900.0), (1918.0, 1064.0)];
+    for (largura, altura) in tamanhos {
+        let dir = criar_raiz_com_dois_livros();
+        let screen = quadro_de_tamanho(largura, altura);
+
+        for tela in [
+            TelaTopoTeste::Biblioteca,
+            TelaTopoTeste::Mapa,
+            TelaTopoTeste::Estudio,
+            TelaTopoTeste::Fixacao,
+            TelaTopoTeste::Enviar,
+        ] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(1.0);
+            let mut app = preparar_app_tela(dir.path(), tela);
+            aquecer_app_em(&mut app, &ctx, screen);
+            assert!(app.lateral_visivel, "{largura}x{altura} {tela:?}: lateral inicia visível");
+            assert!(lateral_da_tela(&app));
+            let (largura_visivel, _) = largura_lateral_e_esquerda_conteudo(&app);
+            assert!(
+                largura_visivel > 0.0,
+                "{largura}x{altura} {tela:?}: lateral deveria ocupar espaço"
+            );
+            let menu = topo_da_tela(&app).botao_menu;
+            assert_eq!(menu.width(), 28.0);
+            assert_eq!(menu.height(), 28.0);
+            let mut tempo = 0.5;
+            clicar_com_quadros(&mut app, &ctx, screen, menu.center(), &mut tempo);
+            assert!(!app.lateral_visivel, "{largura}x{altura} {tela:?}: clique deveria ocultar lateral");
+            assert!(!lateral_da_tela(&app));
+            avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
+            let (largura_oculta, esquerda) = largura_lateral_e_esquerda_conteudo(&app);
+            assert_eq!(
+                largura_oculta, 0.0,
+                "{largura}x{altura} {tela:?}: lateral oculta deveria ter largura zero"
+            );
+            assert_eq!(
+                esquerda, 0.0,
+                "{largura}x{altura} {tela:?}: conteúdo deveria começar em x=0 com lateral oculta"
+            );
+            let menu = topo_da_tela(&app).botao_menu;
+            clicar_com_quadros(&mut app, &ctx, screen, menu.center(), &mut tempo);
+            assert!(app.lateral_visivel, "{largura}x{altura} {tela:?}: segundo clique deveria mostrar lateral");
+            assert!(lateral_da_tela(&app));
+            avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
+            let (largura_mostrada, _) = largura_lateral_e_esquerda_conteudo(&app);
+            assert!(largura_mostrada > 0.0);
+        }
+
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        let mut app = preparar_app_tela(dir.path(), TelaTopoTeste::Biblioteca);
+        aquecer_app_em(&mut app, &ctx, screen);
+        let menu = topo_da_tela(&app).botao_menu;
+        let mut tempo = 0.5;
+        clicar_com_quadros(&mut app, &ctx, screen, menu.center(), &mut tempo);
+        assert!(!app.lateral_visivel);
+        assert!(app.abrir_mapa("alfa"));
+        assert!(!app.lateral_visivel, "{largura}x{altura}: estado oculto deveria persistir ao abrir o Mapa");
+        avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
+        assert!(!app.mapa.as_ref().expect("mapa aberto").lateral_visivel);
+        let (largura_oculta, esquerda) = largura_lateral_e_esquerda_conteudo(&app);
+        assert_eq!(largura_oculta, 0.0);
+        assert_eq!(esquerda, 0.0);
+        let menu = topo_da_tela(&app).botao_menu;
+        clicar_com_quadros(&mut app, &ctx, screen, menu.center(), &mut tempo);
+        assert!(app.lateral_visivel);
+        assert!(app.abrir_estudio("alfa", Some(1), None));
+        assert!(app.lateral_visivel, "{largura}x{altura}: estado visível deveria persistir ao abrir o Estúdio");
+        assert!(app.estudio.as_ref().expect("estudio aberto").lateral_visivel);
+    }
+}
+
+#[test]
+fn seletor_de_livro_troca_fecha_com_esc_e_clique_fora_sem_acionar_atras_em_tres_tamanhos() {
+    let tamanhos = [(960.0, 640.0), (1440.0, 900.0), (1918.0, 1064.0)];
+    for (largura, altura) in tamanhos {
+        let dir = criar_raiz_com_dois_livros();
+        let screen = quadro_de_tamanho(largura, altura);
+
+        for tela in [TelaTopoTeste::Mapa, TelaTopoTeste::Estudio, TelaTopoTeste::Fixacao] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(1.0);
+            let mut app = preparar_app_tela(dir.path(), tela);
+            aquecer_app_em(&mut app, &ctx, screen);
+            let livros = livros_da_tela(&app).to_vec();
+            assert_eq!(livros.len(), 2, "{largura}x{altura} {tela:?}: dois livros no seletor");
+            assert!(livros.iter().any(|(slug, _)| slug == "alfa"));
+            assert!(livros.iter().any(|(slug, _)| slug == "beta"));
+            let seletor = retangulo_seletor(&app);
+            let mut tempo = 0.5;
+            clicar_com_quadros(&mut app, &ctx, screen, seletor.center(), &mut tempo);
+            assert!(seletor_aberto_da_tela(&app), "{largura}x{altura} {tela:?}: clique abre a lista");
+            avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
+            let itens = itens_seletor(&app);
+            assert_eq!(itens.len(), 2, "{largura}x{altura} {tela:?}: lista deveria mostrar os dois livros");
+            let indice_beta = livros
+                .iter()
+                .position(|(slug, _)| slug == "beta")
+                .expect("beta na lista");
+            clicar_com_quadros(&mut app, &ctx, screen, itens[indice_beta].center(), &mut tempo);
+            assert_eq!(app.tela_atual, match tela {
+                TelaTopoTeste::Mapa => TelaAtual::Mapa,
+                TelaTopoTeste::Estudio => TelaAtual::Estudio,
+                TelaTopoTeste::Fixacao => TelaAtual::Fixacao,
+                _ => unreachable!(),
+            }, "{largura}x{altura} {tela:?}: escolher livro mantém a mesma tela");
+            assert_eq!(slug_da_tela(&app), "beta", "{largura}x{altura} {tela:?}: livro trocado");
+            assert!(!seletor_aberto_da_tela(&app));
+
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(1.0);
+            let mut app = preparar_app_tela(dir.path(), tela);
+            aquecer_app_em(&mut app, &ctx, screen);
+            let seletor = retangulo_seletor(&app);
+            let mut tempo = 0.5;
+            clicar_com_quadros(&mut app, &ctx, screen, seletor.center(), &mut tempo);
+            assert!(seletor_aberto_da_tela(&app));
+            avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
+            pressionar_tecla(&mut app, &ctx, screen, &mut tempo, Key::Escape);
+            assert!(!seletor_aberto_da_tela(&app), "{largura}x{altura} {tela:?}: Esc fecha a lista");
+            assert_eq!(slug_da_tela(&app), "alfa", "{largura}x{altura} {tela:?}: Esc não troca o livro");
+            assert_eq!(app.tela_atual, match tela {
+                TelaTopoTeste::Mapa => TelaAtual::Mapa,
+                TelaTopoTeste::Estudio => TelaAtual::Estudio,
+                TelaTopoTeste::Fixacao => TelaAtual::Fixacao,
+                _ => unreachable!(),
+            });
+
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(1.0);
+            let mut app = preparar_app_tela(dir.path(), tela);
+            aquecer_app_em(&mut app, &ctx, screen);
+            let alvo_atras = match tela {
+                TelaTopoTeste::Mapa => app.mapa.as_ref().expect("mapa aberto").geometria().botao_abrir.center(),
+                TelaTopoTeste::Estudio => app.estudio.as_ref().expect("estudio aberto").geometria().proxima.center(),
+                TelaTopoTeste::Fixacao => app
+                    .fixacao
+                    .as_ref()
+                    .expect("fixacao aberta")
+                    .geometria()
+                    .botao_proxima_pagina
+                    .center(),
+                _ => unreachable!(),
+            };
+            let pagina_antes = match tela {
+                TelaTopoTeste::Estudio => app.estudio.as_ref().expect("estudio aberto").pagina_atual as u32,
+                TelaTopoTeste::Fixacao => app.fixacao.as_ref().expect("fixacao aberta").pdf.pagina_atual,
+                _ => 0,
+            };
+            let seletor = retangulo_seletor(&app);
+            let mut tempo = 0.5;
+            clicar_com_quadros(&mut app, &ctx, screen, seletor.center(), &mut tempo);
+            assert!(seletor_aberto_da_tela(&app));
+            avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
+            clicar_com_quadros(&mut app, &ctx, screen, alvo_atras, &mut tempo);
+            assert!(!seletor_aberto_da_tela(&app), "{largura}x{altura} {tela:?}: clique fora fecha a lista");
+            assert_eq!(slug_da_tela(&app), "alfa", "{largura}x{altura} {tela:?}: clique fora não troca o livro");
+            match tela {
+                TelaTopoTeste::Mapa => {
+                    assert_eq!(app.tela_atual, TelaAtual::Mapa);
+                    assert!(app.estudio.is_none(), "{largura}x{altura}: clique atrás não abre Estúdio");
+                }
+                TelaTopoTeste::Estudio => {
+                    assert_eq!(app.tela_atual, TelaAtual::Estudio);
+                    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual as u32, pagina_antes);
+                }
+                TelaTopoTeste::Fixacao => {
+                    assert_eq!(app.tela_atual, TelaAtual::Fixacao);
+                    assert_eq!(app.fixacao.as_ref().unwrap().pdf.pagina_atual, pagina_antes);
+                }
+                _ => unreachable!(),
+            }
+
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(1.0);
+            let mut app = preparar_app_tela(dir.path(), tela);
+            aquecer_app_em(&mut app, &ctx, screen);
+            let seletor = retangulo_seletor(&app);
+            let mut tempo = 0.5;
+            clicar_com_quadros(&mut app, &ctx, screen, seletor.center(), &mut tempo);
+            avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
+            let livros = livros_da_tela(&app).to_vec();
+            let indice_alfa = livros
+                .iter()
+                .position(|(slug, _)| slug == "alfa")
+                .expect("alfa na lista");
+            let itens = itens_seletor(&app);
+            clicar_com_quadros(&mut app, &ctx, screen, itens[indice_alfa].center(), &mut tempo);
+            assert!(!seletor_aberto_da_tela(&app), "clicar no livro atual fecha a lista");
+            assert_eq!(slug_da_tela(&app), "alfa");
+        }
+    }
+}
+
+#[test]
+fn titulo_de_livro_com_120_caracteres_nao_sobrepoe_migalhas_menu_nem_busca() {
+    let titulo_longo: String = "Arquitetura de Sistemas Distribuídos e Padrões de Escalabilidade em Nuvem ".repeat(2)
+        .chars()
+        .take(120)
+        .collect();
+    assert_eq!(titulo_longo.chars().count(), 120);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros/longo.pdf"), 80);
+    escrever(
+        &raiz.join("relatorios/longo/objetivo.md"),
+        &objetivo_md(&titulo_longo, "livros/longo.pdf", "Testar título longo"),
+    );
+    escrever(&raiz.join("relatorios/longo/00-mapa.md"), mapa_md());
+    escrever(&raiz.join("relatorios/longo/01-base.md"), relatorio_base_md());
+    escrever(&raiz.join("relatorios/longo/02-meio.md"), relatorio_meio_md());
+
+    let tamanhos = [(960.0, 640.0), (1440.0, 900.0), (1918.0, 1064.0)];
+    for (largura, altura) in tamanhos {
+        let screen = quadro_de_tamanho(largura, altura);
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        for tela in [
+            TelaTopoTeste::Biblioteca,
+            TelaTopoTeste::Mapa,
+            TelaTopoTeste::Estudio,
+            TelaTopoTeste::Fixacao,
+            TelaTopoTeste::Enviar,
+        ] {
+            let mut app = AppLeitor::nova(raiz);
+            match tela {
+                TelaTopoTeste::Biblioteca => {}
+                TelaTopoTeste::Mapa => assert!(app.abrir_mapa("longo")),
+                TelaTopoTeste::Estudio => assert!(app.abrir_estudio("longo", Some(1), None)),
+                TelaTopoTeste::Fixacao => assert!(app.abrir_fixacao("longo", Some(1), None)),
+                TelaTopoTeste::Enviar => app.abrir_enviar_novo(),
+            }
+            aquecer_app_em(&mut app, &ctx, screen);
+            let mut tempo = 0.5;
+            tempo += 0.016;
+            let saida = executar_app_em_tempo(&mut app, &ctx, screen, tempo, Vec::new());
+            let topo = topo_da_tela(&app).clone();
+            let busca = topo.busca.expect("campo de busca deveria existir");
+            let menu = topo.botao_menu;
+            let chrome = Rect::from_min_size(Pos2::ZERO, egui::vec2(largura, tema::ALTURA_CHROME));
+            assert!(
+                chrome.contains_rect(menu)
+                    && chrome.contains_rect(busca)
+                    && topo.migalhas.iter().all(|m| chrome.contains_rect(*m)),
+                "{largura}x{altura} {tela:?}: menu, busca e migalhas deveriam ficar dentro do chrome"
+            );
+            assert!(
+                !topo.migalhas.is_empty(),
+                "{largura}x{altura} {tela:?}: deveria haver migalhas"
+            );
+            assert!(
+                topo.migalhas.iter().all(|m| m.width() > 1.0 && m.height() > 1.0),
+                "{largura}x{altura} {tela:?}: nenhuma migalha visível deveria sumir"
+            );
+            for par in topo.migalhas.windows(2) {
+                assert!(
+                    par[0].right() <= par[1].left() + 0.01,
+                    "{largura}x{altura} {tela:?}: migalhas deveriam ficar em ordem sem sobreposição"
+                );
+            }
+            for migalha in &topo.migalhas {
+                assert!(!sobrepoe(*migalha, menu), "{largura}x{altura} {tela:?}: migalha sobrepõe menu");
+                assert!(!sobrepoe(*migalha, busca), "{largura}x{altura} {tela:?}: migalha invade a busca");
+            }
+            assert!(!sobrepoe(menu, busca), "{largura}x{altura} {tela:?}: menu sobrepõe busca");
+            assert_eq!(menu.width(), 28.0);
+            assert_eq!(menu.height(), 28.0);
+            assert!(menu.right() <= topo.migalhas[0].left() + 0.01);
+            assert!(topo.migalhas.last().unwrap().right() <= busca.left() + 0.01);
+            assert!(busca.width() > 0.0);
+            let textos = textos_lista_da_saida(&saida);
+            assert!(
+                textos.iter().any(|t| t == "Biblioteca"),
+                "{largura}x{altura} {tela:?}: primeira migalha Biblioteca deveria aparecer"
+            );
+            if matches!(tela, TelaTopoTeste::Mapa | TelaTopoTeste::Estudio | TelaTopoTeste::Fixacao) {
+                assert!(
+                    textos.iter().any(|t| t.contains('…')),
+                    "{largura}x{altura} {tela:?}: última migalha deveria truncar com reticências"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn trocar_de_livro_nao_leva_o_capitulo_do_livro_anterior() {
+    let dir = criar_raiz_com_dois_livros();
+    let screen = quadro_de_tamanho(1440.0, 900.0);
+    for tela in [TelaTopoTeste::Estudio, TelaTopoTeste::Fixacao] {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        let mut app = AppLeitor::nova(dir.path());
+        match tela {
+            TelaTopoTeste::Fixacao => assert!(app.abrir_fixacao("alfa", Some(2), None)),
+            _ => assert!(app.abrir_estudio("alfa", Some(2), None)),
+        }
+        aquecer_app_em(&mut app, &ctx, screen);
+        let mut tempo = 0.5;
+        let seletor = retangulo_seletor(&app).center();
+        clicar_com_quadros(&mut app, &ctx, screen, seletor, &mut tempo);
+        let indice = livros_da_tela(&app)
+            .iter()
+            .position(|(slug, _)| slug == "beta")
+            .expect("beta na lista");
+        let item = itens_seletor(&app)[indice].center();
+        clicar_com_quadros(&mut app, &ctx, screen, item, &mut tempo);
+        assert_eq!(slug_da_tela(&app), "beta");
+        let numero = match tela {
+            TelaTopoTeste::Fixacao => app.fixacao.as_ref().and_then(|f| f.capitulo_selecionado),
+            _ => app.numero_estudio,
+        };
+        assert_eq!(numero, Some(1), "{tela:?}: deveria abrir o primeiro capítulo do livro novo");
+    }
+}
+
+#[test]
+fn rascunho_da_fixacao_continua_ao_sair_pelo_topo_e_ao_trocar_de_livro() {
+    let dir = criar_raiz_com_dois_livros();
+    let screen = quadro_de_tamanho(1440.0, 900.0);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    aquecer_app_em(&mut app, &ctx, screen);
+    let mut tempo = 0.5;
+
+    app.fixacao.as_mut().unwrap().perguntas[0].resposta = "Meu rascunho".to_string();
+    let seletor = retangulo_seletor(&app).center();
+    clicar_com_quadros(&mut app, &ctx, screen, seletor, &mut tempo);
+    let indice = livros_da_tela(&app)
+        .iter()
+        .position(|(slug, _)| slug == "beta")
+        .expect("beta na lista");
+    let item = itens_seletor(&app)[indice].center();
+    clicar_com_quadros(&mut app, &ctx, screen, item, &mut tempo);
+    assert_eq!(slug_da_tela(&app), "beta");
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    let pergunta = &app.fixacao.as_ref().unwrap().perguntas[0];
+    assert_eq!(pergunta.resposta, "Meu rascunho");
+    assert!(pergunta.resposta_verificada.is_none());
+
+    app.fixacao.as_mut().unwrap().perguntas[0].resposta.clear();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tempo = 0.5;
+    aquecer_app_em(&mut app, &ctx, screen);
+    let biblioteca = topo_da_tela(&app).migalhas[0].center();
+    clicar_com_quadros(&mut app, &ctx, screen, biblioteca, &mut tempo);
+    assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
+    let mut outra = AppLeitor::nova(dir.path());
+    assert!(outra.abrir_fixacao("alfa", Some(1), None));
+    assert_eq!(outra.fixacao.as_ref().unwrap().perguntas[0].resposta, "");
+}
+
+#[test]
+fn migalha_do_capitulo_na_fixacao_volta_a_pagina_em_que_a_leitura_parou() {
+    let dir = criar_raiz_com_dois_livros();
+    let screen = quadro_de_tamanho(1440.0, 900.0);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_estudio("alfa", Some(1), None));
+    let pagina = app.estudio.as_ref().unwrap().pagina_atual + 3;
+    app.estudio.as_mut().unwrap().pagina_atual = pagina;
+    aquecer_app_em(&mut app, &ctx, screen);
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    aquecer_app_em(&mut app, &ctx, screen);
+    let mut tempo = 0.5;
+    let capitulo = topo_da_tela(&app).migalhas[2].center();
+    clicar_com_quadros(&mut app, &ctx, screen, capitulo, &mut tempo);
+    assert_eq!(app.tela_atual, TelaAtual::Estudio);
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, pagina);
+}
+
+#[test]
+fn roda_do_mouse_nao_move_o_mapa_com_a_lista_de_livros_aberta() {
+    let dir = criar_raiz_com_dois_livros();
+    let screen = quadro_de_tamanho(960.0, 400.0);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_mapa("alfa"));
+    aquecer_app_em(&mut app, &ctx, screen);
+    let geometria = app.mapa.as_ref().unwrap().geometria();
+    assert!(geometria.max_scroll_capitulos > 0.0, "a tabela precisa rolar neste tamanho");
+    let ponto = geometria.tabela_viewport.center();
+    let roda = || {
+        vec![
+            Event::PointerMoved(ponto),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -40.0),
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    app.mapa.as_mut().unwrap().seletor_livro_aberto = true;
+    executar_app_em(&mut app, &ctx, screen, roda());
+    assert_eq!(app.mapa.as_ref().unwrap().scroll_capitulos, 0.0);
+    app.mapa.as_mut().unwrap().seletor_livro_aberto = false;
+    executar_app_em(&mut app, &ctx, screen, roda());
+    assert!(app.mapa.as_ref().unwrap().scroll_capitulos > 0.0);
+}
+
+#[test]
+fn rascunho_nao_substitui_resposta_verificada_em_outra_janela() {
+    let dir = criar_raiz_com_dois_livros();
+    let screen = quadro_de_tamanho(1440.0, 900.0);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    aquecer_app_em(&mut app, &ctx, screen);
+
+    let enunciado = app.fixacao.as_ref().unwrap().perguntas[0].enunciado.clone();
+    let mut disco = estado::carregar_estado(dir.path());
+    estado::registrar_resposta(&mut disco, "alfa", "01", &enunciado, "Resposta verificada")
+        .expect("registrar na outra janela");
+    estado::salvar_estado(dir.path(), &disco).expect("salvar pela outra janela");
+
+    app.fixacao.as_mut().unwrap().perguntas[0].resposta = "Rascunho".to_string();
+    let mut tempo = 0.5;
+    let biblioteca = topo_da_tela(&app).migalhas[0].center();
+    clicar_com_quadros(&mut app, &ctx, screen, biblioteca, &mut tempo);
+    assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
+
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    let pergunta = &app.fixacao.as_ref().unwrap().perguntas[0];
+    assert_eq!(pergunta.resposta, "Resposta verificada");
+    assert!(pergunta.resposta_verificada.is_some());
+}
+
+#[test]
+fn ctrl_k_na_fixacao_guarda_o_rascunho() {
+    let dir = criar_raiz_com_dois_livros();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    aquecer_app(&mut app, &ctx);
+    app.fixacao.as_mut().unwrap().perguntas[0].resposta = "Meu rascunho".to_string();
+    executar_app(&mut app, &ctx, vec![tecla(Key::K, Modifiers::CTRL)]);
+    assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
+    assert!(app.abrir_fixacao("alfa", Some(1), None));
+    assert_eq!(app.fixacao.as_ref().unwrap().perguntas[0].resposta, "Meu rascunho");
 }

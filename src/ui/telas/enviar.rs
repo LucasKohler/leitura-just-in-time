@@ -155,6 +155,9 @@ pub struct TelaEnviar {
     pub ultima_acao: Option<AcaoEnvio>,
     pub ultima_ingestao: Option<ResultadoIngestao>,
     pub campo_focado: Option<CampoFormulario>,
+    pub lateral_visivel: bool,
+    pub livros: Vec<(String, String)>,
+    pub ultimo_topo: chrome::RespostaTopo,
     seletor_arquivo: Option<Box<dyn FnMut() -> Option<PathBuf>>>,
     recebimento_ingestao: Option<Receiver<Result<ResultadoIngestao, String>>>,
     ingestao_iniciada_neste_frame: bool,
@@ -214,6 +217,9 @@ impl TelaEnviar {
             ultima_acao: None,
             ultima_ingestao: None,
             campo_focado: None,
+            lateral_visivel: true,
+            livros: Vec::new(),
+            ultimo_topo: chrome::RespostaTopo::default(),
             seletor_arquivo: None,
             recebimento_ingestao: None,
             ingestao_iniciada_neste_frame: false,
@@ -237,6 +243,9 @@ impl TelaEnviar {
             ultima_acao: None,
             ultima_ingestao: None,
             campo_focado: None,
+            lateral_visivel: true,
+            livros: Vec::new(),
+            ultimo_topo: chrome::RespostaTopo::default(),
             seletor_arquivo: None,
             recebimento_ingestao: None,
             ingestao_iniciada_neste_frame: false,
@@ -555,10 +564,15 @@ impl TelaEnviar {
     }
 
     pub fn geometria(&self) -> GeometriaEnvio {
+        let largura_lateral = if self.lateral_visivel {
+            tema::LARGURA_SIDEBAR_PRINCIPAL
+        } else {
+            0.0
+        };
         let principal = Rect::from_min_size(
-            Pos2::new(tema::LARGURA_SIDEBAR_PRINCIPAL, tema::ALTURA_CHROME),
+            Pos2::new(largura_lateral, tema::ALTURA_CHROME),
             Vec2::new(
-                1440.0 - tema::LARGURA_SIDEBAR_PRINCIPAL,
+                1440.0 - largura_lateral,
                 900.0 - tema::ALTURA_CHROME,
             ),
         );
@@ -575,9 +589,14 @@ impl TelaEnviar {
             Pos2::ZERO,
             Vec2::new(tela.right(), tema::ALTURA_CHROME),
         );
+        let largura_sidebar = if self.lateral_visivel {
+            tema::LARGURA_SIDEBAR_PRINCIPAL
+        } else {
+            0.0
+        };
         let sidebar = Rect::from_min_size(
             Pos2::new(0.0, tema::ALTURA_CHROME),
-            Vec2::new(tema::LARGURA_SIDEBAR_PRINCIPAL, tela.bottom() - tema::ALTURA_CHROME),
+            Vec2::new(largura_sidebar, tela.bottom() - tema::ALTURA_CHROME),
         );
 
         let largura_container = LARGURA_FORMULARIO_MAX.min(principal.width());
@@ -863,7 +882,7 @@ impl TelaEnviar {
 
         let fixture = fixtures::envio_livro();
         let breadcrumb: Vec<&str> = fixture.breadcrumb.to_vec();
-        chrome::desenhar_barra_superior(
+        let mut resposta = chrome::desenhar_barra_superior_com_lateral(
             ctx,
             &ConfigChrome {
                 breadcrumb: &breadcrumb,
@@ -872,10 +891,20 @@ impl TelaEnviar {
                 acao_direita: None,
                 largura_busca: Some(LARGURA_BUSCA),
             },
+            self.lateral_visivel,
         );
-        chrome::desenhar_sidebar_base(ctx, tema::LARGURA_SIDEBAR_PRINCIPAL, |ui| {
-            desenhar_sidebar(ui);
-        });
+        if self.carregando && matches!(resposta.acao, Some(chrome::AcaoTopo::Migalha(_))) {
+            resposta.acao = None;
+        }
+        if resposta.acao == Some(chrome::AcaoTopo::AlternarLateral) {
+            self.lateral_visivel = !self.lateral_visivel;
+        }
+        self.ultimo_topo = resposta;
+        if self.lateral_visivel {
+            chrome::desenhar_sidebar_base(ctx, tema::LARGURA_SIDEBAR_PRINCIPAL, |ui| {
+                desenhar_sidebar(ui);
+            });
+        }
 
         egui::CentralPanel::default()
             .frame(

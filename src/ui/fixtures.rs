@@ -122,7 +122,7 @@ pub const RETOMAR_LEITURA: RetomarLeitura = RetomarLeitura {
     acao: "Abrir leitor",
 };
 
-const BREADCRUMB_BIBLIOTECA: &[&str] = &["Leitura Just-in-Time", "Biblioteca"];
+const BREADCRUMB_BIBLIOTECA: &[&str] = &["Biblioteca"];
 
 pub static BIBLIOTECA: BibliotecaFixture = BibliotecaFixture {
     breadcrumb: BREADCRUMB_BIBLIOTECA,
@@ -193,7 +193,6 @@ pub struct MapaFixture {
 const BREADCRUMB_MAPA: &[&str] = &[
     "Biblioteca",
     "Fundamentals of Software Architecture",
-    "Mapa do livro",
 ];
 
 const CAPITULOS_MAPA: [CapituloMapaFixture; 8] = [
@@ -421,6 +420,7 @@ pub struct EstudioPdfFixture {
 }
 
 const BREADCRUMB_ESTUDIO: &[&str] = &[
+    "Biblioteca",
     "Fundamentals of Software Architecture",
     "Cap. 4 — Características Arquiteturais",
 ];
@@ -556,8 +556,10 @@ pub struct FixacaoFixture {
 }
 
 const BREADCRUMB_FIXACAO: &[&str] = &[
+    "Biblioteca",
     "Fundamentals of Software Architecture",
-    "Cap. 4 — Fixação",
+    "Cap. 4 — Características Arquiteturais",
+    "Fixação",
 ];
 
 const ACOES_PERGUNTA_ATIVA: &[&str] = &["Revelar gabarito", "Verificar resposta"];
