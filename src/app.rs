@@ -7,6 +7,7 @@ use egui::Key;
 use crate::biblioteca::{self, ResumoLivro};
 use crate::estado::{self, EstadoLocal, UltimaLeitura};
 use crate::modelos::{CapituloMapa, FormatoLivro, Prioridade, RelatorioCapitulo};
+use crate::paginas::PaginasDisponiveis;
 use crate::parsers::relatorio::parse_relatorio;
 use crate::pdf::{self, MotorPdf, OcorrenciaBusca, PaginaRenderizada};
 use crate::ui::telas::{
@@ -170,7 +171,14 @@ impl AppLeitor {
             return false;
         };
         let relatorios = listar_relatorios(&self.raiz, slug);
+        let total = total_paginas_do_livro(&resumo, &self.raiz);
+        let com_paginas = capitulos_com_paginas(&self.raiz, slug, &resumo, total);
+        let disponiveis: Vec<PaginasDisponiveis> = com_paginas
+            .iter()
+            .map(|(_, paginas)| paginas.clone())
+            .collect();
         let mut tela = TelaMapa::de_resumo_com_relatorios(&resumo, &relatorios);
+        tela.aplicar_paginas_disponiveis(&disponiveis);
         tela.lateral_visivel = self.lateral_visivel;
         tela.livros = self.livros_para_seletor();
         self.mapa = Some(tela);
@@ -187,10 +195,31 @@ impl AppLeitor {
         let Some(resumo) = self.resumo_atualizado(slug) else {
             return false;
         };
-        let disponiveis: Vec<u32> = listar_relatorios(&self.raiz, slug)
-            .iter()
-            .filter_map(|nome| numero_relatorio(nome))
-            .collect();
+        let relatorios = listar_relatorios(&self.raiz, slug);
+        let resultado_motor = abrir_motor(&resumo, &self.raiz);
+        let total_motor = resultado_motor
+            .as_ref()
+            .map(|motor| motor.total_paginas())
+            .unwrap_or(0);
+        let total = if total_motor > 0 {
+            total_motor
+        } else {
+            total_paginas_fallback(&resumo)
+        };
+        let com_paginas = capitulos_com_paginas_com_lista(
+            &self.raiz,
+            slug,
+            &resumo,
+            total,
+            &relatorios,
+        );
+        if com_paginas.is_empty() {
+            if resumo.mapa.is_some() {
+                return self.abrir_mapa(slug);
+            }
+            return false;
+        }
+        let disponiveis: Vec<u32> = com_paginas.iter().map(|(numero, _)| *numero).collect();
         let ultima = self
             .estado
             .ultima_leitura
@@ -199,42 +228,38 @@ impl AppLeitor {
             .cloned();
 
         let numero_alvo = if let Some(numero) = numero {
+            if !disponiveis.contains(&numero) {
+                return false;
+            }
             numero
         } else if let Some(pagina) = pagina {
-            capitulo_para_pagina(&resumo, pagina)
-                .filter(|numero| disponiveis.is_empty() || disponiveis.contains(numero))
-                .or_else(|| disponiveis.first().copied())
-                .or_else(|| {
-                    resumo
-                        .mapa
-                        .as_ref()
-                        .and_then(|mapa| mapa.capitulos.first().map(|capitulo| capitulo.numero))
-                })
-                .unwrap_or(1)
+            let Some(numero) = capitulo_para_pagina_disponivel(&com_paginas, pagina) else {
+                return false;
+            };
+            numero
         } else if let Some(ultima) = &ultima {
             let numero = ultima
                 .capitulo_id
                 .trim()
                 .parse::<u32>()
                 .unwrap_or(1);
-            if disponiveis.is_empty() || disponiveis.contains(&numero) {
+            if disponiveis.contains(&numero) {
                 numero
             } else {
-                disponiveis.first().copied().unwrap_or(numero)
+                disponiveis[0]
             }
         } else {
-            disponiveis
-                .first()
-                .copied()
-                .or_else(|| {
-                    resumo
-                        .mapa
-                        .as_ref()
-                        .and_then(|mapa| mapa.capitulos.first().map(|capitulo| capitulo.numero))
-                })
-                .unwrap_or(1)
+            disponiveis[0]
         };
 
+        let relatorio = carregar_relatorio(&self.raiz, slug, &resumo, Some(numero_alvo));
+        let paginas = PaginasDisponiveis::calcular(
+            Some(&relatorio),
+            resumo.mapa.as_ref(),
+            numero_alvo,
+            total,
+            resumo.formato.clone(),
+        );
         let pagina_alvo = pagina
             .or_else(|| {
                 if numero.is_none() {
@@ -246,9 +271,14 @@ impl AppLeitor {
                     None
                 }
             })
-            .or_else(|| pagina_inicio_capitulo(&resumo, numero_alvo));
+            .or_else(|| pagina_inicio_capitulo(&resumo, numero_alvo))
+            .unwrap_or_else(|| paginas.inicio_capitulo());
+        let pagina_final = if total > 0 {
+            paginas.normalizar(pagina_alvo, total)
+        } else {
+            pagina_alvo.max(1)
+        };
 
-        let relatorio = carregar_relatorio(&self.raiz, slug, &resumo, Some(numero_alvo));
         let mut tela = TelaEstudio::de_relatorio(resumo.titulo.clone(), &relatorio);
         tela.livro_slug = slug.to_string();
         tela.lateral_visivel = self.lateral_visivel;
@@ -260,22 +290,20 @@ impl AppLeitor {
             .unwrap_or(0);
         tela.capitulos = capitulos;
         tela.capitulo_ativo = indice_ativo;
-        if let Some(pagina) = pagina_alvo.filter(|pagina| *pagina > 0) {
-            tela.pagina_atual = pagina as usize;
-        }
 
-        match abrir_motor(&resumo, &self.raiz) {
+        match resultado_motor {
             Ok(motor) => {
                 tela = tela.com_motor(motor);
+                tela.definir_paginas(paginas);
+                tela.ir_para_pagina(pagina_final);
             }
             Err(mensagem) => {
-                let pagina_pretendida = tela.pagina_atual.max(1);
                 tela = tela.com_erro_pdf(mensagem);
-                if pagina_pretendida > tela.total_paginas {
-                    tela.total_paginas = pagina_pretendida;
-                    tela.rodape_sincronia =
-                        format!("Sincronizado com folha {pagina_pretendida} do PDF");
+                if total > 0 {
+                    tela.total_paginas = total;
                 }
+                tela.definir_paginas(paginas);
+                tela.ir_para_pagina(pagina_final);
             }
         }
 
@@ -296,23 +324,38 @@ impl AppLeitor {
         let Some(resumo) = self.resumo_atualizado(slug) else {
             return false;
         };
-        let disponiveis: Vec<u32> = listar_relatorios(&self.raiz, slug)
-            .iter()
-            .filter_map(|nome| numero_relatorio(nome))
-            .collect();
+        let relatorios = listar_relatorios(&self.raiz, slug);
+        let resultado_motor = abrir_motor(&resumo, &self.raiz);
+        let total_motor = resultado_motor
+            .as_ref()
+            .map(|motor| motor.total_paginas())
+            .unwrap_or(0);
+        let total = if total_motor > 0 {
+            total_motor
+        } else {
+            total_paginas_fallback(&resumo)
+        };
+        let com_paginas = capitulos_com_paginas_com_lista(
+            &self.raiz,
+            slug,
+            &resumo,
+            total,
+            &relatorios,
+        );
+        if com_paginas.is_empty() {
+            return false;
+        }
+        let disponiveis: Vec<u32> = com_paginas.iter().map(|(numero, _)| *numero).collect();
         let numero_alvo = if let Some(numero) = numero {
+            if !disponiveis.contains(&numero) {
+                return false;
+            }
             numero
         } else if let Some(pagina) = pagina {
-            capitulo_para_pagina(&resumo, pagina)
-                .filter(|numero| disponiveis.is_empty() || disponiveis.contains(numero))
-                .or_else(|| disponiveis.first().copied())
-                .or_else(|| {
-                    resumo
-                        .mapa
-                        .as_ref()
-                        .and_then(|mapa| mapa.capitulos.first().map(|capitulo| capitulo.numero))
-                })
-                .unwrap_or(1)
+            let Some(numero) = capitulo_para_pagina_disponivel(&com_paginas, pagina) else {
+                return false;
+            };
+            numero
         } else if let Some(ultima) = self
             .estado
             .ultima_leitura
@@ -320,25 +363,23 @@ impl AppLeitor {
             .filter(|ultima| ultima.livro_slug == slug)
         {
             let numero = ultima.capitulo_id.trim().parse::<u32>().unwrap_or(1);
-            if disponiveis.is_empty() || disponiveis.contains(&numero) {
+            if disponiveis.contains(&numero) {
                 numero
             } else {
-                disponiveis.first().copied().unwrap_or(numero)
+                disponiveis[0]
             }
         } else {
-            disponiveis
-                .first()
-                .copied()
-                .or_else(|| {
-                    resumo
-                        .mapa
-                        .as_ref()
-                        .and_then(|mapa| mapa.capitulos.first().map(|capitulo| capitulo.numero))
-                })
-                .unwrap_or(1)
+            disponiveis[0]
         };
 
         let relatorio = carregar_relatorio(&self.raiz, slug, &resumo, Some(numero_alvo));
+        let paginas = PaginasDisponiveis::calcular(
+            Some(&relatorio),
+            resumo.mapa.as_ref(),
+            numero_alvo,
+            total,
+            resumo.formato.clone(),
+        );
         let capitulo_id = format!("{numero_alvo:02}");
         let mut tela = TelaFixacao::de_relatorio_com_contexto(
             &relatorio,
@@ -357,17 +398,40 @@ impl AppLeitor {
         ];
         tela.lateral_visivel = self.lateral_visivel;
         tela.livros = self.livros_para_seletor();
-        if let Some(pagina) = pagina.filter(|pagina| *pagina > 0) {
-            if tela.pdf.pagina_destaque_pdf != Some(pagina) {
-                tela.pdf.mostrar_destaque = false;
-                tela.pdf.pagina_destaque_pdf = None;
-            }
-            tela.pdf.pagina_atual = pagina;
-        }
-        match abrir_motor(&resumo, &self.raiz) {
+        match resultado_motor {
             Ok(motor) => {
                 let motor: Arc<dyn MotorPdf> = Arc::from(motor);
                 tela = tela.com_motor(motor);
+                tela.definir_paginas(paginas.clone());
+                if let Some(pagina) = pagina.filter(|pagina| *pagina > 0) {
+                    let alvo = if total > 0 {
+                        paginas.normalizar(pagina, total)
+                    } else {
+                        pagina
+                    };
+                    if tela.pdf.pagina_destaque_pdf != Some(alvo) {
+                        tela.pdf.mostrar_destaque = false;
+                        tela.pdf.pagina_destaque_pdf = None;
+                    }
+                    tela.ir_para_pagina(alvo);
+                } else {
+                    let alvo_ativo = if tela.indice_ativa.is_some() {
+                        tela.indice_ativa
+                            .and_then(|indice| tela.perguntas.get(indice))
+                            .and_then(|pergunta| pergunta.pagina_pdf_alvo)
+                            .filter(|pagina| paginas.contem(*pagina))
+                    } else {
+                        None
+                    };
+                    let alvo = alvo_ativo.unwrap_or_else(|| paginas.inicio_capitulo());
+                    let manter_destaque = alvo_ativo.is_some()
+                        && tela.pdf.pagina_destaque_pdf == Some(alvo);
+                    if !manter_destaque {
+                        tela.pdf.mostrar_destaque = false;
+                        tela.pdf.pagina_destaque_pdf = None;
+                    }
+                    tela.ir_para_pagina(alvo);
+                }
             }
             Err(mensagem) => {
                 tela.pdf.total_paginas = 0;
@@ -1118,6 +1182,7 @@ fn montar_capitulos_estudio(
         .iter()
         .filter_map(|nome| numero_relatorio(nome))
         .collect();
+    let prontos = numeros.clone();
     if let Some(mapa) = &resumo.mapa {
         numeros.extend(mapa.capitulos.iter().map(|capitulo| capitulo.numero));
     }
@@ -1148,6 +1213,7 @@ fn montar_capitulos_estudio(
                 rotulo: format!("Cap. {numero} — {titulo}"),
                 prioridade,
                 ativo: numero == ativo,
+                relatorio_pronto: prontos.contains(&numero),
             }
         })
         .collect()
@@ -1163,6 +1229,7 @@ fn montar_capitulos_fixacao(
         .iter()
         .filter_map(|nome| numero_relatorio(nome))
         .collect();
+    let prontos = numeros.clone();
     if let Some(mapa) = &resumo.mapa {
         numeros.extend(mapa.capitulos.iter().map(|capitulo| capitulo.numero));
     }
@@ -1193,38 +1260,105 @@ fn montar_capitulos_fixacao(
                 rotulo: format!("Cap. {numero} — {titulo}"),
                 prioridade,
                 selecionado: numero == ativo,
+                relatorio_pronto: prontos.contains(&numero),
             }
         })
         .collect()
 }
 
-fn capitulo_para_pagina(resumo: &ResumoLivro, pagina: u32) -> Option<u32> {
-    let mapa = resumo.mapa.as_ref()?;
-    let offset = mapa.offset_pdf.unwrap_or(0) as i64;
-    let pagina = pagina as i64;
-    let mut anterior: Option<(u32, i64)> = None;
-    for capitulo in &mapa.capitulos {
-        let inicio = capitulo
-            .pagina_pdf_inicio
-            .filter(|valor| *valor > 0)
-            .map(|valor| valor as i64)
-            .unwrap_or_else(|| (capitulo.paginas_inicio as i64 + offset).max(1));
-        let fim = capitulo
-            .pagina_pdf_fim
-            .filter(|valor| *valor > 0)
-            .map(|valor| valor as i64)
-            .unwrap_or_else(|| (capitulo.paginas_fim as i64 + offset).max(inicio));
-        if pagina >= inicio && pagina <= fim {
-            return Some(capitulo.numero);
+fn total_paginas_do_livro(resumo: &ResumoLivro, raiz: &Path) -> usize {
+    match abrir_motor(resumo, raiz) {
+        Ok(motor) => {
+            let total = motor.total_paginas();
+            if total > 0 {
+                total
+            } else {
+                total_paginas_fallback(resumo)
+            }
         }
-        if inicio <= pagina {
-            match anterior {
-                Some((_, inicio_anterior)) if inicio_anterior >= inicio => {}
-                _ => anterior = Some((capitulo.numero, inicio)),
+        Err(_) => total_paginas_fallback(resumo),
+    }
+}
+
+fn total_paginas_fallback(resumo: &ResumoLivro) -> usize {
+    let Some(mapa) = resumo.mapa.as_ref() else {
+        return 0;
+    };
+    let offset = mapa.offset_pdf.unwrap_or(0) as i64;
+    mapa.capitulos
+        .iter()
+        .filter_map(|capitulo| {
+            capitulo
+                .pagina_pdf_fim
+                .filter(|pagina| *pagina > 0)
+                .or_else(|| capitulo.pagina_pdf_inicio.filter(|pagina| *pagina > 0))
+                .or_else(|| {
+                    (capitulo.paginas_fim > 0)
+                        .then(|| (capitulo.paginas_fim as i64 + offset).max(1) as u32)
+                })
+        })
+        .max()
+        .unwrap_or(0) as usize
+}
+
+fn capitulos_com_paginas(
+    raiz: &Path,
+    slug: &str,
+    resumo: &ResumoLivro,
+    total_paginas: usize,
+) -> Vec<(u32, PaginasDisponiveis)> {
+    let relatorios = listar_relatorios(raiz, slug);
+    capitulos_com_paginas_com_lista(raiz, slug, resumo, total_paginas, &relatorios)
+}
+
+fn capitulos_com_paginas_com_lista(
+    raiz: &Path,
+    slug: &str,
+    resumo: &ResumoLivro,
+    total_paginas: usize,
+    relatorios: &[String],
+) -> Vec<(u32, PaginasDisponiveis)> {
+    let mut numeros: Vec<u32> = relatorios
+        .iter()
+        .filter_map(|nome| numero_relatorio(nome))
+        .collect();
+    numeros.sort_unstable();
+    numeros.dedup();
+    numeros
+        .into_iter()
+        .map(|numero| {
+            let relatorio = carregar_relatorio(raiz, slug, resumo, Some(numero));
+            let paginas = PaginasDisponiveis::calcular(
+                Some(&relatorio),
+                resumo.mapa.as_ref(),
+                numero,
+                total_paginas,
+                resumo.formato.clone(),
+            );
+            (numero, paginas)
+        })
+        .collect()
+}
+
+fn capitulo_para_pagina_disponivel(
+    com_paginas: &[(u32, PaginasDisponiveis)],
+    pagina: u32,
+) -> Option<u32> {
+    let mut primeiro = None;
+    for (numero, paginas) in com_paginas {
+        if !paginas.contem(pagina) {
+            continue;
+        }
+        if primeiro.is_none() {
+            primeiro = Some(*numero);
+        }
+        if let Some((inicio, fim)) = paginas.faixa() {
+            if pagina >= inicio && pagina <= fim {
+                return Some(*numero);
             }
         }
     }
-    anterior.map(|(numero, _)| numero)
+    primeiro
 }
 
 fn pagina_inicio_capitulo(resumo: &ResumoLivro, numero: u32) -> Option<u32> {

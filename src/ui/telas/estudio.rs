@@ -1,9 +1,12 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use egui::{
     Align2, Color32, Context, FontId, Id, Key, Painter, Pos2, Rect, Sense, Stroke, StrokeKind,
     TextureHandle, TextureOptions, Ui, Vec2,
 };
 
 use crate::modelos::{BlocoRelatorio, CitacaoPagina, Prioridade, RelatorioCapitulo};
+use crate::paginas::PaginasDisponiveis;
 use crate::pdf::{self, MotorPdf, OcorrenciaBusca, PaginaRenderizada, RetanguloNormalizado};
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
@@ -40,6 +43,12 @@ const LARGURA_BUSCA_CHROME: f32 = 288.0;
 const ALTURA_FOLHA_ESTIMADA: f32 = 592.0;
 
 const ABAS_ESTUDIO: [&str; 3] = ["Mapa", "Leitura", "Fixação"];
+const TOOLTIP_FORA_DA_FAIXA: &str = "Página citada fora do capítulo";
+static GERACAO_SCROLL_ESTUDIO: AtomicU64 = AtomicU64::new(1);
+
+fn proxima_geracao_scroll() -> u64 {
+    GERACAO_SCROLL_ESTUDIO.fetch_add(1, Ordering::Relaxed)
+}
 
 const FOLHA_TITULO: &str = "Operational vs. Structural Characteristics";
 const FOLHA_PARAGRAFO_1: &str = "Architectural characteristics define the operational and structural capabilities that a system must exhibit to succeed outside its domain logic. While domain requirements express what the software does, architectural characteristics specify how well it performs, scales, and endures change over time.";
@@ -119,6 +128,7 @@ pub struct CapituloEstudio {
     pub rotulo: String,
     pub prioridade: Prioridade,
     pub ativo: bool,
+    pub relatorio_pronto: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,6 +144,7 @@ pub struct GeometriaEstudio {
     pub capitulos: Vec<Rect>,
     pub chips: Vec<Rect>,
     pub anterior: Rect,
+    pub rotulo_pagina: Rect,
     pub proxima: Rect,
     pub zoom_menos: Rect,
     pub zoom_mais: Rect,
@@ -166,6 +177,7 @@ enum Pendente {
     TrocarAba(AbaEstudio),
     SelecionarCapitulo(usize),
     AbrirLeitor,
+    FocarPagina,
 }
 
 struct CacheRender {
@@ -206,6 +218,9 @@ pub struct TelaEstudio {
     pub erro_renderizacao_pdf: Option<String>,
     pub destaque: Option<DestaquePdf>,
     pub citacao_ativa: Option<usize>,
+    pub paginas: Option<PaginasDisponiveis>,
+    pub pagina_editando: Option<String>,
+    pub foco_pagina: bool,
     pub ultima_acao: Option<AcaoEstudio>,
     pub lateral_visivel: bool,
     pub livros: Vec<(String, String)>,
@@ -221,6 +236,8 @@ pub struct TelaEstudio {
     render_cache: Option<CacheRender>,
     chave_erro_renderizacao: Option<(usize, u16, Option<String>)>,
     ultima_geometria: GeometriaEstudio,
+    scroll_relatorio_geracao: u64,
+    scroll_pdf_geracao: u64,
 }
 
 impl std::fmt::Debug for TelaEstudio {
@@ -565,6 +582,7 @@ fn geometria_base(
         capitulos,
         chips: Vec::new(),
         anterior,
+        rotulo_pagina: rect_vazio(),
         proxima,
         zoom_menos,
         zoom_mais,
@@ -665,6 +683,7 @@ impl TelaEstudio {
                 rotulo: capitulo.rotulo.to_string(),
                 prioridade: capitulo.prioridade.clone(),
                 ativo: capitulo.selecionado,
+                relatorio_pronto: capitulo.estado == "Relatório pronto",
             })
             .collect();
         let capitulo_ativo = mapa
@@ -717,6 +736,9 @@ impl TelaEstudio {
             erro_renderizacao_pdf: None,
             destaque,
             citacao_ativa,
+            paginas: None,
+            pagina_editando: None,
+            foco_pagina: false,
             ultima_acao: None,
             lateral_visivel: true,
             livros: Vec::new(),
@@ -737,6 +759,8 @@ impl TelaEstudio {
                 mapa.capitulos.len(),
                 true,
             ),
+            scroll_relatorio_geracao: proxima_geracao_scroll(),
+            scroll_pdf_geracao: proxima_geracao_scroll(),
         };
         let mut tela = tela;
         tela.ultima_geometria.capitulos = geometria_base(
@@ -1000,6 +1024,7 @@ impl TelaEstudio {
                 rotulo: titulo.clone(),
                 prioridade: prioridade.clone(),
                 ativo: true,
+                relatorio_pronto: true,
             }],
             capitulo_ativo: 0,
             capitulo: titulo.clone(),
@@ -1031,6 +1056,9 @@ impl TelaEstudio {
             erro_renderizacao_pdf: None,
             destaque: None,
             citacao_ativa: None,
+            paginas: None,
+            pagina_editando: None,
+            foco_pagina: false,
             ultima_acao: None,
             lateral_visivel: true,
             livros: Vec::new(),
@@ -1051,6 +1079,8 @@ impl TelaEstudio {
                 1,
                 true,
             ),
+            scroll_relatorio_geracao: proxima_geracao_scroll(),
+            scroll_pdf_geracao: proxima_geracao_scroll(),
         };
         tela.breadcrumb = vec![
             "Biblioteca".to_string(),
@@ -1074,8 +1104,170 @@ impl TelaEstudio {
         if self.pagina_atual > total {
             self.pagina_atual = total;
         }
-        self.rodape_sincronia = format!("Sincronizado com folha {} do PDF", self.pagina_atual);
+        self.atualizar_rodape_sincronia();
         self
+    }
+
+    pub fn definir_paginas(&mut self, paginas: PaginasDisponiveis) {
+        let pagina = if self.total_paginas > 0 {
+            paginas.normalizar(self.pagina_atual as u32, self.total_paginas)
+        } else {
+            self.pagina_atual as u32
+        };
+        for citacao in &mut self.citacoes {
+            citacao.navegavel = citacao.pagina_pdf_inicio > 0
+                && paginas.contem(citacao.pagina_pdf_inicio);
+        }
+        self.paginas = Some(paginas);
+        if self.total_paginas > 0 {
+            self.pagina_atual = pagina as usize;
+        }
+        self.atualizar_rodape_sincronia();
+        self.scroll_pdf_geracao = proxima_geracao_scroll();
+    }
+
+    pub fn ir_para_pagina(&mut self, pagina: u32) {
+        self.definir_pagina_manual(pagina as usize);
+    }
+
+    fn atualizar_rodape_sincronia(&mut self) {
+        if let Some(paginas) = &self.paginas {
+            if let Some(rodape) = paginas.rodape_sincronia(self.pagina_atual as u32) {
+                self.rodape_sincronia = rodape;
+                return;
+            }
+            if paginas.ilimitada() {
+                self.rodape_sincronia = format!("Página {}", self.pagina_atual);
+                return;
+            }
+        }
+        self.rodape_sincronia = format!("Sincronizado com folha {} do PDF", self.pagina_atual);
+    }
+
+    fn rotulo_contador_pagina(&self) -> String {
+        if let Some(paginas) = &self.paginas {
+            paginas.rotulo_contador(self.pagina_atual as u32, self.total_paginas)
+        } else {
+            format!("{} / {}", self.pagina_atual, self.total_paginas)
+        }
+    }
+
+    fn pagina_disponivel(&self, pagina: u32) -> bool {
+        self.paginas
+            .as_ref()
+            .map(|paginas| paginas.contem(pagina))
+            .unwrap_or(true)
+    }
+
+    fn citacao_fora_da_faixa(&self, pagina: u32) -> bool {
+        self.paginas
+            .as_ref()
+            .map(|paginas| paginas.citacao_fora_da_faixa(pagina))
+            .unwrap_or(false)
+    }
+
+    fn focar_campo_pagina(&mut self) {
+        self.pagina_editando = Some(String::new());
+        self.foco_pagina = true;
+        self.busca_pdf_focada = false;
+    }
+
+    fn confirmar_pagina_editada(&mut self) {
+        let texto = self.pagina_editando.take().unwrap_or_default();
+        self.foco_pagina = false;
+        if let Ok(numero) = texto.trim().parse::<u32>() {
+            if numero > 0 {
+                let pagina_pdf = if let Some(paginas) = &self.paginas {
+                    if !paginas.ilimitada() && paginas.faixa().is_some() {
+                        paginas.pagina_pdf_de_impressa(numero)
+                    } else {
+                        numero
+                    }
+                } else {
+                    numero
+                };
+                self.definir_pagina_manual(pagina_pdf as usize);
+            }
+        }
+    }
+
+    fn processar_entrada_pagina(&mut self, ctx: &Context) {
+        if !self.foco_pagina {
+            return;
+        }
+        let eventos = ctx.input(|entrada| entrada.events.clone());
+        let mut confirmar = false;
+        let mut cancelar = false;
+        for evento in eventos {
+            match evento {
+                egui::Event::Text(texto) => {
+                    if let Some(valor) = &mut self.pagina_editando {
+                        let digitos: String = texto
+                            .chars()
+                            .filter(|caractere| caractere.is_ascii_digit())
+                            .collect();
+                        if !digitos.is_empty() && valor.len() < 6 {
+                            valor.push_str(&digitos);
+                        }
+                    }
+                }
+                egui::Event::Key {
+                    key: Key::Backspace,
+                    pressed: true,
+                    ..
+                } => {
+                    if let Some(valor) = &mut self.pagina_editando {
+                        valor.pop();
+                    }
+                }
+                egui::Event::Key {
+                    key: Key::Enter,
+                    pressed: true,
+                    ..
+                } => confirmar = true,
+                egui::Event::Key {
+                    key: Key::Escape,
+                    pressed: true,
+                    ..
+                } => cancelar = true,
+                _ => {}
+            }
+        }
+        if cancelar {
+            self.foco_pagina = false;
+            self.pagina_editando = None;
+        } else if confirmar {
+            self.confirmar_pagina_editada();
+        }
+    }
+
+    fn processar_teclas_navegacao(&mut self, ctx: &Context) {
+        if self.seletor_livro_aberto
+            || self.foco_pagina
+            || self.busca_pdf_aberta
+            || self.busca_pdf_focada
+        {
+            return;
+        }
+        let eventos = ctx.input(|entrada| entrada.events.clone());
+        for evento in eventos {
+            if let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = evento
+            {
+                if modifiers.ctrl || modifiers.alt || modifiers.shift || modifiers.command {
+                    continue;
+                }
+                match key {
+                    Key::ArrowLeft => self.pagina_anterior(),
+                    Key::ArrowRight => self.proxima_pagina(),
+                    _ => {}
+                }
+            }
+        }
     }
 
     pub fn com_erro_pdf(mut self, mensagem: impl Into<String>) -> Self {
@@ -1098,8 +1290,12 @@ impl TelaEstudio {
         if !citacao.navegavel || citacao.pagina_pdf_inicio == 0 {
             return;
         }
+        if !self.pagina_disponivel(citacao.pagina_pdf_inicio) {
+            return;
+        }
         let pagina = pdf::clamp_pagina(citacao.pagina_pdf_inicio as usize, self.total_paginas);
         self.pagina_atual = pagina;
+        self.scroll_pdf_geracao = proxima_geracao_scroll();
         self.citacao_ativa = Some(indice);
         for (posicao, item) in self.citacoes.iter_mut().enumerate() {
             item.ativa = posicao == indice;
@@ -1116,7 +1312,7 @@ impl TelaEstudio {
             titulo: format!("Citação sincronizada [{}]", citacao.rotulo),
             trecho,
         });
-        self.rodape_sincronia = format!("Sincronizado com folha {pagina} do PDF");
+        self.atualizar_rodape_sincronia();
         self.termo_busca_ativo = None;
         self.ultima_acao = Some(AcaoEstudio::SincronizarCitacao {
             indice,
@@ -1125,9 +1321,13 @@ impl TelaEstudio {
     }
 
     fn definir_pagina_manual(&mut self, pagina: usize) {
-        let pagina = pdf::clamp_pagina(pagina, self.total_paginas);
+        let mut pagina = pdf::clamp_pagina(pagina, self.total_paginas);
+        if let Some(paginas) = &self.paginas {
+            pagina = paginas.normalizar(pagina as u32, self.total_paginas) as usize;
+        }
         self.pagina_atual = pagina;
-        self.rodape_sincronia = format!("Sincronizado com folha {pagina} do PDF");
+        self.scroll_pdf_geracao = proxima_geracao_scroll();
+        self.atualizar_rodape_sincronia();
         self.citacao_ativa = None;
         for citacao in &mut self.citacoes {
             citacao.ativa = false;
@@ -1138,14 +1338,30 @@ impl TelaEstudio {
     }
 
     fn pagina_anterior(&mut self) {
-        if self.pagina_atual > 1 {
-            self.definir_pagina_manual(self.pagina_atual - 1);
+        let atual = self.pagina_atual as u32;
+        let alvo = if let Some(paginas) = &self.paginas {
+            paginas.anterior(atual)
+        } else if atual > 1 {
+            Some(atual - 1)
+        } else {
+            None
+        };
+        if let Some(pagina) = alvo {
+            self.definir_pagina_manual(pagina as usize);
         }
     }
 
     fn proxima_pagina(&mut self) {
-        if self.pagina_atual < self.total_paginas {
-            self.definir_pagina_manual(self.pagina_atual + 1);
+        let atual = self.pagina_atual as u32;
+        let alvo = if let Some(paginas) = &self.paginas {
+            paginas.proxima(atual)
+        } else if (atual as usize) < self.total_paginas {
+            Some(atual + 1)
+        } else {
+            None
+        };
+        if let Some(pagina) = alvo {
+            self.definir_pagina_manual(pagina as usize);
         }
     }
 
@@ -1227,6 +1443,14 @@ impl TelaEstudio {
                 Vec::new()
             }
         };
+        let resultados: Vec<OcorrenciaBusca> = if let Some(paginas) = &self.paginas {
+            resultados
+                .into_iter()
+                .filter(|ocorrencia| paginas.contem(ocorrencia.pagina_1based as u32))
+                .collect()
+        } else {
+            resultados
+        };
         self.resultados_busca = resultados;
         self.consulta_busca_executada = Some(consulta.clone());
         if self.resultados_busca.is_empty() {
@@ -1242,6 +1466,7 @@ impl TelaEstudio {
         if let Some(ocorrencia) = self.resultados_busca.get(self.indice_busca).cloned() {
             let pagina = pdf::clamp_pagina(ocorrencia.pagina_1based, self.total_paginas);
             self.pagina_atual = pagina;
+            self.scroll_pdf_geracao = proxima_geracao_scroll();
             self.citacao_ativa = None;
             for citacao in &mut self.citacoes {
                 citacao.ativa = false;
@@ -1253,7 +1478,7 @@ impl TelaEstudio {
                 titulo: format!("Ocorrência encontrada [{}]", ocorrencia.trecho),
                 trecho: Some(ocorrencia.trecho.clone()),
             });
-            self.rodape_sincronia = format!("Sincronizado com folha {pagina} do PDF");
+            self.atualizar_rodape_sincronia();
             self.termo_busca_ativo = Some(consulta.clone());
             self.ultima_acao = Some(AcaoEstudio::BuscarNoPdf(consulta));
         }
@@ -1327,12 +1552,15 @@ impl TelaEstudio {
                     for (posicao, capitulo) in self.capitulos.iter_mut().enumerate() {
                         capitulo.ativo = posicao == indice;
                     }
+                    self.scroll_relatorio_geracao = proxima_geracao_scroll();
+                    self.scroll_pdf_geracao = proxima_geracao_scroll();
                     self.ultima_acao = Some(AcaoEstudio::SelecionarCapitulo(indice));
                 }
             }
             Pendente::AbrirLeitor => {
                 self.ultima_acao = Some(AcaoEstudio::AbrirLeitor);
             }
+            Pendente::FocarPagina => self.focar_campo_pagina(),
         }
     }
 
@@ -1405,8 +1633,10 @@ impl TelaEstudio {
         tema::aplicar_tema(ctx);
         chrome::tratar_escape_seletor(ctx, &mut self.seletor_livro_aberto);
         let seletor_estava_aberto = self.seletor_livro_aberto;
-        if !seletor_estava_aberto {
+        if !seletor_estava_aberto && !self.seletor_livro_aberto {
             self.processar_entrada_busca_pdf(ctx);
+            self.processar_entrada_pagina(ctx);
+            self.processar_teclas_navegacao(ctx);
         }
         self.garantir_renderizacao_motor(ctx);
 
@@ -1585,16 +1815,27 @@ impl TelaEstudio {
             let Some(capitulo) = self.capitulos.get(indice) else {
                 continue;
             };
-            let resp = ui.interact(rect, Id::new(("estudio_capitulo", indice)), Sense::click());
-            let ativo = indice == self.capitulo_ativo;
+            let pronto = capitulo.relatorio_pronto;
+            let resp = ui.interact(
+                rect,
+                Id::new(("estudio_capitulo", indice)),
+                if pronto { Sense::click() } else { Sense::hover() },
+            );
+            let ativo = pronto && indice == self.capitulo_ativo;
             if ativo {
                 painter.rect_filled(rect, RAIO_BOTAO, ACENTO_FUNDO_SUAVE);
-            } else if resp.hovered() {
+            } else if pronto && resp.hovered() {
                 painter.rect_filled(rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
             }
-            let cor_ponto = componentes::cor_prioridade(&capitulo.prioridade);
+            let cor_ponto = if pronto {
+                componentes::cor_prioridade(&capitulo.prioridade)
+            } else {
+                TEXTO_DISCRETO
+            };
             painter.circle_filled(Pos2::new(rect.left() + 8.0 + 4.0, rect.center().y), 4.0, cor_ponto);
-            let cor_texto = if ativo {
+            let cor_texto = if !pronto {
+                TEXTO_DISCRETO
+            } else if ativo {
                 ACENTO_TEXTO_ATIVO
             } else if resp.hovered() {
                 TEXTO_PRIMARIO
@@ -1603,11 +1844,16 @@ impl TelaEstudio {
             };
             let fonte = tema::fonte_ui(13.0);
             let texto_x = rect.left() + 8.0 + 8.0 + 8.0;
+            let largura_texto_disponivel = if pronto {
+                (rect.right() - 8.0 - texto_x).max(0.0)
+            } else {
+                (rect.right() - 8.0 - 52.0 - texto_x).max(0.0)
+            };
             let texto = truncar_texto(
                 &painter,
                 &capitulo.rotulo,
                 &fonte,
-                (rect.right() - 8.0 - texto_x).max(0.0),
+                largura_texto_disponivel,
             );
             painter.text(
                 Pos2::new(texto_x, rect.center().y),
@@ -1616,6 +1862,15 @@ impl TelaEstudio {
                 fonte,
                 cor_texto,
             );
+            if !pronto {
+                painter.text(
+                    Pos2::new(rect.right() - 8.0, rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    "Pendente",
+                    tema::fonte_ui(10.0),
+                    TEXTO_DISCRETO,
+                );
+            }
             if ativo {
                 painter.text(
                     Pos2::new(texto_x + 0.35, rect.center().y),
@@ -1624,16 +1879,21 @@ impl TelaEstudio {
                         &painter,
                         &capitulo.rotulo,
                         &tema::fonte_ui(13.0),
-                        (rect.right() - 8.0 - texto_x).max(0.0),
+                        largura_texto_disponivel,
                     ),
                     tema::fonte_ui(13.0),
                     cor_texto,
                 );
             }
-            if resp.clicked() {
+            let resp = if !pronto {
+                resp.on_hover_text("Pendente")
+            } else {
+                resp
+            };
+            if pronto && resp.clicked() {
                 *pendente = Some(Pendente::SelecionarCapitulo(indice));
             }
-            if resp.has_focus() {
+            if pronto && resp.has_focus() {
                 desenhar_anel_foco(&painter, rect, RAIO_BOTAO);
             }
         }
@@ -1863,7 +2123,7 @@ impl TelaEstudio {
                 .layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
                 egui::ScrollArea::vertical()
-                    .id_salt("estudio_relatorio_scroll")
+                    .id_salt(("estudio_relatorio_scroll", self.scroll_relatorio_geracao))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_size(tamanho_conteudo);
@@ -1903,6 +2163,7 @@ impl TelaEstudio {
                                     content_width,
                                     geo,
                                     pendente,
+                                    self.paginas.as_ref(),
                                 );
                                 y += altura;
                             }
@@ -1944,6 +2205,7 @@ impl TelaEstudio {
                                     largura_item,
                                     geo,
                                     pendente,
+                                    self.paginas.as_ref(),
                                 );
                                 y += altura.max(LINHA_CORPO);
                                 if indice_item + 1 < secao.itens.len() {
@@ -2019,8 +2281,17 @@ impl TelaEstudio {
         let metade_botao = botao / 2.0;
 
         // Navegação de páginas.
-        let desabilitado_anterior = self.pagina_atual <= 1;
-        let desabilitado_proxima = self.pagina_atual >= self.total_paginas;
+        let pagina_atual_u32 = self.pagina_atual as u32;
+        let desabilitado_anterior = if let Some(paginas) = &self.paginas {
+            paginas.anterior(pagina_atual_u32).is_none()
+        } else {
+            self.pagina_atual <= 1
+        };
+        let desabilitado_proxima = if let Some(paginas) = &self.paginas {
+            paginas.proxima(pagina_atual_u32).is_none()
+        } else {
+            self.pagina_atual >= self.total_paginas
+        };
         let anterior_rect = Rect::from_min_size(
             Pos2::new(barra.left() + margem_barra, barra_y - metade_botao),
             Vec2::splat(botao),
@@ -2043,18 +2314,64 @@ impl TelaEstudio {
         }
         geo.anterior = anterior_rect;
 
-        let rotulo_pagina = format!("{} / {}", self.pagina_atual, self.total_paginas);
+        let rotulo_pagina = self.rotulo_contador_pagina();
         let fonte_pagina = tema::fonte_mono(if estreita { 11.0 } else { 12.0 });
         let largura_pagina = largura_texto(&painter, &rotulo_pagina, fonte_pagina.clone());
         let gap_label_pagina = if compacta { espaco_barra } else { 8.0 };
         let pagina_label_x = anterior_rect.right() + gap_label_pagina;
-        painter.text(
-            Pos2::new(pagina_label_x, barra_y),
-            Align2::LEFT_CENTER,
-            rotulo_pagina,
-            fonte_pagina,
-            TEXTO_PRIMARIO,
+        let rotulo_pagina_rect = Rect::from_min_size(
+            Pos2::new(pagina_label_x, barra_y - 10.0),
+            Vec2::new(largura_pagina.max(24.0), 20.0),
         );
+        let resp_rotulo_pagina = ui.interact(
+            rotulo_pagina_rect,
+            Id::new("estudio_pagina_rotulo"),
+            Sense::click(),
+        );
+        if self.foco_pagina {
+            painter.rect_filled(rotulo_pagina_rect, 4.0, FUNDO_FOLHA);
+            painter.rect_stroke(
+                rotulo_pagina_rect,
+                4.0,
+                Stroke::new(1.5_f32, ACENTO_PRIMARIO),
+                StrokeKind::Inside,
+            );
+            let editado = self.pagina_editando.as_deref().unwrap_or("");
+            let visivel = if editado.is_empty() {
+                self.paginas
+                    .as_ref()
+                    .map(|paginas| paginas.numero_impresso(pagina_atual_u32))
+                    .unwrap_or(pagina_atual_u32)
+                    .to_string()
+            } else {
+                editado.to_string()
+            };
+            let label = format!("{visivel} / {}", self.paginas.as_ref().and_then(|p| p.faixa().map(|(_, fim)| p.numero_impresso(fim))).unwrap_or(self.total_paginas as u32));
+            painter.text(
+                rotulo_pagina_rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                fonte_pagina,
+                TEXTO_PRIMARIO,
+            );
+        } else {
+            painter.text(
+                Pos2::new(pagina_label_x, barra_y),
+                Align2::LEFT_CENTER,
+                rotulo_pagina,
+                fonte_pagina,
+                TEXTO_PRIMARIO,
+            );
+        }
+        let resp_rotulo_pagina = if self.citacao_fora_da_faixa(pagina_atual_u32) {
+            resp_rotulo_pagina.on_hover_text(TOOLTIP_FORA_DA_FAIXA)
+        } else {
+            resp_rotulo_pagina
+        };
+        if resp_rotulo_pagina.clicked() {
+            *pendente = Some(Pendente::FocarPagina);
+        }
+        geo.rotulo_pagina = rotulo_pagina_rect;
         let proxima_rect = Rect::from_min_size(
             Pos2::new(
                 pagina_label_x + largura_pagina + espaco_barra,
@@ -2393,7 +2710,7 @@ impl TelaEstudio {
                 .layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
                 egui::ScrollArea::both()
-                    .id_salt("estudio_pdf_scroll")
+                    .id_salt(("estudio_pdf_scroll", self.scroll_pdf_geracao))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let tamanho = Vec2::new(largura_conteudo, altura_conteudo);
@@ -3395,6 +3712,7 @@ fn desenhar_tokens_inline(
     largura_max: f32,
     geo: &mut GeometriaEstudio,
     pendente: &mut Option<Pendente>,
+    paginas: Option<&PaginasDisponiveis>,
 ) -> f32 {
     if tokens.is_empty() || largura_max <= 0.0 {
         return LINHA_CORPO;
@@ -3426,6 +3744,14 @@ fn desenhar_tokens_inline(
                         Sense::hover()
                     },
                 );
+                let resp = if paginas
+                    .map(|p| p.citacao_fora_da_faixa(citacao.pagina_pdf_inicio))
+                    .unwrap_or(false)
+                {
+                    resp.on_hover_text(TOOLTIP_FORA_DA_FAIXA)
+                } else {
+                    resp
+                };
                 let (fundo, cor_texto) = if !citacao.navegavel {
                     (FUNDO_CHROME, TEXTO_DISCRETO)
                 } else if citacao.ativa {

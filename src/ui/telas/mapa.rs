@@ -5,6 +5,7 @@ use egui::{
 
 use crate::biblioteca::ResumoLivro;
 use crate::modelos::{CapituloMapa, CitacaoPagina, ConceitoIndice, Prioridade};
+use crate::paginas::PaginasDisponiveis;
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
 use crate::ui::fixtures;
@@ -40,6 +41,7 @@ const ID_BUSCA_CONCEITO: &str = "mapa_busca_conceito";
 pub struct DestinoConceito {
     pub rotulo: String,
     pub pagina_pdf: Option<u32>,
+    pub disponivel: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,6 +265,7 @@ fn destino_de_citacao(citacao: &CitacaoPagina, offset: Option<i32>) -> DestinoCo
         return DestinoConceito {
             rotulo: rotulo_intervalo("PDF", inicio, fim),
             pagina_pdf: citacao.pagina_pdf_inicio.filter(|pagina| *pagina > 0),
+            disponivel: true,
         };
     }
     let inicio = citacao
@@ -277,6 +280,7 @@ fn destino_de_citacao(citacao: &CitacaoPagina, offset: Option<i32>) -> DestinoCo
     DestinoConceito {
         rotulo: rotulo_intervalo("p.", inicio, fim),
         pagina_pdf,
+        disponivel: true,
     }
 }
 
@@ -298,6 +302,7 @@ fn destinos_das_paginas_texto(paginas: &str, offset: Option<i32>) -> Vec<Destino
             destinos.push(DestinoConceito {
                 rotulo: rotulo_intervalo("PDF", inicio, fim),
                 pagina_pdf: Some(inicio).filter(|pagina| *pagina > 0),
+                disponivel: true,
             });
         } else {
             let inicio = numeros[0];
@@ -305,6 +310,7 @@ fn destinos_das_paginas_texto(paginas: &str, offset: Option<i32>) -> Vec<Destino
             destinos.push(DestinoConceito {
                 rotulo: rotulo_intervalo("p.", inicio, fim),
                 pagina_pdf: converter_pagina(inicio, offset),
+                disponivel: true,
             });
         }
     }
@@ -503,6 +509,7 @@ impl TelaMapa {
                 destinos: vec![DestinoConceito {
                     rotulo: conceito.pagina_label.to_string(),
                     pagina_pdf: converter_pagina(conceito.pagina, offset),
+                    disponivel: true,
                 }],
             })
             .collect();
@@ -734,6 +741,17 @@ impl TelaMapa {
             linhas_tese,
             largura_botao_abrir: 104.0,
             larguras_destinos: Vec::new(),
+        }
+    }
+
+    pub fn aplicar_paginas_disponiveis(&mut self, disponiveis: &[PaginasDisponiveis]) {
+        for conceito in &mut self.conceitos {
+            for destino in &mut conceito.destinos {
+                destino.disponivel = destino
+                    .pagina_pdf
+                    .map(|pagina| disponiveis.iter().any(|pgs| pgs.contem(pagina)))
+                    .unwrap_or(false);
+            }
         }
     }
 
@@ -1677,17 +1695,19 @@ impl TelaMapa {
             if visivel.width() <= 0.0 || visivel.height() <= 0.0 {
                 continue;
             }
-            let ativo = self.capitulo_selecionado == Some(capitulo.numero);
+            let pronto = capitulo.relatorio_pronto;
+            let ativo = pronto && self.capitulo_selecionado == Some(capitulo.numero);
             let resp = ui.interact(
                 visivel,
                 Id::new(("mapa_capitulo", indice)),
-                Sense::click(),
+                if pronto { Sense::click() } else { Sense::hover() },
             );
-            let teclado = resp.has_focus()
+            let teclado = pronto
+                && resp.has_focus()
                 && ui.ctx().input(|entrada| {
                     entrada.key_pressed(Key::Enter) || entrada.key_pressed(Key::Space)
                 });
-            if resp.clicked() || teclado {
+            if pronto && (resp.clicked() || teclado) {
                 *acao = Some(AcaoMapa::AbrirCapitulo {
                     numero: capitulo.numero,
                     pagina_pdf: capitulo.pagina_pdf,
@@ -1698,7 +1718,7 @@ impl TelaMapa {
 
             if ativo {
                 painter_tabela.rect_filled(linha, 4.0, ACENTO_FUNDO_SUAVE);
-            } else if resp.hovered() {
+            } else if pronto && resp.hovered() {
                 painter_tabela.rect_filled(linha, 4.0, FUNDO_CHROME);
             }
 
@@ -1713,12 +1733,16 @@ impl TelaMapa {
                 );
             }
 
-            let cor_texto = if ativo {
+            let cor_texto = if !pronto {
+                TEXTO_DISCRETO
+            } else if ativo {
                 ACENTO_TEXTO_ATIVO
             } else {
                 TEXTO_PRIMARIO
             };
-            let cor_meta = if ativo {
+            let cor_meta = if !pronto {
+                TEXTO_DISCRETO
+            } else if ativo {
                 ACENTO_TEXTO_ATIVO
             } else {
                 TEXTO_SECUNDARIO
@@ -1917,22 +1941,27 @@ impl TelaMapa {
             let multi = conceito.destinos.len() > 1;
             let chips = geo.destinos.get(posicao).cloned().unwrap_or_default();
             if !multi {
+                let habilitado = conceito
+                    .destinos
+                    .first()
+                    .map_or(false, |destino| destino.disponivel);
                 let resp = ui.interact(
                     visivel,
                     Id::new(("mapa_conceito", *indice_original)),
-                    Sense::click(),
+                    if habilitado { Sense::click() } else { Sense::hover() },
                 );
-                let teclado = resp.has_focus()
+                let teclado = habilitado
+                    && resp.has_focus()
                     && ui.ctx().input(|entrada| {
                         entrada.key_pressed(Key::Enter) || entrada.key_pressed(Key::Space)
                     });
-                if (resp.clicked() || teclado) && !conceito.destinos.is_empty() {
+                if habilitado && (resp.clicked() || teclado) && !conceito.destinos.is_empty() {
                     *acao = Some(AcaoMapa::AbrirConceito {
                         conceito: conceito.conceito.clone(),
                         pagina_pdf: conceito.destinos[0].pagina_pdf,
                     });
                 }
-                if resp.hovered() {
+                if habilitado && resp.hovered() {
                     painter_lista.rect_filled(
                         Rect::from_min_max(
                             Pos2::new(linha.left() - 4.0, linha.top()),
@@ -1942,9 +1971,15 @@ impl TelaMapa {
                         FUNDO_VIEWPORT_PDF,
                     );
                 }
-                if resp.has_focus() {
+                if habilitado && resp.has_focus() {
                     desenhar_anel_foco(&painter_lista, linha);
                 }
+                let cor_nome = if habilitado { TEXTO_PRIMARIO } else { TEXTO_DISCRETO };
+                let cor_destino = if habilitado {
+                    TEXTO_SECUNDARIO
+                } else {
+                    TEXTO_DISCRETO
+                };
 
                 let rotulo_destino = conceito
                     .destinos
@@ -1976,7 +2011,7 @@ impl TelaMapa {
                         Align2::LEFT_CENTER,
                         texto,
                         fonte_conceito,
-                        TEXTO_PRIMARIO,
+                        cor_nome,
                     );
                 }
                 painter_lista.text(
@@ -1984,7 +2019,7 @@ impl TelaMapa {
                     Align2::RIGHT_CENTER,
                     rotulo_destino,
                     fonte_destino,
-                    TEXTO_SECUNDARIO,
+                    cor_destino,
                 );
             } else {
                 let empilhado = linha.height() > ALTURA_ITEM_CONCEITO + 0.5;
@@ -2034,7 +2069,11 @@ impl TelaMapa {
                         Align2::LEFT_CENTER,
                         texto,
                         fonte_conceito,
-                        TEXTO_PRIMARIO,
+                        if conceito.destinos.iter().any(|destino| destino.disponivel) {
+                            TEXTO_PRIMARIO
+                        } else {
+                            TEXTO_DISCRETO
+                        },
                     );
                 }
                 for (indice_destino, chip_rect) in chips.iter().enumerate() {
@@ -2045,22 +2084,26 @@ impl TelaMapa {
                     if chip_visivel.width() <= 0.0 || chip_visivel.height() <= 0.0 {
                         continue;
                     }
+                    let habilitado = destino.disponivel;
                     let resp = ui.interact(
                         chip_visivel,
                         Id::new(("mapa_destino", *indice_original, indice_destino)),
-                        Sense::click(),
+                        if habilitado { Sense::click() } else { Sense::hover() },
                     );
-                    let teclado = resp.has_focus()
+                    let teclado = habilitado
+                        && resp.has_focus()
                         && ui.ctx().input(|entrada| {
                             entrada.key_pressed(Key::Enter) || entrada.key_pressed(Key::Space)
                         });
-                    if resp.clicked() || teclado {
+                    if habilitado && (resp.clicked() || teclado) {
                         *acao = Some(AcaoMapa::AbrirConceito {
                             conceito: conceito.conceito.clone(),
                             pagina_pdf: destino.pagina_pdf,
                         });
                     }
-                    let (fundo, cor_texto) = if resp.hovered() || resp.has_focus() {
+                    let (fundo, cor_texto) = if !habilitado {
+                        (FUNDO_VIEWPORT_PDF, TEXTO_DISCRETO)
+                    } else if resp.hovered() || resp.has_focus() {
                         (ACENTO_PRIMARIO, FUNDO_FOLHA)
                     } else {
                         (ACENTO_FUNDO_SUAVE, ACENTO_TEXTO_ATIVO)
@@ -2075,7 +2118,7 @@ impl TelaMapa {
                         tema::fonte_mono(12.0),
                         cor_texto,
                     );
-                    if resp.has_focus() {
+                    if habilitado && resp.has_focus() {
                         desenhar_anel_foco(&painter_chip, *chip_rect);
                     }
                 }

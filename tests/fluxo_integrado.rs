@@ -1131,9 +1131,9 @@ fn fixacao_abre_na_pagina_da_pergunta_ativa_e_limpa_destaque_para_pagina_explici
     ctx.set_pixels_per_point(1.0);
     let mut app = AppLeitor::nova(dir.path());
 
-    assert!(app.abrir_estudio("livro-teste", Some(1), Some(40)));
+    assert!(app.abrir_estudio("livro-teste", Some(1), Some(24)));
     aquecer_app(&mut app, &ctx);
-    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 40);
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 24);
 
     let geo = app.estudio.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.abas[2].center());
@@ -1146,9 +1146,9 @@ fn fixacao_abre_na_pagina_da_pergunta_ativa_e_limpa_destaque_para_pagina_explici
     assert!(fixacao.pdf.mostrar_destaque);
     assert_eq!(fixacao.pdf.pagina_destaque_pdf, Some(20));
 
-    assert!(app.abrir_fixacao("livro-teste", Some(1), Some(30)));
+    assert!(app.abrir_fixacao("livro-teste", Some(1), Some(24)));
     let fixacao = app.fixacao.as_ref().unwrap();
-    assert_eq!(fixacao.pdf.pagina_atual, 30);
+    assert_eq!(fixacao.pdf.pagina_atual, 24);
     assert!(
         !fixacao.pdf.mostrar_destaque,
         "página explícita diferente deveria limpar o destaque herdado"
@@ -2248,4 +2248,482 @@ fn ctrl_k_na_fixacao_guarda_o_rascunho() {
     assert_eq!(app.tela_atual, TelaAtual::Biblioteca);
     assert!(app.abrir_fixacao("alfa", Some(1), None));
     assert_eq!(app.fixacao.as_ref().unwrap().perguntas[0].resposta, "Meu rascunho");
+}
+
+fn mapa_paginas_md() -> &'static str {
+    r#"# Mapa do livro — Livro Páginas
+
+A página do PDF é a página impressa + 14.
+
+## 1. Tese central
+
+Ler apenas as páginas disponíveis do capítulo.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 1 | Base | 1–10 | 🔴 | 01-base.md |
+| 2 | Meio | 11–20 | 🟡 | 02-meio.md |
+| 3 | Fim | 21–30 | ⚪ | — |
+
+## 5. Índice de conceitos
+
+| Conceito | Cap. | Páginas |
+|---|---|---|
+| Conceito Base | 1 | 6 |
+| Conceito Citado Fora | 1 | 40 |
+| Conceito Meio | 2 | 15 |
+| Conceito Pendente | 3 | 25 |
+"#
+}
+
+fn relatorio_paginas_base_md() -> String {
+    let mut md = String::from(
+        r#"# Capítulo 1 — Base
+
+> 🔴 **Essencial** · páginas 1–10 (PDF 15–24) · leitura do original: ~20 min
+
+## Ideia central
+
+A ideia central aparece na página citada (p. 6) e há uma citação longe da faixa (p. 40).
+
+"#,
+    );
+    for indice in 0..30 {
+        md.push_str(&format!(
+            "Parágrafo {indice} do relatório longo com referência (p. 6).\n\n"
+        ));
+    }
+    md.push_str(
+        r#"## Perguntas de fixação
+
+1. O que é a ideia central? (p. 6)
+   - resposta: ponto central do capítulo
+"#,
+    );
+    md
+}
+
+fn relatorio_paginas_meio_md() -> String {
+    let mut md = String::from(
+        r#"# Capítulo 2 — Meio
+
+> 🟡 **Só relatório** · páginas 11–20 (PDF 25–34)
+
+## Ideia central
+
+Texto do capítulo dois (p. 15).
+
+"#,
+    );
+    for indice in 0..30 {
+        md.push_str(&format!(
+            "Parágrafo {indice} do capítulo dois com referência (p. 15).\n\n"
+        ));
+    }
+    md
+}
+
+fn criar_raiz_com_paginas() -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros/livro-paginas.pdf"), 120);
+    escrever(
+        &raiz.join("relatorios/livro-paginas/objetivo.md"),
+        &objetivo_md(
+            "Livro Páginas",
+            "livros/livro-paginas.pdf",
+            "Testar páginas disponíveis",
+        ),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-paginas/00-mapa.md"),
+        mapa_paginas_md(),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-paginas/01-base.md"),
+        &relatorio_paginas_base_md(),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-paginas/02-meio.md"),
+        &relatorio_paginas_meio_md(),
+    );
+    dir
+}
+
+fn rolar_roda_app(
+    app: &mut AppLeitor,
+    ctx: &egui::Context,
+    pos: Pos2,
+    delta: egui::Vec2,
+    tempo: &mut f64,
+) {
+    let screen = tela_input();
+    *tempo += 0.016;
+    let _ = executar_app_em_tempo(
+        app,
+        ctx,
+        screen,
+        *tempo,
+        vec![Event::PointerMoved(pos)],
+    );
+    *tempo += 0.016;
+    let _ = executar_app_em_tempo(
+        app,
+        ctx,
+        screen,
+        *tempo,
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            modifiers: Modifiers::default(),
+        }],
+    );
+    for _ in 0..10 {
+        *tempo += 0.016;
+        let _ = executar_app_em_tempo(app, ctx, screen, *tempo, Vec::new());
+    }
+}
+
+#[test]
+fn estudio_navega_pela_lista_usa_contador_impresso_e_filtra_busca_pdf() {
+    let dir = criar_raiz_com_paginas();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_estudio("livro-paginas", Some(1), Some(24)));
+    aquecer_app(&mut app, &ctx);
+
+    let estudio = app.estudio.as_ref().unwrap();
+    assert_eq!(estudio.pagina_atual, 24);
+    assert_eq!(estudio.rodape_sincronia, "Página 10");
+    let textos = executar_app(&mut app, &ctx, Vec::new());
+    assert!(textos.contains("10 / 10"), "contador deveria usar número impresso: {textos}");
+
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.proxima.center());
+    assert_eq!(
+        app.estudio.as_ref().unwrap().pagina_atual,
+        54,
+        "próxima depois da faixa deveria ir para a página citada no relatório"
+    );
+    assert_eq!(app.estudio.as_ref().unwrap().rodape_sincronia, "Página 40");
+
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.proxima.center());
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 54);
+    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowLeft, Modifiers::default())]);
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 24);
+
+    // Campo de página recebe número impresso e normaliza pedido fora da lista.
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
+    executar_app(&mut app, &ctx, vec![Event::Text("5".to_string())]);
+    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 19);
+
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
+    executar_app(&mut app, &ctx, vec![Event::Text("30".to_string())]);
+    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    assert_eq!(
+        app.estudio.as_ref().unwrap().pagina_atual,
+        15,
+        "página fora da lista deveria cair no início do capítulo"
+    );
+
+    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowRight, Modifiers::default())]);
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 16);
+    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowLeft, Modifiers::default())]);
+    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowLeft, Modifiers::default())]);
+    assert_eq!(
+        app.estudio.as_ref().unwrap().pagina_atual,
+        15,
+        "seta anterior no início da lista não deveria sair da lista"
+    );
+
+    // Busca no PDF só entrega páginas disponíveis.
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.botao_busca_pdf.center());
+    executar_app(&mut app, &ctx, vec![Event::Text("Pagina 55".to_string())]);
+    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    let estudio = app.estudio.as_ref().unwrap();
+    assert!(
+        estudio.resultados_busca.is_empty(),
+        "resultado fora da lista não deveria aparecer"
+    );
+    assert_eq!(estudio.pagina_atual, 15);
+    executar_app(&mut app, &ctx, vec![tecla(Key::Escape, Modifiers::default())]);
+
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.botao_busca_pdf.center());
+    executar_app(&mut app, &ctx, vec![Event::Text("Pagina 20".to_string())]);
+    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    let estudio = app.estudio.as_ref().unwrap();
+    assert_eq!(estudio.resultados_busca.len(), 1);
+    assert_eq!(estudio.resultados_busca[0].pagina_1based, 20);
+    assert_eq!(estudio.pagina_atual, 20);
+}
+
+#[test]
+fn fixacao_abre_na_pergunta_ativa_setas_respeitam_foco_e_capitulo_pendente_nao_abre() {
+    let dir = criar_raiz_com_paginas();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_fixacao("livro-paginas", Some(1), None));
+    aquecer_app(&mut app, &ctx);
+    let fixacao = app.fixacao.as_ref().unwrap();
+    assert_eq!(fixacao.pdf.pagina_atual, 20);
+    assert!(fixacao.pdf.mostrar_destaque);
+
+    let geo = fixacao.geometria();
+    clicar_app(&mut app, &ctx, geo.botao_proxima_pagina.center());
+    assert_eq!(app.fixacao.as_ref().unwrap().pdf.pagina_atual, 21);
+    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowRight, Modifiers::default())]);
+    assert_eq!(app.fixacao.as_ref().unwrap().pdf.pagina_atual, 22);
+
+    let geo = app.fixacao.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
+    executar_app(&mut app, &ctx, vec![Event::Text("5".to_string())]);
+    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    assert_eq!(app.fixacao.as_ref().unwrap().pdf.pagina_atual, 19);
+    let textos = executar_app(&mut app, &ctx, Vec::new());
+    assert!(textos.contains("5 / 10"), "contador da Fixação deveria usar número impresso: {textos}");
+
+    let geo = app.fixacao.as_ref().unwrap().geometria();
+    clicar_app(
+        &mut app,
+        &ctx,
+        geo.perguntas[0].textarea.expect("textarea").center(),
+    );
+    executar_app(&mut app, &ctx, vec![Event::Text("resposta".to_string())]);
+    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowRight, Modifiers::default())]);
+    assert_eq!(
+        app.fixacao.as_ref().unwrap().pdf.pagina_atual,
+        19,
+        "seta com textarea focado não deveria trocar página"
+    );
+
+    assert!(!app.abrir_fixacao("livro-paginas", Some(3), None));
+    assert_eq!(app.tela_atual, TelaAtual::Fixacao);
+    assert_eq!(
+        app.fixacao.as_ref().unwrap().capitulo_selecionado,
+        Some(1)
+    );
+
+    assert!(app.abrir_fixacao("livro-paginas", Some(2), None));
+    let fixacao = app.fixacao.as_ref().unwrap();
+    assert_eq!(
+        fixacao.pdf.pagina_atual, 25,
+        "sem pergunta ativa com citação, Fixação abre no início do capítulo"
+    );
+}
+
+#[test]
+fn capitulo_pendente_nao_clica_e_mapa_so_linka_pagina_disponivel() {
+    let dir = criar_raiz_com_paginas();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_mapa("livro-paginas"));
+    aquecer_app(&mut app, &ctx);
+
+    let geo = app.mapa.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.linhas[2].center());
+    assert_eq!(app.tela_atual, TelaAtual::Mapa);
+    assert_eq!(app.mapa.as_ref().unwrap().capitulo_selecionado, None);
+    assert!(app.mapa.as_ref().unwrap().ultima_acao.is_none());
+
+    assert!(!app.abrir_estudio("livro-paginas", Some(3), None));
+    assert_eq!(app.tela_atual, TelaAtual::Mapa);
+    assert!(!app.abrir_fixacao("livro-paginas", Some(3), None));
+    assert_eq!(app.tela_atual, TelaAtual::Mapa);
+
+    // Conceito cuja página PDF 54 só existe como citação do capítulo 1.
+    let indice_fora = app
+        .mapa
+        .as_ref()
+        .unwrap()
+        .conceitos_visiveis()
+        .iter()
+        .position(|conceito| conceito.conceito == "Conceito Citado Fora")
+        .unwrap();
+    let geo = app.mapa.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.conceitos[indice_fora].center());
+    assert_eq!(app.tela_atual, TelaAtual::Estudio);
+    assert_eq!(app.numero_estudio, Some(1));
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 54);
+
+    // Conceito do capítulo pendente não clica.
+    assert!(app.abrir_mapa("livro-paginas"));
+    aquecer_app(&mut app, &ctx);
+    let indice_pendente = app
+        .mapa
+        .as_ref()
+        .unwrap()
+        .conceitos_visiveis()
+        .iter()
+        .position(|conceito| conceito.conceito == "Conceito Pendente")
+        .unwrap();
+    let geo = app.mapa.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.conceitos[indice_pendente].center());
+    assert_eq!(app.tela_atual, TelaAtual::Mapa);
+    assert!(app.mapa.as_ref().unwrap().ultima_acao.is_none());
+
+    // Capítulo pendente fica apagado e não clica na lateral do Estúdio e da Fixação.
+    assert!(app.abrir_estudio("livro-paginas", Some(1), None));
+    aquecer_app(&mut app, &ctx);
+    let textos = executar_app(&mut app, &ctx, Vec::new());
+    assert!(textos.contains("Pendente"), "lateral deveria indicar capítulo pendente: {textos}");
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.capitulos[2].center());
+    assert_eq!(app.numero_estudio, Some(1));
+    assert_eq!(app.tela_atual, TelaAtual::Estudio);
+
+    assert!(app.abrir_fixacao("livro-paginas", Some(1), None));
+    aquecer_app(&mut app, &ctx);
+    let geo = app.fixacao.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.capitulos[2].center());
+    assert_eq!(app.fixacao.as_ref().unwrap().capitulo_selecionado, Some(1));
+    assert_eq!(app.tela_atual, TelaAtual::Fixacao);
+}
+
+#[test]
+fn ultima_leitura_fora_da_lista_cai_no_inicio_do_capitulo() {
+    let dir = criar_raiz_com_paginas();
+    let raiz = dir.path();
+    let mut salvo = estado::carregar_estado(raiz);
+    salvo.ultima_leitura = Some(estado::UltimaLeitura {
+        livro_slug: "livro-paginas".to_string(),
+        capitulo_id: "01".to_string(),
+        capitulo_titulo: "Capítulo 1 — Base".to_string(),
+        pagina_pdf: 100,
+    });
+    estado::salvar_estado(raiz, &salvo).expect("gravar última leitura");
+
+    let mut app = AppLeitor::nova(raiz);
+    assert!(app.abrir_estudio("livro-paginas", None, None));
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 15);
+    assert!(app.abrir_estudio("livro-paginas", Some(1), Some(100)));
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 15);
+}
+
+#[test]
+fn livro_com_mapa_sem_relatorios_abre_mapa_em_retomar_e_abrir_leitor() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let raiz = dir.path();
+    criar_pdf(&raiz.join("livros/livro-paginas.pdf"), 120);
+    escrever(
+        &raiz.join("relatorios/livro-paginas/objetivo.md"),
+        &objetivo_md(
+            "Livro Páginas",
+            "livros/livro-paginas.pdf",
+            "Sem relatórios",
+        ),
+    );
+    escrever(
+        &raiz.join("relatorios/livro-paginas/00-mapa.md"),
+        mapa_paginas_md(),
+    );
+    let mut salvo = estado::carregar_estado(raiz);
+    salvo.ultima_leitura = Some(estado::UltimaLeitura {
+        livro_slug: "livro-paginas".to_string(),
+        capitulo_id: "01".to_string(),
+        capitulo_titulo: "Capítulo 1 — Base".to_string(),
+        pagina_pdf: 20,
+    });
+    estado::salvar_estado(raiz, &salvo).expect("gravar última leitura");
+
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(raiz);
+    aquecer_app(&mut app, &ctx);
+    let retomar = app
+        .biblioteca
+        .geometria()
+        .retomar
+        .expect("faixa Retomar visível");
+    clicar_app(
+        &mut app,
+        &ctx,
+        Pos2::new(retomar.right() - 80.0, retomar.center().y),
+    );
+    assert_eq!(app.tela_atual, TelaAtual::Mapa);
+    assert_eq!(app.mapa.as_ref().unwrap().slug, "livro-paginas");
+    assert!(app.estudio.is_none());
+
+    app.abrir_biblioteca();
+    clicar_acao_card(&mut app, &ctx, 0, false);
+    assert_eq!(app.tela_atual, TelaAtual::Mapa);
+    assert!(app.estudio.is_none());
+}
+
+#[test]
+fn trocar_pagina_e_capitulo_volta_rolagem_ao_topo() {
+    let dir = criar_raiz_com_paginas();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut app = AppLeitor::nova(dir.path());
+    assert!(app.abrir_estudio("livro-paginas", Some(1), Some(15)));
+    aquecer_app(&mut app, &ctx);
+
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    let relatorio_rect = geo.relatorio.expect("relatório visível");
+    let topo_chip_inicial = geo.chips[0].top();
+    let mut tempo = 0.5;
+    rolar_roda_app(
+        &mut app,
+        &ctx,
+        Pos2::new(relatorio_rect.center().x, relatorio_rect.center().y),
+        egui::vec2(0.0, -1800.0),
+        &mut tempo,
+    );
+    let topo_chip_rolado = app.estudio.as_ref().unwrap().geometria().chips[0].top();
+    assert!(
+        topo_chip_rolado < topo_chip_inicial - 50.0,
+        "relatório deveria rolar ({topo_chip_inicial} -> {topo_chip_rolado})"
+    );
+
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.capitulos[1].center());
+    assert_eq!(app.numero_estudio, Some(2));
+    aquecer_app(&mut app, &ctx);
+    let geo_nova = app.estudio.as_ref().unwrap().geometria();
+    let relatorio_novo = geo_nova.relatorio.expect("relatório do capítulo 2");
+    assert!(
+        geo_nova.chips[0].top() >= relatorio_novo.top(),
+        "trocar de capítulo deveria voltar o relatório ao topo"
+    );
+
+    // Rolagem do PDF volta ao topo ao trocar de página.
+    assert!(app.abrir_estudio("livro-paginas", Some(1), Some(15)));
+    app.estudio.as_mut().unwrap().zoom_pct = 200;
+    aquecer_app(&mut app, &ctx);
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    let leitor = geo.leitor;
+    let folha_topo_inicial = geo.folha.expect("folha visível").top();
+    let mut tempo = 0.5;
+    rolar_roda_app(
+        &mut app,
+        &ctx,
+        Pos2::new(leitor.center().x, leitor.center().y),
+        egui::vec2(0.0, -1200.0),
+        &mut tempo,
+    );
+    let folha_rolada = app.estudio.as_ref().unwrap().geometria().folha.unwrap().top();
+    assert!(
+        folha_rolada < folha_topo_inicial - 30.0,
+        "PDF ampliado deveria rolar ({folha_topo_inicial} -> {folha_rolada})"
+    );
+    let geo = app.estudio.as_ref().unwrap().geometria();
+    clicar_app(&mut app, &ctx, geo.proxima.center());
+    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 16);
+    aquecer_app(&mut app, &ctx);
+    let folha_nova = app.estudio.as_ref().unwrap().geometria().folha.unwrap().top();
+    assert!(
+        (folha_nova - folha_topo_inicial).abs() < 2.0,
+        "trocar de página deveria voltar a rolagem do PDF ao topo ({folha_topo_inicial} -> {folha_nova})"
+    );
 }

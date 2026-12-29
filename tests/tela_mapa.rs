@@ -349,16 +349,10 @@ fn tabela_de_capitulos_prioridades_paginas_estado_e_clique() {
     assert_eq!(unido.matches("Pendente").count(), 4);
 
     let geo = tela.geometria();
+    let selecionado_antes = tela.capitulo_selecionado;
     clicar(&mut tela, &ctx, geo.linhas[4].center());
-    assert_eq!(
-        tela.ultima_acao,
-        Some(AcaoMapa::AbrirCapitulo {
-            numero: 5,
-            pagina_pdf: Some(79),
-            relatorio_pronto: false,
-        })
-    );
-    assert_eq!(tela.capitulo_selecionado, Some(5));
+    assert_eq!(tela.ultima_acao, None);
+    assert_eq!(tela.capitulo_selecionado, selecionado_antes);
 
     clicar(&mut tela, &ctx, geo.linhas[0].center());
     assert_eq!(
@@ -547,14 +541,7 @@ fn rolagem_navega_tabela_com_muitos_capitulos_e_indice_com_muitos_conceitos() {
     assert!(rolada.linhas[17].bottom() <= rolada.tabela_viewport.bottom() + 0.5);
     let centro_ultimo_capitulo = rolada.linhas[17].center();
     clicar(&mut tela, &ctx, centro_ultimo_capitulo);
-    assert_eq!(
-        tela.ultima_acao,
-        Some(AcaoMapa::AbrirCapitulo {
-            numero: 18,
-            pagina_pdf: Some(171 + 24),
-            relatorio_pronto: false,
-        })
-    );
+    assert_eq!(tela.ultima_acao, None);
 
     // Roda de volta para cima: volta ao topo e não passa do limite.
     rolar_roda(&mut tela, &ctx, inicial.tabela_viewport.center(), 2000.0);
@@ -608,14 +595,7 @@ fn de_resumo_considera_relatorios_realmente_existentes_no_livro() {
 
     let geo = tela.geometria();
     clicar(&mut tela, &ctx, geo.linhas[0].center());
-    assert_eq!(
-        tela.ultima_acao,
-        Some(AcaoMapa::AbrirCapitulo {
-            numero: 1,
-            pagina_pdf: Some(25),
-            relatorio_pronto: false,
-        })
-    );
+    assert_eq!(tela.ultima_acao, None);
     clicar(&mut tela, &ctx, geo.linhas[1].center());
     assert_eq!(
         tela.ultima_acao,
@@ -686,23 +666,9 @@ Tese curta.
 
     let geo = tela.geometria();
     clicar(&mut tela, &ctx, geo.linhas[1].center());
-    assert_eq!(
-        tela.ultima_acao,
-        Some(AcaoMapa::AbrirCapitulo {
-            numero: 2,
-            pagina_pdf: Some(54),
-            relatorio_pronto: false,
-        })
-    );
+    assert_eq!(tela.ultima_acao, None);
     clicar(&mut tela, &ctx, geo.linhas[0].center());
-    assert_eq!(
-        tela.ultima_acao,
-        Some(AcaoMapa::AbrirCapitulo {
-            numero: 1,
-            pagina_pdf: Some(25),
-            relatorio_pronto: false,
-        })
-    );
+    assert_eq!(tela.ultima_acao, None);
 }
 
 #[test]
