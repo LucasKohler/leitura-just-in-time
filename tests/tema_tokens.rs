@@ -13,11 +13,7 @@ fn rgb(cor: Color32) -> (u8, u8, u8) {
     (r, g, b)
 }
 
-fn intervalo_x_cor(
-    imagem: &image::RgbaImage,
-    y: u32,
-    cor: (u8, u8, u8),
-) -> Option<(u32, u32)> {
+fn intervalo_x_cor(imagem: &image::RgbaImage, y: u32, cor: (u8, u8, u8)) -> Option<(u32, u32)> {
     let mut minimo = None;
     let mut maximo = None;
     for x in 0..imagem.width() {
@@ -132,30 +128,19 @@ fn aplicar_tema_no_primeiro_passe_nao_quebra_e_usa_newsreader_depois() {
         let fonte = tema::fonte_editorial_para(ctx, 28.0);
         familia_primeiro = Some(fonte.family.clone());
         ctx.fonts(|fontes| {
-            let galeria = fontes.layout_no_wrap(
-                "Editorial".to_owned(),
-                fonte,
-                Color32::BLACK,
-            );
+            let galeria = fontes.layout_no_wrap("Editorial".to_owned(), fonte, Color32::BLACK);
             assert!(galeria.size().x > 0.0);
         });
     });
     assert_eq!(pronta_primeiro, Some(false));
-    assert_eq!(
-        familia_primeiro,
-        Some(egui::FontFamily::Proportional)
-    );
+    assert_eq!(familia_primeiro, Some(egui::FontFamily::Proportional));
 
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
         pronta_segundo = Some(tema::familia_editorial_pronta(ctx));
         let fonte = tema::fonte_editorial_para(ctx, 28.0);
         familia_segundo = Some(fonte.family.clone());
         ctx.fonts(|fontes| {
-            let galeria = fontes.layout_no_wrap(
-                "Editorial".to_owned(),
-                fonte,
-                Color32::BLACK,
-            );
+            let galeria = fontes.layout_no_wrap("Editorial".to_owned(), fonte, Color32::BLACK);
             assert!(galeria.size().x > 0.0);
         });
     });
@@ -217,16 +202,10 @@ fn fixtures_tem_os_quatro_livros_da_biblioteca() {
 fn fixtures_dos_cinco_prototipos_estao_preenchidos() {
     let mapa = &fixtures::MAPA_LIVRO;
     assert_eq!(mapa.offset_pdf, 14);
-    assert_eq!(
-        mapa.offset_texto,
-        "Offset do PDF: página impressa + 14"
-    );
+    assert_eq!(mapa.offset_texto, "Offset do PDF: página impressa + 14");
     assert_eq!(mapa.capitulos.len(), 8);
     assert_eq!(mapa.capitulos[3].numero, 4);
-    assert_eq!(
-        mapa.capitulos[3].titulo,
-        "Características Arquiteturais"
-    );
+    assert_eq!(mapa.capitulos[3].titulo, "Características Arquiteturais");
     assert!(mapa.capitulos[3].selecionado);
     assert_eq!(mapa.conceitos.len(), 7);
     let paginas_conceitos: Vec<&str> = mapa
@@ -334,17 +313,10 @@ fn chip_citacao_distingue_ativo_e_inativo() {
     for y in faixa_y.clone() {
         for x in faixa_x.clone() {
             let [r, g, b, _] = imagem.get_pixel(x, y).0;
-            if x <= ativo.right() as u32
-                && b > 80
-                && r > 190
-                && g > 100
-            {
+            if x <= ativo.right() as u32 && b > 80 && r > 190 && g > 100 {
                 texto_branco_visivel = true;
             }
-            if x >= inativo.left() as u32
-                && g < 200
-                && r < 240
-            {
+            if x >= inativo.left() as u32 && g < 200 && r < 240 {
                 texto_terracota_visivel = true;
             }
         }
@@ -408,9 +380,8 @@ fn chrome_aplica_largura_de_busca_e_nao_sobrepoe_controles() {
     let imagem_estreita = image::open(&caminho_estreito)
         .expect("PNG do chrome estreito deveria abrir")
         .to_rgba8();
-    let (min_estreito, max_estreito) =
-        intervalo_x_cor(&imagem_estreita, 20, (0xEC, 0xE8, 0xDF))
-            .expect("campo de busca clampado deveria aparecer");
+    let (min_estreito, max_estreito) = intervalo_x_cor(&imagem_estreita, 20, (0xEC, 0xE8, 0xDF))
+        .expect("campo de busca clampado deveria aparecer");
     let largura_estreita = max_estreito - min_estreito + 1;
     assert!(
         min_estreito >= 118,
@@ -459,17 +430,18 @@ fn captura_base_visual_1440x900_com_cores_do_tema() {
 
     captura::capturar_1440x900(&caminho, |ctx| {
         let chave_pronta = egui::Id::new("base_visual_pronta");
-        let pronta = ctx.data_mut(|dados| {
-            dados.get_temp::<bool>(chave_pronta).unwrap_or(false)
-        });
+        let pronta = ctx.data_mut(|dados| dados.get_temp::<bool>(chave_pronta).unwrap_or(false));
         tema::aplicar_tema(ctx);
         if !pronta {
             ctx.data_mut(|dados| dados.insert_temp(chave_pronta, true));
             return;
         }
         let tela = ctx.screen_rect();
-        ctx.layer_painter(egui::LayerId::background())
-            .rect_filled(tela, 0.0, tema::FUNDO_PRINCIPAL);
+        ctx.layer_painter(egui::LayerId::background()).rect_filled(
+            tela,
+            0.0,
+            tema::FUNDO_PRINCIPAL,
+        );
 
         chrome::desenhar_barra_superior(
             ctx,
@@ -489,10 +461,8 @@ fn captura_base_visual_1440x900_com_cores_do_tema() {
                     .color(tema::TEXTO_PRIMARIO),
             );
             ui.add_space(16.0);
-            let (rect, _) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), 32.0),
-                egui::Sense::hover(),
-            );
+            let (rect, _) = ui
+                .allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
             ui.painter()
                 .rect_filled(rect, 6.0, tema::ACENTO_FUNDO_SUAVE);
             ui.painter().text(

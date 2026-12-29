@@ -2,10 +2,9 @@ use egui::{Color32, Rect, Sense, Stroke, StrokeKind};
 
 use crate::modelos::Prioridade;
 use crate::ui::tema::{
-    ACENTO_FUNDO_SUAVE, ACENTO_HOVER, ACENTO_PRIMARIO, ACENTO_TEXTO_ATIVO,
-    ALTURA_BOTAO_PRIMARIO, DIAMETRO_PONTO_PRIORIDADE, DIVISORIA, FUNDO_FOLHA,
-    FUNDO_PRINCIPAL, FUNDO_VIEWPORT_PDF, PRIORIDADE_ORIGINAL, PRIORIDADE_REFERENCIA,
-    PRIORIDADE_RELATORIO, RAIO_BOTAO, TEXTO_PRIMARIO,
+    ACENTO_FUNDO_SUAVE, ACENTO_HOVER, ACENTO_PRIMARIO, ACENTO_TEXTO_ATIVO, ALTURA_BOTAO_PRIMARIO,
+    DIAMETRO_PONTO_PRIORIDADE, DIVISORIA, FUNDO_FOLHA, FUNDO_PRINCIPAL, FUNDO_VIEWPORT_PDF,
+    PRIORIDADE_ORIGINAL, PRIORIDADE_REFERENCIA, PRIORIDADE_RELATORIO, RAIO_BOTAO, TEXTO_PRIMARIO,
 };
 
 pub fn cor_prioridade(prioridade: &Prioridade) -> Color32 {
@@ -32,10 +31,7 @@ pub fn botao_primario(ui: &mut egui::Ui, rotulo: &str) -> egui::Response {
     let galeria = ui
         .painter()
         .layout_no_wrap(rotulo.to_owned(), fonte, FUNDO_FOLHA);
-    let tamanho = egui::vec2(
-        galeria.size().x + 32.0,
-        ALTURA_BOTAO_PRIMARIO,
-    );
+    let tamanho = egui::vec2(galeria.size().x + 32.0, ALTURA_BOTAO_PRIMARIO);
     let (rect, response) = ui.allocate_exact_size(tamanho, Sense::click());
     let fundo = if response.hovered() {
         ACENTO_HOVER
@@ -55,10 +51,7 @@ pub fn botao_secundario(ui: &mut egui::Ui, rotulo: &str) -> egui::Response {
     let galeria = ui
         .painter()
         .layout_no_wrap(rotulo.to_owned(), fonte, TEXTO_PRIMARIO);
-    let tamanho = egui::vec2(
-        galeria.size().x + 32.0,
-        ALTURA_BOTAO_PRIMARIO,
-    );
+    let tamanho = egui::vec2(galeria.size().x + 32.0, ALTURA_BOTAO_PRIMARIO);
     let (rect, response) = ui.allocate_exact_size(tamanho, Sense::click());
     let fundo = if response.hovered() {
         FUNDO_VIEWPORT_PDF
@@ -98,9 +91,7 @@ pub fn chip_citacao(ui: &mut egui::Ui, rotulo: &str, ativo: bool) -> egui::Respo
         (ACENTO_FUNDO_SUAVE, ACENTO_TEXTO_ATIVO)
     };
     let fonte = crate::ui::tema::fonte_mono(12.0);
-    let galeria = ui
-        .painter()
-        .layout_no_wrap(rotulo.to_owned(), fonte, texto);
+    let galeria = ui.painter().layout_no_wrap(rotulo.to_owned(), fonte, texto);
     let tamanho = egui::vec2(galeria.size().x + 12.0, galeria.size().y + 4.0);
     let (rect, response) = ui.allocate_exact_size(tamanho, Sense::click());
     let painter = ui.painter();

@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use leitura_just_in_time::pdf::epub::LeitorEpub;
 use leitura_just_in_time::pdf::fallback::FallbackTextoMotor;
 use leitura_just_in_time::pdf::pdfium::candidatos_biblioteca_pdfium;
-use leitura_just_in_time::pdf::{
-    abrir_pdf_com_candidatos, clamp_escala, clamp_pagina, MotorPdf,
-};
+use leitura_just_in_time::pdf::{abrir_pdf_com_candidatos, clamp_escala, clamp_pagina, MotorPdf};
 use lopdf::{dictionary, Document, Object};
 use tempfile::TempDir;
 use zip::write::SimpleFileOptions;
@@ -55,7 +53,8 @@ fn criar_epub_com_arquivos(caminho: &Path, arquivos: &[(&str, &str)]) {
     let mut zip = zip::ZipWriter::new(arquivo);
     let opcoes = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     for (nome, conteudo) in arquivos {
-        zip.start_file(*nome, opcoes).expect("iniciar arquivo do epub");
+        zip.start_file(*nome, opcoes)
+            .expect("iniciar arquivo do epub");
         zip.write_all(conteudo.as_bytes())
             .expect("escrever arquivo do epub");
     }
@@ -145,10 +144,7 @@ fn candidatos_biblioteca_pdfium_ordem_deterministica() {
     );
 
     let so_repo = candidatos_biblioteca_pdfium(None, None, Some(raiz));
-    assert_eq!(
-        so_repo,
-        vec![raiz.join("assets").join("pdfium").join(lib)]
-    );
+    assert_eq!(so_repo, vec![raiz.join("assets").join("pdfium").join(lib)]);
 
     let vazio = candidatos_biblioteca_pdfium(Some(""), None, None);
     assert!(vazio.is_empty());
@@ -163,16 +159,15 @@ fn abrir_pdf_sem_pdfium_cai_em_fallback_e_renderiza() {
     let caminho = dir.path().join("minimo.pdf");
     criar_pdf_minimo(&caminho, 3);
 
-    let motor = abrir_pdf_com_candidatos(&caminho, None, &[])
-        .expect("abrir pdf mínimo sem pdfium");
+    let motor = abrir_pdf_com_candidatos(&caminho, None, &[]).expect("abrir pdf mínimo sem pdfium");
     assert!(motor.modo_fallback());
     assert_eq!(motor.total_paginas(), 3);
 
     let pagina = motor
         .renderizar_pagina(2, 1.0, None)
         .expect("renderizar página");
-    assert_eq!(pagina.largura > 0, true);
-    assert_eq!(pagina.altura > 0, true);
+    assert!(pagina.largura > 0);
+    assert!(pagina.altura > 0);
     assert_eq!(pagina.rgba.len(), pagina.largura * pagina.altura * 4);
     assert!(pagina.modo_fallback);
     assert!(pagina.destaques.is_empty());
@@ -215,16 +210,26 @@ fn clamping_de_pagina_e_escala() {
 
     let motor = FallbackTextoMotor::abrir(&pdf, Some(&txt)).unwrap();
     let primeira = motor.renderizar_pagina(0, 1.0, None).unwrap();
-    assert!(primeira.texto_pagina.as_deref().unwrap().contains("Primeira"));
+    assert!(primeira
+        .texto_pagina
+        .as_deref()
+        .unwrap()
+        .contains("Primeira"));
     let ultima = motor.renderizar_pagina(3 + 10, 1.0, None).unwrap();
     assert!(ultima.texto_pagina.as_deref().unwrap().contains("Terceira"));
 
     let escala_min = motor.renderizar_pagina(1, 0.01, None).unwrap();
     let escala_05 = motor.renderizar_pagina(1, 0.5, None).unwrap();
-    assert_eq!((escala_min.largura, escala_min.altura), (escala_05.largura, escala_05.altura));
+    assert_eq!(
+        (escala_min.largura, escala_min.altura),
+        (escala_05.largura, escala_05.altura)
+    );
     let escala_max = motor.renderizar_pagina(1, 99.0, None).unwrap();
     let escala_60 = motor.renderizar_pagina(1, 6.0, None).unwrap();
-    assert_eq!((escala_max.largura, escala_max.altura), (escala_60.largura, escala_60.altura));
+    assert_eq!(
+        (escala_max.largura, escala_max.altura),
+        (escala_60.largura, escala_60.altura)
+    );
 }
 
 #[test]
@@ -253,15 +258,25 @@ fn fallback_txt_extrai_busca_e_destaca_so_quando_encontra() {
 
     assert!(p1.destaques.is_empty(), "sem termo, sem destaque");
     assert!(
-        motor.renderizar_pagina(1, 1.0, Some("inexistente")).unwrap().destaques.is_empty(),
+        motor
+            .renderizar_pagina(1, 1.0, Some("inexistente"))
+            .unwrap()
+            .destaques
+            .is_empty(),
         "termo ausente na página não pode fabricar destaque"
     );
     assert!(
-        motor.renderizar_pagina(1, 1.0, Some("Outro trecho")).unwrap().destaques.is_empty(),
+        motor
+            .renderizar_pagina(1, 1.0, Some("Outro trecho"))
+            .unwrap()
+            .destaques
+            .is_empty(),
         "termo de outra página não pode destacar nesta"
     );
 
-    let destacada = motor.renderizar_pagina(1, 1.0, Some("arquitetura")).unwrap();
+    let destacada = motor
+        .renderizar_pagina(1, 1.0, Some("arquitetura"))
+        .unwrap();
     assert!(!destacada.destaques.is_empty());
     for ret in &destacada.destaques {
         assert!((0.0..=1.0).contains(&ret.x));
@@ -294,7 +309,9 @@ fn leitor_epub_extrai_capitulos_navega_e_busca() {
     let cap1 = leitor.capitulo(1).expect("capítulo 1");
     assert_eq!(cap1.indice, 1);
     assert_eq!(cap1.titulo, "Capítulo Um");
-    assert!(cap1.texto.contains("A arquitetura de software exige trade-offs."));
+    assert!(cap1
+        .texto
+        .contains("A arquitetura de software exige trade-offs."));
     assert!(!cap1.texto.contains('<'));
     assert!(!cap1.texto.contains("strong"));
     assert!(!cap1.texto.contains("ignorado"));
@@ -382,9 +399,21 @@ fn leitor_epub_href_percent_encoded_e_fallback_literal() {
 
     let leitor = LeitorEpub::abrir(&caminho).expect("abrir epub com href percent-encoded");
     assert_eq!(leitor.total_capitulos(), 3);
-    assert!(leitor.capitulo(1).unwrap().texto.contains("Conteúdo com espaço."));
-    assert!(leitor.capitulo(2).unwrap().texto.contains("Conteúdo com acento."));
-    assert!(leitor.capitulo(3).unwrap().texto.contains("Conteúdo literal."));
+    assert!(leitor
+        .capitulo(1)
+        .unwrap()
+        .texto
+        .contains("Conteúdo com espaço."));
+    assert!(leitor
+        .capitulo(2)
+        .unwrap()
+        .texto
+        .contains("Conteúdo com acento."));
+    assert!(leitor
+        .capitulo(3)
+        .unwrap()
+        .texto
+        .contains("Conteúdo literal."));
 }
 
 #[test]
@@ -464,6 +493,10 @@ fn busca_com_muitas_ocorrencias_e_sigma_final() {
     assert!(ocorrencias.iter().all(|o| !o.trecho.is_empty()));
 
     let gregas = motor.buscar_texto("ΟΣ");
-    assert_eq!(gregas.len(), 1, "sigma final deve casar com a mesma conversão");
+    assert_eq!(
+        gregas.len(),
+        1,
+        "sigma final deve casar com a mesma conversão"
+    );
     assert!(gregas[0].trecho.contains("ΟΣ"));
 }

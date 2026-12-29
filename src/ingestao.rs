@@ -116,8 +116,12 @@ fn garantir_dir(caminho: &Path, criados: &mut Vec<PathBuf>) -> Result<(), String
             garantir_dir(pai, criados)?;
         }
     }
-    fs::create_dir(caminho)
-        .map_err(|erro| format!("não foi possível criar a pasta {}: {erro}", caminho.display()))?;
+    fs::create_dir(caminho).map_err(|erro| {
+        format!(
+            "não foi possível criar a pasta {}: {erro}",
+            caminho.display()
+        )
+    })?;
     criados.push(caminho.to_path_buf());
     Ok(())
 }
@@ -132,11 +136,7 @@ fn mesmo_arquivo(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn copiar_arquivo(
-    origem: &Path,
-    destino: &Path,
-    criados: &mut Vec<PathBuf>,
-) -> Result<(), String> {
+fn copiar_arquivo(origem: &Path, destino: &Path, criados: &mut Vec<PathBuf>) -> Result<(), String> {
     let mut entrada = File::open(origem)
         .map_err(|erro| format!("não foi possível abrir o livro original: {erro}"))?;
     let mut saida = fs::OpenOptions::new()
@@ -150,11 +150,7 @@ fn copiar_arquivo(
     Ok(())
 }
 
-fn escrever_novo(
-    caminho: &Path,
-    bytes: &[u8],
-    criados: &mut Vec<PathBuf>,
-) -> Result<(), String> {
+fn escrever_novo(caminho: &Path, bytes: &[u8], criados: &mut Vec<PathBuf>) -> Result<(), String> {
     criados.push(caminho.to_path_buf());
     let mut arquivo = File::create(caminho)
         .map_err(|erro| format!("não foi possível criar {}: {erro}", caminho.display()))?;
@@ -164,16 +160,30 @@ fn escrever_novo(
     Ok(())
 }
 
+fn liberar_escrita(caminho: &Path) {
+    let Ok(metadados) = fs::metadata(caminho) else {
+        return;
+    };
+    let mut permissoes = metadados.permissions();
+    if !permissoes.readonly() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissoes.set_mode(permissoes.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    {
+        permissoes.set_readonly(false);
+    }
+    let _ = fs::set_permissions(caminho, permissoes);
+}
+
 fn limpar_criados(arquivos: &[PathBuf], dirs: &[PathBuf]) {
     for arquivo in arquivos.iter().rev() {
         if arquivo.is_file() {
-            if let Ok(metadados) = fs::metadata(arquivo) {
-                let mut permissoes = metadados.permissions();
-                if permissoes.readonly() {
-                    permissoes.set_readonly(false);
-                    let _ = fs::set_permissions(arquivo, permissoes);
-                }
-            }
+            liberar_escrita(arquivo);
             let _ = fs::remove_file(arquivo);
         }
     }
@@ -187,7 +197,9 @@ fn limpar_criados(arquivos: &[PathBuf], dirs: &[PathBuf]) {
 fn decodificar_texto_pdf(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
         let unidades: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|par| u16::from_be_bytes([par[0], par[1]]))
             .collect();
         String::from_utf16_lossy(&unidades)
@@ -196,10 +208,7 @@ fn decodificar_texto_pdf(bytes: &[u8]) -> String {
     }
 }
 
-fn como_dicionario<'a>(
-    doc: &'a Document,
-    objeto: &'a Object,
-) -> Option<&'a lopdf::Dictionary> {
+fn como_dicionario<'a>(doc: &'a Document, objeto: &'a Object) -> Option<&'a lopdf::Dictionary> {
     let resolvido = match objeto {
         Object::Reference(id) => doc.get_object(*id).ok()?,
         outro => outro,
@@ -434,9 +443,7 @@ fn extrair_dados_pdf(caminho: &Path) -> (Option<String>, Vec<CapituloRascunho>) 
     let total_paginas = paginas.len() as u32;
     let mut textos_paginas = Vec::with_capacity(paginas.len());
     for numero_pagina in paginas.keys() {
-        let texto = doc
-            .extract_text(&[*numero_pagina])
-            .unwrap_or_default();
+        let texto = doc.extract_text(&[*numero_pagina]).unwrap_or_default();
         textos_paginas.push(texto.trim().to_string());
     }
     let texto = if textos_paginas.iter().any(|pagina| !pagina.is_empty()) {
@@ -649,9 +656,7 @@ fn extrair_titulo_xhtml(xml: &str) -> Option<String> {
             Ok(Event::Start(evento)) => {
                 let local = String::from_utf8_lossy(nome_local(evento.name().as_ref()))
                     .to_ascii_lowercase();
-                if atual.is_none()
-                    && matches!(local.as_str(), "title" | "h1" | "h2" | "h3")
-                {
+                if atual.is_none() && matches!(local.as_str(), "title" | "h1" | "h2" | "h3") {
                     atual = Some((local, String::new()));
                 }
             }
@@ -674,10 +679,7 @@ fn extrair_titulo_xhtml(xml: &str) -> Option<String> {
                     .to_ascii_lowercase();
                 if let Some((tag, buffer)) = atual.take() {
                     if tag == local {
-                        let limpo = buffer
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" ");
+                        let limpo = buffer.split_whitespace().collect::<Vec<_>>().join(" ");
                         if !limpo.is_empty() {
                             match tag.as_str() {
                                 "title" if titulo_tag.is_none() => titulo_tag = Some(limpo),
@@ -702,10 +704,10 @@ fn extrair_titulo_xhtml(xml: &str) -> Option<String> {
 }
 
 fn extrair_capitulos_epub(caminho: &Path) -> Result<Vec<String>, String> {
-    let arquivo = File::open(caminho)
-        .map_err(|erro| format!("não foi possível abrir o EPUB: {erro}"))?;
-    let mut archive = ZipArchive::new(arquivo)
-        .map_err(|erro| format!("EPUB inválido ou corrompido: {erro}"))?;
+    let arquivo =
+        File::open(caminho).map_err(|erro| format!("não foi possível abrir o EPUB: {erro}"))?;
+    let mut archive =
+        ZipArchive::new(arquivo).map_err(|erro| format!("EPUB inválido ou corrompido: {erro}"))?;
 
     let container = ler_texto_zip(&mut archive, "META-INF/container.xml")?;
     let opf_path = extrair_rootfile(&container)
@@ -873,10 +875,7 @@ fn montar_mapa(
     md
 }
 
-pub fn ingerir_livro(
-    raiz: &Path,
-    pedido: &PedidoIngestao,
-) -> Result<ResultadoIngestao, String> {
+pub fn ingerir_livro(raiz: &Path, pedido: &PedidoIngestao) -> Result<ResultadoIngestao, String> {
     if pedido.objetivo_aprendizado.trim().is_empty() {
         return Err("o objetivo de aprendizado não pode estar vazio".to_string());
     }
@@ -900,9 +899,7 @@ pub fn ingerir_livro(
     {
         Some("pdf") => FormatoLivro::Pdf,
         Some("epub") => FormatoLivro::Epub,
-        _ => {
-            return Err("formato não suportado: envie um arquivo .pdf ou .epub".to_string())
-        }
+        _ => return Err("formato não suportado: envie um arquivo .pdf ou .epub".to_string()),
     };
     let extensao = match formato {
         FormatoLivro::Pdf => "pdf",
@@ -962,8 +959,8 @@ pub fn ingerir_livro(
     let livros_dir = raiz.join("livros");
     let caminho_livro = livros_dir.join(format!("{slug}.{extensao}"));
     if caminho_livro.exists() {
-        let pode_reutilizar = pedido.slug_existente.is_some()
-            && mesmo_arquivo(origem, &caminho_livro);
+        let pode_reutilizar =
+            pedido.slug_existente.is_some() && mesmo_arquivo(origem, &caminho_livro);
         if !pode_reutilizar {
             return Err(format!(
                 "já existe um arquivo em {}; envie outro slug ou reingira o mesmo arquivo",

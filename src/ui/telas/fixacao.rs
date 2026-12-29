@@ -381,10 +381,7 @@ fn extrair_pagina_label(label: &str) -> Option<u32> {
     digitos.parse::<u32>().ok()
 }
 
-fn rotulo_pagina_impressa(
-    citacao: &Option<CitacaoPagina>,
-    offset: Option<i32>,
-) -> Option<String> {
+fn rotulo_pagina_impressa(citacao: &Option<CitacaoPagina>, offset: Option<i32>) -> Option<String> {
     let citacao = citacao.as_ref()?;
     let texto = citacao.texto_original.trim();
     let impressa_derivada = citacao.pagina_impressa_inicio.or_else(|| {
@@ -406,9 +403,7 @@ fn rotulo_pagina_impressa(
     if let Some(pagina) = impressa_derivada {
         return Some(format!("p. {pagina}"));
     }
-    citacao
-        .pagina_pdf_inicio
-        .map(|pdf| format!("p. {pdf}"))
+    citacao.pagina_pdf_inicio.map(|pdf| format!("p. {pdf}"))
 }
 
 fn dados_pagina(
@@ -725,19 +720,10 @@ impl TelaFixacao {
             .numero
             .map(|numero| format!("{numero:02}"))
             .unwrap_or_else(|| "00".to_string());
-        Self::de_relatorio_com_contexto(
-            relatorio,
-            estado,
-            "Livro local",
-            &livro_slug,
-            &capitulo_id,
-        )
+        Self::de_relatorio_com_contexto(relatorio, estado, "Livro local", &livro_slug, &capitulo_id)
     }
 
-    pub fn de_relatorio_com_estado(
-        relatorio: &RelatorioCapitulo,
-        estado: &EstadoLocal,
-    ) -> Self {
+    pub fn de_relatorio_com_estado(relatorio: &RelatorioCapitulo, estado: &EstadoLocal) -> Self {
         Self::de_relatorio(relatorio, estado)
     }
 
@@ -812,7 +798,8 @@ impl TelaFixacao {
                 pagina_pdf_alvo,
                 citacao_ativa: false,
                 citacao_sincronizada: false,
-                placeholder: "Explique com suas palavras como isso aparece na prática...".to_string(),
+                placeholder: "Explique com suas palavras como isso aparece na prática..."
+                    .to_string(),
                 erro_validacao: None,
                 link_aprofundar,
                 acoes: Vec::new(),
@@ -847,7 +834,7 @@ impl TelaFixacao {
             .unwrap_or_else(|| pagina_impressa_por_offset(pagina_atual, offset));
         let pagina_ativa_tem_alvo = indice_ativa
             .and_then(|indice| perguntas.get(indice))
-            .map_or(false, |pergunta| pergunta.pagina_pdf_alvo.is_some());
+            .is_some_and(|pergunta| pergunta.pagina_pdf_alvo.is_some());
         let referencia_ativa = indice_ativa.and_then(|indice| perguntas.get(indice));
         let destaque_titulo = referencia_ativa
             .filter(|pergunta| !pergunta.rotulo_pagina.trim().is_empty())
@@ -864,18 +851,15 @@ impl TelaFixacao {
         let destaque_texto = referencia_ativa
             .map(|pergunta| pergunta.enunciado.clone())
             .unwrap_or_default();
-        let paragrafo_fonte = relatorio
-            .blocos
-            .iter()
-            .find_map(|bloco| match bloco {
-                crate::modelos::BlocoRelatorio::Paragrafo { texto, .. }
-                | crate::modelos::BlocoRelatorio::Citacao { texto, .. }
-                    if !texto.trim().is_empty() =>
-                {
-                    Some(texto.trim().to_string())
-                }
-                _ => None,
-            });
+        let paragrafo_fonte = relatorio.blocos.iter().find_map(|bloco| match bloco {
+            crate::modelos::BlocoRelatorio::Paragrafo { texto, .. }
+            | crate::modelos::BlocoRelatorio::Citacao { texto, .. }
+                if !texto.trim().is_empty() =>
+            {
+                Some(texto.trim().to_string())
+            }
+            _ => None,
+        });
         let titulo_pagina = relatorio
             .blocos
             .iter()
@@ -889,11 +873,7 @@ impl TelaFixacao {
             })
             .unwrap_or_else(|| titulo.clone());
         let paragrafos = paragrafo_fonte
-            .or_else(|| {
-                perguntas
-                    .first()
-                    .map(|pergunta| pergunta.enunciado.clone())
-            })
+            .or_else(|| perguntas.first().map(|pergunta| pergunta.enunciado.clone()))
             .map(|texto| vec![texto])
             .unwrap_or_default();
         let paragrafos_secundarios = Vec::new();
@@ -999,8 +979,7 @@ impl TelaFixacao {
         let total = motor.total_paginas();
         if total > 0 {
             self.pdf.total_paginas = total as u32;
-            self.pdf.pagina_atual =
-                clamp_pagina(self.pdf.pagina_atual as usize, total) as u32;
+            self.pdf.pagina_atual = clamp_pagina(self.pdf.pagina_atual as usize, total) as u32;
             if self.offset_pdf.is_some() {
                 self.pdf.pagina_impressa =
                     pagina_impressa_por_offset(self.pdf.pagina_atual, self.offset_pdf);
@@ -1033,7 +1012,11 @@ impl TelaFixacao {
     }
 
     pub fn progresso_label(&self) -> String {
-        format!("{} de {} respondidas", self.respondidas(), self.total_perguntas())
+        format!(
+            "{} de {} respondidas",
+            self.respondidas(),
+            self.total_perguntas()
+        )
     }
 
     pub fn geometria(&self) -> GeometriaFixacao {
@@ -1043,14 +1026,22 @@ impl TelaFixacao {
     pub fn largura_pagina_pontos(&self) -> f32 {
         self.motor_pdf
             .as_ref()
-            .map(|motor| motor.tamanho_pagina_pontos(self.pdf.pagina_atual as usize).0)
+            .map(|motor| {
+                motor
+                    .tamanho_pagina_pontos(self.pdf.pagina_atual as usize)
+                    .0
+            })
             .unwrap_or(595.0)
     }
 
     pub fn altura_pagina_pontos(&self) -> f32 {
         self.motor_pdf
             .as_ref()
-            .map(|motor| motor.tamanho_pagina_pontos(self.pdf.pagina_atual as usize).1)
+            .map(|motor| {
+                motor
+                    .tamanho_pagina_pontos(self.pdf.pagina_atual as usize)
+                    .1
+            })
             .unwrap_or(842.0)
     }
 
@@ -1082,10 +1073,7 @@ impl TelaFixacao {
         if let Some(paginas) = &self.paginas {
             paginas.rotulo_contador(self.pdf.pagina_atual, self.pdf.total_paginas as usize)
         } else {
-            format!(
-                "{} / {}",
-                self.pdf.pagina_atual, self.pdf.total_paginas
-            )
+            format!("{} / {}", self.pdf.pagina_atual, self.pdf.total_paginas)
         }
     }
 
@@ -1213,9 +1201,8 @@ impl TelaFixacao {
                     }
                 }
                 if self.preferencias.modo != ModoLeitura::Pdf {
-                    self.scroll_perguntas = self
-                        .scroll_perguntas
-                        .clamp(0.0, geo.scroll_perguntas_max);
+                    self.scroll_perguntas =
+                        self.scroll_perguntas.clamp(0.0, geo.scroll_perguntas_max);
                 }
                 if self.preferencias.modo != ModoLeitura::Texto {
                     self.scroll_pdf = self.scroll_pdf.clamp(0.0, geo.scroll_pdf_max);
@@ -1257,10 +1244,7 @@ impl TelaFixacao {
 
     fn desenhar_sidebar(&mut self, ui: &mut Ui) {
         let area = ui.max_rect();
-        let inner = Rect::from_min_max(
-            Pos2::new(area.left(), area.top() + 4.0),
-            area.max,
-        );
+        let inner = Rect::from_min_max(Pos2::new(area.left(), area.top() + 4.0), area.max);
         let (seletor, abas, capitulos) = layout_sidebar_area(inner, self.capitulos.len());
         let painter = ui.painter().clone();
         let hover = ui.ctx().pointer_hover_pos();
@@ -1297,9 +1281,7 @@ impl TelaFixacao {
             } else if resp.hovered() {
                 painter.rect_filled(*rect, 4.0, FUNDO_CHROME);
             }
-            let cor = if ativa {
-                TEXTO_PRIMARIO
-            } else if resp.hovered() {
+            let cor = if ativa || resp.hovered() {
                 TEXTO_PRIMARIO
             } else {
                 TEXTO_SECUNDARIO
@@ -1325,7 +1307,11 @@ impl TelaFixacao {
             let resp = ui.interact(
                 *rect,
                 Id::new(("fix_capitulo", indice)),
-                if pronto { Sense::click() } else { Sense::hover() },
+                if pronto {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
             );
             let resp = if pronto {
                 resp
@@ -1348,7 +1334,7 @@ impl TelaFixacao {
                 TEXTO_DISCRETO
             } else if selecionado {
                 ACENTO_TEXTO_ATIVO
-            } else if resp.hovered() || hover.map_or(false, |pos| rect.contains(pos)) {
+            } else if resp.hovered() || hover.is_some_and(|pos| rect.contains(pos)) {
                 TEXTO_PRIMARIO
             } else {
                 TEXTO_SECUNDARIO
@@ -1387,7 +1373,11 @@ impl TelaFixacao {
     ) -> GeometriaFixacao {
         let tela = Rect::from_min_size(Pos2::ZERO, screen.size());
         let chrome = Rect::from_min_size(Pos2::ZERO, Vec2::new(tela.width(), tema::ALTURA_CHROME));
-        let largura_sidebar = if self.lateral_visivel { LARGURA_SIDEBAR } else { 0.0 };
+        let largura_sidebar = if self.lateral_visivel {
+            LARGURA_SIDEBAR
+        } else {
+            0.0
+        };
         let sidebar = Rect::from_min_max(
             Pos2::new(0.0, tema::ALTURA_CHROME),
             Pos2::new(largura_sidebar, tela.bottom()),
@@ -1396,9 +1386,7 @@ impl TelaFixacao {
         let central_largura = match self.preferencias.modo {
             ModoLeitura::Texto => largura_livre,
             ModoLeitura::Pdf => 0.0,
-            ModoLeitura::Hibrido => {
-                (tela.width() * PROPORCAO_PAINEL_CENTRAL).min(largura_livre)
-            }
+            ModoLeitura::Hibrido => (tela.width() * PROPORCAO_PAINEL_CENTRAL).min(largura_livre),
         };
         // Só com as perguntas não há barra do PDF: a faixa dela fica para o controle de modo.
         let topo_central = if self.preferencias.modo == ModoLeitura::Texto {
@@ -1441,23 +1429,21 @@ impl TelaFixacao {
                 (0..self.capitulos.len()).map(|_| Rect::ZERO).collect(),
             )
         };
-        let (lista_livros, itens_livros) = if self.lateral_visivel
-            && self.seletor_livro_aberto
-            && self.livros.len() > 1
-        {
-            let layout = chrome::layout_lista_livros(
-                seletor_livro,
-                tela,
-                self.livros.len(),
-                self.scroll_lista_livros,
-            );
-            (Some(layout.lista), layout.itens)
-        } else {
-            (None, Vec::new())
-        };
+        let (lista_livros, itens_livros) =
+            if self.lateral_visivel && self.seletor_livro_aberto && self.livros.len() > 1 {
+                let layout = chrome::layout_lista_livros(
+                    seletor_livro,
+                    tela,
+                    self.livros.len(),
+                    self.scroll_lista_livros,
+                );
+                (Some(layout.lista), layout.itens)
+            } else {
+                (None, Vec::new())
+            };
 
-        let largura_coluna = (central.width() - PADDING_CENTRAL_X * 2.0)
-            .clamp(0.0, leitura::LARGURA_TEXTO_MAX);
+        let largura_coluna =
+            (central.width() - PADDING_CENTRAL_X * 2.0).clamp(0.0, leitura::LARGURA_TEXTO_MAX);
         let content_left = central.center().x - largura_coluna / 2.0;
         let content_right = content_left + largura_coluna;
         let content_width = largura_coluna.max(0.0);
@@ -1531,16 +1517,14 @@ impl TelaFixacao {
                 EstadoPergunta::Respondida => {
                     let fonte_status = tema::fonte_ui(12.0);
                     let status_texto = "Respondida";
-                    let largura_status =
-                        largura_texto(painter, status_texto, fonte_status);
+                    let largura_status = largura_texto(painter, status_texto, fonte_status);
                     let status_rect = Rect::from_min_size(
                         Pos2::new(content_right - largura_status, y),
                         Vec2::new(largura_status, 16.0),
                     );
                     gp.status = Some(status_rect);
                     let fonte_titulo = tema::fonte_editorial_para(ctx, 18.0);
-                    let largura_titulo =
-                        (content_width - largura_status - 16.0).max(0.0);
+                    let largura_titulo = (content_width - largura_status - 16.0).max(0.0);
                     let linhas = quebrar_texto(
                         painter,
                         &pergunta.enunciado,
@@ -1565,8 +1549,11 @@ impl TelaFixacao {
                         usize::MAX,
                         false,
                     );
-                    let altura_resposta =
-                        8.0 + 16.0 + 4.0 + linhas_resposta.len().max(1) as f32 * LINHA_TEXTO_BLOCO + 8.0;
+                    let altura_resposta = 8.0
+                        + 16.0
+                        + 4.0
+                        + linhas_resposta.len().max(1) as f32 * LINHA_TEXTO_BLOCO
+                        + 8.0;
                     gp.resposta_box = Some(Rect::from_min_size(
                         Pos2::new(content_left, y),
                         Vec2::new(content_width, altura_resposta),
@@ -1618,8 +1605,7 @@ impl TelaFixacao {
                     let largura_chip = if pergunta.rotulo_pagina.trim().is_empty() {
                         0.0
                     } else {
-                        let rotulo_chip = if pergunta.citacao_sincronizada
-                            || pergunta.citacao_ativa
+                        let rotulo_chip = if pergunta.citacao_sincronizada || pergunta.citacao_ativa
                         {
                             format!("{} ⇄", pergunta.rotulo_pagina)
                         } else {
@@ -1634,8 +1620,7 @@ impl TelaFixacao {
                     };
 
                     let fonte_titulo = tema::fonte_editorial_para(ctx, 18.0);
-                    let largura_titulo =
-                        (content_width - largura_chip - 8.0).max(0.0);
+                    let largura_titulo = (content_width - largura_chip - 8.0).max(0.0);
                     let linhas = quebrar_texto(
                         painter,
                         &pergunta.enunciado,
@@ -1669,8 +1654,7 @@ impl TelaFixacao {
                             2,
                             false,
                         );
-                        let altura_erro =
-                            linhas_erro.len().max(1) as f32 * 16.0;
+                        let altura_erro = linhas_erro.len().max(1) as f32 * 16.0;
                         gp.erro_validacao = Some(Rect::from_min_size(
                             Pos2::new(content_left, y),
                             Vec2::new(content_width, altura_erro),
@@ -1753,10 +1737,8 @@ impl TelaFixacao {
                     }
                 }
             }
-            gp.rect = Rect::from_min_max(
-                Pos2::new(content_left, inicio),
-                Pos2::new(content_right, y),
-            );
+            gp.rect =
+                Rect::from_min_max(Pos2::new(content_left, inicio), Pos2::new(content_right, y));
             cursor = y + 1.0;
             perguntas_geo.push(gp);
         }
@@ -1803,12 +1785,20 @@ impl TelaFixacao {
         let pontos_largura = self
             .motor_pdf
             .as_ref()
-            .map(|motor| motor.tamanho_pagina_pontos(self.pdf.pagina_atual as usize).0)
+            .map(|motor| {
+                motor
+                    .tamanho_pagina_pontos(self.pdf.pagina_atual as usize)
+                    .0
+            })
             .unwrap_or(595.0);
         let pontos_altura = self
             .motor_pdf
             .as_ref()
-            .map(|motor| motor.tamanho_pagina_pontos(self.pdf.pagina_atual as usize).1)
+            .map(|motor| {
+                motor
+                    .tamanho_pagina_pontos(self.pdf.pagina_atual as usize)
+                    .1
+            })
             .unwrap_or(842.0);
         let zoom_exibido = self
             .preferencias
@@ -1826,15 +1816,11 @@ impl TelaFixacao {
             (4.0_f32, 1.0_f32, 22.0_f32, false),
         ];
         let mut nivel_barra = niveis_barra[2];
-        nivel_barra.2 = ((barra_pdf.width()
-            - largura_controle
-            - 24.0
-            - largura_pagina_label
-            - 4.0
-            - 6.0)
-            / 6.0)
-            .floor()
-            .clamp(1.0, 22.0);
+        nivel_barra.2 =
+            ((barra_pdf.width() - largura_controle - 24.0 - largura_pagina_label - 4.0 - 6.0)
+                / 6.0)
+                .floor()
+                .clamp(1.0, 22.0);
         for nivel in niveis_barra {
             let (margem, espaco, botao, mostrar_rotulo_zoom) = nivel;
             let zoom_largura = if mostrar_rotulo_zoom {
@@ -1877,10 +1863,7 @@ impl TelaFixacao {
         );
 
         let botao_ajustar_largura = Rect::from_min_size(
-            Pos2::new(
-                controle_modo.left() - 8.0 - botao_barra,
-                botao_y,
-            ),
+            Pos2::new(controle_modo.left() - 8.0 - botao_barra, botao_y),
             Vec2::splat(botao_barra),
         );
         let botao_buscar_pdf = Rect::from_min_size(
@@ -1904,10 +1887,8 @@ impl TelaFixacao {
         };
         let centro_grupo = (botao_proxima_pagina.right() + botao_buscar_pdf.left()) / 2.0;
         let zoom_inicio_x = centro_grupo - largura_grupo_zoom / 2.0;
-        let botao_zoom_menos = Rect::from_min_size(
-            Pos2::new(zoom_inicio_x, botao_y),
-            Vec2::splat(botao_barra),
-        );
+        let botao_zoom_menos =
+            Rect::from_min_size(Pos2::new(zoom_inicio_x, botao_y), Vec2::splat(botao_barra));
         let rotulo_zoom = if mostrar_rotulo_zoom {
             Rect::from_min_size(
                 Pos2::new(botao_zoom_menos.right() + espaco_barra, botao_y),
@@ -1949,9 +1930,7 @@ impl TelaFixacao {
             let layout = self.layout_editorial(ctx, painter, largura_folha - 80.0);
             let fator = largura_folha / LARGURA_FOLHA_PDF;
             if fator > 1.0001 {
-                layout
-                    .altura
-                    .max(largura_folha * 842.0 / 595.0)
+                layout.altura.max(largura_folha * 842.0 / 595.0)
             } else {
                 layout.altura
             }
@@ -1976,10 +1955,7 @@ impl TelaFixacao {
             (0..self.pdf.busca_resultados.len().min(5))
                 .map(|indice| {
                     Rect::from_min_size(
-                        Pos2::new(
-                            campo.left(),
-                            campo.bottom() + 4.0 + indice as f32 * 34.0,
-                        ),
+                        Pos2::new(campo.left(), campo.bottom() + 4.0 + indice as f32 * 34.0),
                         Vec2::new(campo.width(), 32.0),
                     )
                 })
@@ -2028,7 +2004,8 @@ impl TelaFixacao {
         let Some(pos) = ctx.pointer_hover_pos() else {
             return false;
         };
-        let (scroll, modifiers) = ctx.input(|entrada| (entrada.raw_scroll_delta, entrada.modifiers));
+        let (scroll, modifiers) =
+            ctx.input(|entrada| (entrada.raw_scroll_delta, entrada.modifiers));
         if scroll == Vec2::ZERO {
             return false;
         }
@@ -2047,8 +2024,7 @@ impl TelaFixacao {
             let antes_y = self.scroll_pdf;
             let antes_x = self.scroll_pdf_x;
             self.scroll_pdf = (self.scroll_pdf - delta_y).clamp(0.0, geo.scroll_pdf_max);
-            self.scroll_pdf_x =
-                (self.scroll_pdf_x - delta_x).clamp(0.0, geo.scroll_pdf_x_max);
+            self.scroll_pdf_x = (self.scroll_pdf_x - delta_x).clamp(0.0, geo.scroll_pdf_x_max);
             mudou |= (self.scroll_pdf - antes_y).abs() > f32::EPSILON;
             mudou |= (self.scroll_pdf_x - antes_x).abs() > f32::EPSILON;
         }
@@ -2091,12 +2067,7 @@ impl TelaFixacao {
         }
     }
 
-    fn processar_interacoes(
-        &mut self,
-        ui: &mut Ui,
-        ctx: &Context,
-        geo: &GeometriaFixacao,
-    ) -> bool {
+    fn processar_interacoes(&mut self, ui: &mut Ui, ctx: &Context, geo: &GeometriaFixacao) -> bool {
         let mut mudou = false;
 
         if self.preferencias.modo != ModoLeitura::Pdf {
@@ -2228,10 +2199,10 @@ impl TelaFixacao {
                         } else {
                             None
                         };
-                        if resp_chip.as_ref().map_or(false, |resp| resp.clicked()) {
+                        if resp_chip.as_ref().is_some_and(|resp| resp.clicked()) {
                             self.sincronizar_com_pergunta(indice);
                             mudou = true;
-                        } else if resp_row.map_or(false, |resp| resp.clicked()) {
+                        } else if resp_row.is_some_and(|resp| resp.clicked()) {
                             self.ativar_pergunta(indice);
                             mudou = true;
                         }
@@ -2267,11 +2238,8 @@ impl TelaFixacao {
             }
         }
 
-        let mut resp_pagina = ui.interact(
-            geo.rotulo_pagina,
-            Id::new("fix_pdf_pagina"),
-            Sense::click(),
-        );
+        let mut resp_pagina =
+            ui.interact(geo.rotulo_pagina, Id::new("fix_pdf_pagina"), Sense::click());
         if self.citacao_fora_da_faixa(self.pdf.pagina_atual) {
             resp_pagina = resp_pagina.on_hover_text(TOOLTIP_FORA_DA_FAIXA);
         }
@@ -2290,11 +2258,9 @@ impl TelaFixacao {
         );
         if resp_zoom_menos.clicked() {
             let pontos = self.largura_pagina_pontos();
-            self.preferencias.zoom = self.preferencias.passo_zoom(
-                geo.viewport_pdf.width(),
-                pontos,
-                false,
-            );
+            self.preferencias.zoom =
+                self.preferencias
+                    .passo_zoom(geo.viewport_pdf.width(), pontos, false);
             self.erro_pdf = None;
             mudou = true;
         }
@@ -2305,11 +2271,9 @@ impl TelaFixacao {
         );
         if resp_zoom_mais.clicked() {
             let pontos = self.largura_pagina_pontos();
-            self.preferencias.zoom = self.preferencias.passo_zoom(
-                geo.viewport_pdf.width(),
-                pontos,
-                true,
-            );
+            self.preferencias.zoom =
+                self.preferencias
+                    .passo_zoom(geo.viewport_pdf.width(), pontos, true);
             self.erro_pdf = None;
             mudou = true;
         }
@@ -2398,7 +2362,7 @@ impl TelaFixacao {
             if let Some(pos) = pos_clique {
                 let em_textarea = geo.perguntas.iter().any(|gp| {
                     gp.textarea
-                        .map_or(false, |rect| rect.contains(pos) && geo.central.contains(pos))
+                        .is_some_and(|rect| rect.contains(pos) && geo.central.contains(pos))
                 });
                 if !em_textarea {
                     self.foco_resposta = None;
@@ -2643,8 +2607,7 @@ impl TelaFixacao {
                     pergunta.resposta_verificada = Some(resposta);
                     pergunta.feedback = Some(feedback);
                     pergunta.erro_validacao = None;
-                    pergunta.link_aprofundar =
-                        Some("Aprofundar conceito →".to_string());
+                    pergunta.link_aprofundar = Some("Aprofundar conceito →".to_string());
                     pergunta.acoes.clear();
                     pergunta.citacao_ativa = false;
                 }
@@ -2654,8 +2617,7 @@ impl TelaFixacao {
                     .iter()
                     .enumerate()
                     .find(|(indice_pergunta, pergunta)| {
-                        *indice_pergunta != indice
-                            && pergunta.estado == EstadoPergunta::Pendente
+                        *indice_pergunta != indice && pergunta.estado == EstadoPergunta::Pendente
                     })
                     .map(|(indice_pergunta, _)| indice_pergunta);
                 if let Some(proxima) = proxima {
@@ -2683,10 +2645,7 @@ impl TelaFixacao {
     }
 
     fn ativar_pergunta(&mut self, indice: usize) {
-        if self
-            .perguntas
-            .get(indice)
-            .map(|pergunta| pergunta.estado)
+        if self.perguntas.get(indice).map(|pergunta| pergunta.estado)
             != Some(EstadoPergunta::Pendente)
         {
             return;
@@ -2930,9 +2889,7 @@ impl TelaFixacao {
             } else {
                 for (indice, gp) in geo.perguntas.iter().enumerate() {
                     if let Some(pergunta) = self.perguntas.get(indice) {
-                        self.desenhar_pergunta(
-                            &painter_central, ctx, gp, pergunta, &hover,
-                        );
+                        self.desenhar_pergunta(&painter_central, ctx, gp, pergunta, &hover);
                     }
                     if indice + 1 < geo.perguntas.len() {
                         let y = gp.rect.bottom();
@@ -3003,7 +2960,7 @@ impl TelaFixacao {
             TEXTO_SECUNDARIO,
         );
         if let Some(link) = geo.link_voltar_leitura {
-            let hovered = hover.map_or(false, |pos| link.contains(pos));
+            let hovered = hover.is_some_and(|pos| link.contains(pos));
             painter.text(
                 Pos2::new(link.left(), link.center().y),
                 Align2::LEFT_CENTER,
@@ -3028,8 +2985,7 @@ impl TelaFixacao {
         let progresso = self.progresso_label();
         let fonte_progresso = tema::fonte_ui(13.0);
         let largura_progresso = largura_texto(painter, &progresso, fonte_progresso.clone());
-        let largura_titulo_max =
-            (geo.cabecalho.width() - largura_progresso - 16.0).max(0.0);
+        let largura_titulo_max = (geo.cabecalho.width() - largura_progresso - 16.0).max(0.0);
         let linhas = quebrar_texto(
             painter,
             &self.titulo,
@@ -3052,10 +3008,7 @@ impl TelaFixacao {
             );
         }
         painter.text(
-            Pos2::new(
-                geo.cabecalho.right(),
-                geo.cabecalho.top() + 14.0,
-            ),
+            Pos2::new(geo.cabecalho.right(), geo.cabecalho.top() + 14.0),
             Align2::RIGHT_CENTER,
             progresso,
             fonte_progresso,
@@ -3108,7 +3061,9 @@ impl TelaFixacao {
                 painter.text(
                     Pos2::new(
                         gp.rect.right(),
-                        gp.status.map(|rect| rect.center().y).unwrap_or(gp.titulo.top() + 8.0),
+                        gp.status
+                            .map(|rect| rect.center().y)
+                            .unwrap_or(gp.titulo.top() + 8.0),
                     ),
                     Align2::RIGHT_CENTER,
                     "Respondida",
@@ -3177,7 +3132,7 @@ impl TelaFixacao {
                     }
                 }
                 if let Some(chip) = gp.chip_pagina {
-                    let hovered = hover.map_or(false, |pos| chip.contains(pos));
+                    let hovered = hover.is_some_and(|pos| chip.contains(pos));
                     painter.rect_filled(chip, 4.0, ACENTO_FUNDO_SUAVE);
                     painter.text(
                         chip.center(),
@@ -3193,7 +3148,7 @@ impl TelaFixacao {
                 }
                 if let Some(link) = gp.link_aprofundar {
                     if let Some(rotulo) = pergunta.link_aprofundar.as_deref() {
-                        let hovered = hover.map_or(false, |pos| link.contains(pos));
+                        let hovered = hover.is_some_and(|pos| link.contains(pos));
                         painter.text(
                             Pos2::new(link.right(), link.center().y),
                             Align2::RIGHT_CENTER,
@@ -3234,20 +3189,22 @@ impl TelaFixacao {
                     );
                 }
                 if let Some(chip) = gp.chip_pagina {
-                    let rotulo = if pergunta.citacao_sincronizada
-                        || pergunta.citacao_ativa
-                    {
+                    let rotulo = if pergunta.citacao_sincronizada || pergunta.citacao_ativa {
                         format!("{} ⇄", pergunta.rotulo_pagina)
                     } else {
                         pergunta.rotulo_pagina.clone()
                     };
                     let habilitado = pergunta.pagina_pdf_alvo.is_some();
-                    let hovered = habilitado && hover.map_or(false, |pos| chip.contains(pos));
+                    let hovered = habilitado && hover.is_some_and(|pos| chip.contains(pos));
                     painter.rect_filled(
                         chip,
                         4.0,
                         if habilitado {
-                            if hovered { ACENTO_HOVER } else { ACENTO_PRIMARIO }
+                            if hovered {
+                                ACENTO_HOVER
+                            } else {
+                                ACENTO_PRIMARIO
+                            }
                         } else {
                             FUNDO_VIEWPORT_PDF
                         },
@@ -3280,11 +3237,7 @@ impl TelaFixacao {
                         RAIO_BOTAO,
                         Stroke::new(
                             if focado { 1.5_f32 } else { 1.0_f32 },
-                            if focado {
-                                ACENTO_PRIMARIO
-                            } else {
-                                DIVISORIA
-                            },
+                            if focado { ACENTO_PRIMARIO } else { DIVISORIA },
                         ),
                         StrokeKind::Inside,
                     );
@@ -3326,8 +3279,7 @@ impl TelaFixacao {
                             fonte.clone(),
                             cor_texto,
                         );
-                        ultima_largura =
-                            largura_texto(&painter_texto, linha, fonte.clone());
+                        ultima_largura = largura_texto(&painter_texto, linha, fonte.clone());
                     }
                     if focado && !pergunta.resposta.is_empty() {
                         let linhas_visiveis = linhas.len().max(1);
@@ -3359,10 +3311,7 @@ impl TelaFixacao {
                 if let Some(gabarito_rect) = gp.gabarito_box {
                     painter.rect_filled(gabarito_rect, RAIO_BOTAO, FUNDO_CHROME);
                     painter.text(
-                        Pos2::new(
-                            gabarito_rect.left() + 16.0,
-                            gabarito_rect.top() + 8.0 + 8.0,
-                        ),
+                        Pos2::new(gabarito_rect.left() + 16.0, gabarito_rect.top() + 8.0 + 8.0),
                         Align2::LEFT_CENTER,
                         "Gabarito",
                         tema::fonte_ui(12.0),
@@ -3395,12 +3344,7 @@ impl TelaFixacao {
                     }
                 }
                 if let Some(botao) = gp.botao_revelar {
-                    desenhar_botao_secundario(
-                        painter,
-                        botao,
-                        "Revelar gabarito",
-                        hover,
-                    );
+                    desenhar_botao_secundario(painter, botao, "Revelar gabarito", hover);
                 }
                 if let Some(botao) = gp.botao_verificar {
                     desenhar_botao_primario(painter, botao, "Verificar resposta", hover);
@@ -3420,9 +3364,7 @@ impl TelaFixacao {
                     painter.text(
                         Pos2::new(
                             gp.titulo.left(),
-                            gp.titulo.top()
-                                + linha_idx as f32 * 22.0
-                                + 11.0,
+                            gp.titulo.top() + linha_idx as f32 * 22.0 + 11.0,
                         ),
                         Align2::LEFT_CENTER,
                         linha,
@@ -3539,16 +3481,10 @@ impl TelaFixacao {
                 TEXTO_PRIMARIO,
             );
         }
-        desenhar_botao_icone_pdf(
-            painter,
-            geo.botao_zoom_menos,
-            hover,
-            IconePdf::Menos,
-        );
-        let zoom_exibido = self.preferencias.percentual_exibido(
-            geo.viewport_pdf.width(),
-            self.largura_pagina_pontos(),
-        );
+        desenhar_botao_icone_pdf(painter, geo.botao_zoom_menos, hover, IconePdf::Menos);
+        let zoom_exibido = self
+            .preferencias
+            .percentual_exibido(geo.viewport_pdf.width(), self.largura_pagina_pontos());
         if geo.rotulo_zoom.width() > 0.0 {
             painter.text(
                 geo.rotulo_zoom.center(),
@@ -3558,38 +3494,23 @@ impl TelaFixacao {
                 TEXTO_SECUNDARIO,
             );
         }
-        desenhar_botao_icone_pdf(
-            painter,
-            geo.botao_zoom_mais,
-            hover,
-            IconePdf::Mais,
-        );
-        desenhar_botao_icone_pdf(
-            painter,
-            geo.botao_buscar_pdf,
-            hover,
-            IconePdf::Buscar,
-        );
+        desenhar_botao_icone_pdf(painter, geo.botao_zoom_mais, hover, IconePdf::Mais);
+        desenhar_botao_icone_pdf(painter, geo.botao_buscar_pdf, hover, IconePdf::Buscar);
         let ajuste_ativo = matches!(self.preferencias.zoom, Zoom::Largura);
         if ajuste_ativo {
             painter.rect_filled(geo.botao_ajustar_largura, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
         }
-        desenhar_botao_icone_pdf(
-            painter,
-            geo.botao_ajustar_largura,
-            hover,
-            IconePdf::Ajustar,
-        );
+        desenhar_botao_icone_pdf(painter, geo.botao_ajustar_largura, hover, IconePdf::Ajustar);
 
         let clip_viewport = painter.clip_rect().intersect(geo.viewport_pdf);
         let painter_viewport = painter.with_clip_rect(clip_viewport);
 
         let folha = geo.folha_pdf;
-        for (expansao, deslocamento, alpha) in
-            [(2.0_f32, 3.0_f32, 5_u8), (1.0, 1.0, 8)]
-        {
+        for (expansao, deslocamento, alpha) in [(2.0_f32, 3.0_f32, 5_u8), (1.0, 1.0, 8)] {
             painter_viewport.rect_filled(
-                folha.translate(Vec2::new(0.0, deslocamento)).expand(expansao),
+                folha
+                    .translate(Vec2::new(0.0, deslocamento))
+                    .expand(expansao),
                 0.0,
                 Color32::from_rgba_unmultiplied(28, 25, 23, alpha),
             );
@@ -3597,23 +3518,12 @@ impl TelaFixacao {
         painter_viewport.rect_filled(folha, 0.0, FUNDO_FOLHA);
 
         if self.motor_pdf.is_some() {
-            self.desenhar_pagina_motor(
-                ctx,
-                &painter_viewport,
-                folha,
-                geo.viewport_pdf.width(),
-            );
+            self.desenhar_pagina_motor(ctx, &painter_viewport, folha, geo.viewport_pdf.width());
         } else {
             let layout = self.layout_editorial(ctx, &painter_viewport, folha.width() - 80.0);
-            let sem_destaque = self.pdf.destaque_texto.trim().is_empty()
-                || layout.ref_linhas.is_empty();
-            desenhar_pagina_editorial(
-                ctx,
-                &painter_viewport,
-                folha,
-                &self.pdf,
-                &layout,
-            );
+            let sem_destaque =
+                self.pdf.destaque_texto.trim().is_empty() || layout.ref_linhas.is_empty();
+            desenhar_pagina_editorial(ctx, &painter_viewport, folha, &self.pdf, &layout);
             if self.pdf.mostrar_destaque
                 && self.pdf.pagina_destaque_pdf == Some(self.pdf.pagina_atual)
                 && sem_destaque
@@ -3640,14 +3550,7 @@ impl TelaFixacao {
         }
 
         if let Some(campo) = geo.campo_busca_pdf {
-            desenhar_campo_busca_pdf(
-                painter,
-                campo,
-                geo,
-                &self.pdf,
-                self.foco_busca_pdf,
-                hover,
-            );
+            desenhar_campo_busca_pdf(painter, campo, geo, &self.pdf, self.foco_busca_pdf, hover);
         }
     }
 
@@ -3692,20 +3595,14 @@ impl TelaFixacao {
                     _ => {
                         self.pendente_resize = Some((chave, agora));
                         self.pintar_pdf_renderizado(painter, folha);
-                        ctx.request_repaint_after(Duration::from_millis(
-                            leitura::ATRASO_RENDER_MS,
-                        ));
+                        ctx.request_repaint_after(Duration::from_millis(leitura::ATRASO_RENDER_MS));
                         return;
                     }
                 }
             }
             self.pendente_resize = None;
             let pontos = self.largura_pagina_pontos();
-            let escala = clamp_escala(self.preferencias.escala_render(
-                largura_painel,
-                pontos,
-                ppp,
-            ));
+            let escala = clamp_escala(self.preferencias.escala_render(largura_painel, pontos, ppp));
             let termo = if self.pdf.mostrar_destaque && !self.pdf.destaque_texto.is_empty() {
                 Some(self.pdf.destaque_texto.as_str())
             } else {
@@ -3753,10 +3650,9 @@ impl TelaFixacao {
             && self.pdf.pagina_destaque_pdf == Some(self.pdf.pagina_atual)
             && self.destaques_pdf.is_empty();
         if self.modo_fallback_pdf {
-            let escala_texto = self.preferencias.escala_texto(
-                folha.width(),
-                self.largura_pagina_pontos(),
-            );
+            let escala_texto = self
+                .preferencias
+                .escala_texto(folha.width(), self.largura_pagina_pontos());
             desenhar_pagina_fallback(
                 painter,
                 folha,
@@ -3831,12 +3727,7 @@ fn interagir_no_recorte(
     Some(ui.interact(visivel, id, sense))
 }
 
-fn desenhar_barra_rolagem_vertical(
-    painter: &Painter,
-    area: Rect,
-    scroll: f32,
-    max_scroll: f32,
-) {
+fn desenhar_barra_rolagem_vertical(painter: &Painter, area: Rect, scroll: f32, max_scroll: f32) {
     if max_scroll <= 0.0 {
         return;
     }
@@ -3850,21 +3741,18 @@ fn desenhar_barra_rolagem_vertical(
     painter.rect_filled(track, 2.0, DIVISORIA);
     let proporcao = track.height() / (track.height() + max_scroll);
     let thumb_h = (track.height() * proporcao).clamp(24.0, track.height());
-    let thumb_y = track.top()
-        + (scroll / max_scroll).clamp(0.0, 1.0) * (track.height() - thumb_h);
+    let thumb_y = track.top() + (scroll / max_scroll).clamp(0.0, 1.0) * (track.height() - thumb_h);
     painter.rect_filled(
-        Rect::from_min_size(Pos2::new(track.left(), thumb_y), Vec2::new(track.width(), thumb_h)),
+        Rect::from_min_size(
+            Pos2::new(track.left(), thumb_y),
+            Vec2::new(track.width(), thumb_h),
+        ),
         2.0,
         TEXTO_SECUNDARIO,
     );
 }
 
-fn desenhar_barra_rolagem_horizontal(
-    painter: &Painter,
-    area: Rect,
-    scroll: f32,
-    max_scroll: f32,
-) {
+fn desenhar_barra_rolagem_horizontal(painter: &Painter, area: Rect, scroll: f32, max_scroll: f32) {
     if max_scroll <= 0.0 {
         return;
     }
@@ -3878,29 +3766,24 @@ fn desenhar_barra_rolagem_horizontal(
     painter.rect_filled(track, 2.0, DIVISORIA);
     let proporcao = track.width() / (track.width() + max_scroll);
     let thumb_w = (track.width() * proporcao).clamp(24.0, track.width());
-    let thumb_x = track.left()
-        + (scroll / max_scroll).clamp(0.0, 1.0) * (track.width() - thumb_w);
+    let thumb_x = track.left() + (scroll / max_scroll).clamp(0.0, 1.0) * (track.width() - thumb_w);
     painter.rect_filled(
-        Rect::from_min_size(Pos2::new(thumb_x, track.top()), Vec2::new(thumb_w, track.height())),
+        Rect::from_min_size(
+            Pos2::new(thumb_x, track.top()),
+            Vec2::new(thumb_w, track.height()),
+        ),
         2.0,
         TEXTO_SECUNDARIO,
     );
 }
 
-fn desenhar_destaque_pdf(
-    painter: &Painter,
-    folha: Rect,
-    destaque: &RetanguloNormalizado,
-) {
+fn desenhar_destaque_pdf(painter: &Painter, folha: Rect, destaque: &RetanguloNormalizado) {
     let rect = Rect::from_min_size(
         Pos2::new(
             folha.left() + destaque.x * folha.width(),
             folha.top() + destaque.y * folha.height(),
         ),
-        Vec2::new(
-            destaque.w * folha.width(),
-            destaque.h * folha.height(),
-        ),
+        Vec2::new(destaque.w * folha.width(), destaque.h * folha.height()),
     );
     painter.rect_filled(rect, 0.0, REALCE_PDF);
     painter.rect_filled(
@@ -3975,17 +3858,10 @@ fn desenhar_pagina_fallback(
         DIVISORIA,
     );
     let fonte_aviso = tema::fonte_mono(10.0);
-    let aviso = quebrar_texto(
-        &painter,
-        AVISO_FALLBACK_PDF,
-        &fonte_aviso,
-        largura,
-        1,
-        true,
-    )
-    .into_iter()
-    .next()
-    .unwrap_or_else(|| AVISO_FALLBACK_PDF.to_string());
+    let aviso = quebrar_texto(&painter, AVISO_FALLBACK_PDF, &fonte_aviso, largura, 1, true)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| AVISO_FALLBACK_PDF.to_string());
     painter.text(
         Pos2::new(folha.left() + pad, folha.bottom() - 16.0),
         Align2::LEFT_CENTER,
@@ -3995,11 +3871,7 @@ fn desenhar_pagina_fallback(
     );
 }
 
-fn desenhar_marcador_sincronizacao(
-    painter: &Painter,
-    folha: Rect,
-    pdf: &LeitorPdfEstado,
-) {
+fn desenhar_marcador_sincronizacao(painter: &Painter, folha: Rect, pdf: &LeitorPdfEstado) {
     let texto = if pdf.pagina_impressa > 0 {
         format!(
             "{} · p. {} / folha {}",
@@ -4057,11 +3929,7 @@ fn desenhar_campo_busca_pdf(
         RAIO_BOTAO,
         Stroke::new(
             if focado { 1.5_f32 } else { 1.0_f32 },
-            if focado {
-                ACENTO_PRIMARIO
-            } else {
-                DIVISORIA
-            },
+            if focado { ACENTO_PRIMARIO } else { DIVISORIA },
         ),
         StrokeKind::Inside,
     );
@@ -4139,7 +4007,7 @@ fn desenhar_campo_busca_pdf(
         let Some(ocorrencia) = pdf.busca_resultados.get(indice) else {
             continue;
         };
-        let hovered = hover.map_or(false, |pos| rect.contains(pos));
+        let hovered = hover.is_some_and(|pos| rect.contains(pos));
         painter.rect_filled(
             *rect,
             RAIO_BOTAO,
@@ -4177,10 +4045,7 @@ fn desenhar_campo_busca_pdf(
     }
 }
 
-fn layout_sidebar_area(
-    inner: Rect,
-    capitulos: usize,
-) -> (Rect, [Rect; 3], Vec<Rect>) {
+fn layout_sidebar_area(inner: Rect, capitulos: usize) -> (Rect, [Rect; 3], Vec<Rect>) {
     let seletor = Rect::from_min_size(
         Pos2::new(inner.left(), inner.top()),
         Vec2::new(inner.width(), 28.0),
@@ -4335,23 +4200,12 @@ fn desenhar_texto_editorial(
 ) {
     painter.text(pos, alinhamento, texto, fonte.clone(), cor);
     if fonte.size >= 17.0 {
-        painter.text(
-            pos + Vec2::new(0.35, 0.0),
-            alinhamento,
-            texto,
-            fonte,
-            cor,
-        );
+        painter.text(pos + Vec2::new(0.35, 0.0), alinhamento, texto, fonte, cor);
     }
 }
 
-fn desenhar_botao_secundario(
-    painter: &Painter,
-    rect: Rect,
-    rotulo: &str,
-    hover: &Option<Pos2>,
-) {
-    let hovered = hover.map_or(false, |pos| rect.contains(pos));
+fn desenhar_botao_secundario(painter: &Painter, rect: Rect, rotulo: &str, hover: &Option<Pos2>) {
+    let hovered = hover.is_some_and(|pos| rect.contains(pos));
     painter.rect_filled(
         rect,
         RAIO_BOTAO,
@@ -4376,17 +4230,16 @@ fn desenhar_botao_secundario(
     );
 }
 
-fn desenhar_botao_primario(
-    painter: &Painter,
-    rect: Rect,
-    rotulo: &str,
-    hover: &Option<Pos2>,
-) {
-    let hovered = hover.map_or(false, |pos| rect.contains(pos));
+fn desenhar_botao_primario(painter: &Painter, rect: Rect, rotulo: &str, hover: &Option<Pos2>) {
+    let hovered = hover.is_some_and(|pos| rect.contains(pos));
     painter.rect_filled(
         rect,
         RAIO_BOTAO,
-        if hovered { ACENTO_HOVER } else { ACENTO_PRIMARIO },
+        if hovered {
+            ACENTO_HOVER
+        } else {
+            ACENTO_PRIMARIO
+        },
     );
     painter.text(
         rect.center(),
@@ -4447,7 +4300,10 @@ fn desenhar_pagina_editorial(
     let fonte_corpo = tema::fonte_ui(14.0);
     for (indice, linha) in layout.para1_linhas.iter().enumerate() {
         painter.text(
-            Pos2::new(x, topo + layout.para1_y + indice as f32 * LINHA_CORPO_PDF + LINHA_CORPO_PDF / 2.0),
+            Pos2::new(
+                x,
+                topo + layout.para1_y + indice as f32 * LINHA_CORPO_PDF + LINHA_CORPO_PDF / 2.0,
+            ),
             Align2::LEFT_CENTER,
             linha,
             fonte_corpo.clone(),
@@ -4472,10 +4328,7 @@ fn desenhar_pagina_editorial(
             let y_topo = topo + layout.ref_y + indice as f32 * LINHA_CORPO_PDF;
             let largura = largura_texto(painter, linha, fonte_corpo.clone());
             painter.rect_filled(
-                Rect::from_min_size(
-                    Pos2::new(x, y_topo),
-                    Vec2::new(largura, LINHA_CORPO_PDF),
-                ),
+                Rect::from_min_size(Pos2::new(x, y_topo), Vec2::new(largura, LINHA_CORPO_PDF)),
                 0.0,
                 REALCE_PDF,
             );
@@ -4499,7 +4352,10 @@ fn desenhar_pagina_editorial(
 
     for (indice, linha) in layout.para3_linhas.iter().enumerate() {
         painter.text(
-            Pos2::new(x, topo + layout.para3_y + indice as f32 * LINHA_CORPO_PDF + LINHA_CORPO_PDF / 2.0),
+            Pos2::new(
+                x,
+                topo + layout.para3_y + indice as f32 * LINHA_CORPO_PDF + LINHA_CORPO_PDF / 2.0,
+            ),
             Align2::LEFT_CENTER,
             linha,
             fonte_corpo.clone(),
@@ -4554,12 +4410,7 @@ enum IconePdf {
     Ajustar,
 }
 
-fn desenhar_botao_icone_pdf(
-    painter: &Painter,
-    rect: Rect,
-    hover: &Option<Pos2>,
-    icone: IconePdf,
-) {
+fn desenhar_botao_icone_pdf(painter: &Painter, rect: Rect, hover: &Option<Pos2>, icone: IconePdf) {
     desenhar_botao_icone_pdf_com_estado(painter, rect, hover, icone, true);
 }
 
@@ -4570,7 +4421,7 @@ fn desenhar_botao_icone_pdf_com_estado(
     icone: IconePdf,
     habilitado: bool,
 ) {
-    let hovered = habilitado && hover.map_or(false, |pos| rect.contains(pos));
+    let hovered = habilitado && hover.is_some_and(|pos| rect.contains(pos));
     if hovered {
         painter.rect_filled(rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
     }
@@ -4586,48 +4437,68 @@ fn desenhar_botao_icone_pdf_com_estado(
     match icone {
         IconePdf::Anterior => {
             painter.line_segment(
-                [Pos2::new(centro.x + 2.5, centro.y - 5.0), Pos2::new(centro.x - 2.5, centro.y)],
+                [
+                    Pos2::new(centro.x + 2.5, centro.y - 5.0),
+                    Pos2::new(centro.x - 2.5, centro.y),
+                ],
                 stroke,
             );
             painter.line_segment(
-                [Pos2::new(centro.x - 2.5, centro.y), Pos2::new(centro.x + 2.5, centro.y + 5.0)],
+                [
+                    Pos2::new(centro.x - 2.5, centro.y),
+                    Pos2::new(centro.x + 2.5, centro.y + 5.0),
+                ],
                 stroke,
             );
         }
         IconePdf::Proxima => {
             painter.line_segment(
-                [Pos2::new(centro.x - 2.5, centro.y - 5.0), Pos2::new(centro.x + 2.5, centro.y)],
+                [
+                    Pos2::new(centro.x - 2.5, centro.y - 5.0),
+                    Pos2::new(centro.x + 2.5, centro.y),
+                ],
                 stroke,
             );
             painter.line_segment(
-                [Pos2::new(centro.x + 2.5, centro.y), Pos2::new(centro.x - 2.5, centro.y + 5.0)],
+                [
+                    Pos2::new(centro.x + 2.5, centro.y),
+                    Pos2::new(centro.x - 2.5, centro.y + 5.0),
+                ],
                 stroke,
             );
         }
         IconePdf::Menos => {
             painter.line_segment(
-                [Pos2::new(centro.x - 5.0, centro.y), Pos2::new(centro.x + 5.0, centro.y)],
+                [
+                    Pos2::new(centro.x - 5.0, centro.y),
+                    Pos2::new(centro.x + 5.0, centro.y),
+                ],
                 stroke,
             );
         }
         IconePdf::Mais => {
             painter.line_segment(
-                [Pos2::new(centro.x - 5.0, centro.y), Pos2::new(centro.x + 5.0, centro.y)],
+                [
+                    Pos2::new(centro.x - 5.0, centro.y),
+                    Pos2::new(centro.x + 5.0, centro.y),
+                ],
                 stroke,
             );
             painter.line_segment(
-                [Pos2::new(centro.x, centro.y - 5.0), Pos2::new(centro.x, centro.y + 5.0)],
+                [
+                    Pos2::new(centro.x, centro.y - 5.0),
+                    Pos2::new(centro.x, centro.y + 5.0),
+                ],
                 stroke,
             );
         }
         IconePdf::Buscar => {
-            painter.circle_stroke(
-                Pos2::new(centro.x - 1.0, centro.y - 1.0),
-                4.0,
-                stroke,
-            );
+            painter.circle_stroke(Pos2::new(centro.x - 1.0, centro.y - 1.0), 4.0, stroke);
             painter.line_segment(
-                [Pos2::new(centro.x + 2.0, centro.y + 2.0), Pos2::new(centro.x + 5.0, centro.y + 5.0)],
+                [
+                    Pos2::new(centro.x + 2.0, centro.y + 2.0),
+                    Pos2::new(centro.x + 5.0, centro.y + 5.0),
+                ],
                 stroke,
             );
         }
@@ -4638,11 +4509,17 @@ fn desenhar_botao_icone_pdf_com_estado(
             let r = Rect::from_min_size(min, Vec2::new(largura, altura));
             painter.rect_stroke(r, 1.0, stroke, StrokeKind::Inside);
             painter.line_segment(
-                [Pos2::new(r.left() + 2.0, r.center().y), Pos2::new(r.left() + 5.0, r.center().y)],
+                [
+                    Pos2::new(r.left() + 2.0, r.center().y),
+                    Pos2::new(r.left() + 5.0, r.center().y),
+                ],
                 stroke,
             );
             painter.line_segment(
-                [Pos2::new(r.right() - 2.0, r.center().y), Pos2::new(r.right() - 5.0, r.center().y)],
+                [
+                    Pos2::new(r.right() - 2.0, r.center().y),
+                    Pos2::new(r.right() - 5.0, r.center().y),
+                ],
                 stroke,
             );
         }
@@ -4655,10 +4532,7 @@ pub fn geometria_1440() -> GeometriaFixacao {
     let mut tela = TelaFixacao::da_fixture();
     for _ in 0..2 {
         let entrada = RawInput {
-            screen_rect: Some(Rect::from_min_size(
-                Pos2::ZERO,
-                Vec2::new(1440.0, 900.0),
-            )),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0))),
             ..Default::default()
         };
         let _ = ctx.run(entrada, |ctx| tela.mostrar(ctx));

@@ -12,10 +12,8 @@ use leitura_just_in_time::pdf::{
 };
 use leitura_just_in_time::ui::componentes;
 use leitura_just_in_time::ui::leitura::{self, ModoLeitura, Zoom};
+use leitura_just_in_time::ui::telas::fixacao::{self, AcaoFixacao, EstadoPergunta, TelaFixacao};
 use leitura_just_in_time::ui::tema;
-use leitura_just_in_time::ui::telas::fixacao::{
-    self, AcaoFixacao, EstadoPergunta, TelaFixacao,
-};
 
 fn rgb(cor: Color32) -> (u8, u8, u8) {
     let [r, g, b, _] = cor.to_array();
@@ -42,11 +40,7 @@ fn coletar_shape(shape: &egui::Shape, textos: &mut Vec<String>) {
     }
 }
 
-fn executar(
-    tela: &mut TelaFixacao,
-    ctx: &egui::Context,
-    eventos: Vec<Event>,
-) -> Vec<String> {
+fn executar(tela: &mut TelaFixacao, ctx: &egui::Context, eventos: Vec<Event>) -> Vec<String> {
     executar_em(tela, ctx, tela_input(), eventos)
 }
 
@@ -74,11 +68,7 @@ fn aquecer(tela: &mut TelaFixacao, ctx: &egui::Context) -> Vec<String> {
     aquecer_em(tela, ctx, tela_input())
 }
 
-fn aquecer_em(
-    tela: &mut TelaFixacao,
-    ctx: &egui::Context,
-    tela_rect: Rect,
-) -> Vec<String> {
+fn aquecer_em(tela: &mut TelaFixacao, ctx: &egui::Context, tela_rect: Rect) -> Vec<String> {
     let _ = executar_em(tela, ctx, tela_rect, Vec::new());
     executar_em(tela, ctx, tela_rect, Vec::new())
 }
@@ -87,12 +77,7 @@ fn clicar(tela: &mut TelaFixacao, ctx: &egui::Context, pos: Pos2) {
     clicar_em(tela, ctx, tela_input(), pos);
 }
 
-fn clicar_em(
-    tela: &mut TelaFixacao,
-    ctx: &egui::Context,
-    tela_rect: Rect,
-    pos: Pos2,
-) {
+fn clicar_em(tela: &mut TelaFixacao, ctx: &egui::Context, tela_rect: Rect, pos: Pos2) {
     for pressed in [true, false] {
         let _ = executar_em(
             tela,
@@ -110,7 +95,6 @@ fn clicar_em(
         );
     }
 }
-
 
 #[derive(Default)]
 struct MotorFake {
@@ -148,7 +132,7 @@ impl MotorPdf for MotorFake {
         let largura = (200.0 * escala).round().max(1.0) as usize;
         let altura = (280.0 * escala).round().max(1.0) as usize;
         let mut rgba = vec![0u8; largura * altura * 4];
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel.copy_from_slice(&[0xEC, 0xE8, 0xDF, 0xFF]);
         }
         Ok(PaginaRenderizada {
@@ -325,7 +309,10 @@ fn tokens_e_medidas_da_ficha_04_fixacao() {
     assert_eq!(geo.perguntas.len(), 3);
 
     let p2 = &geo.perguntas[1];
-    assert_eq!(p2.textarea.expect("textarea da pergunta ativa").height(), 88.0);
+    assert_eq!(
+        p2.textarea.expect("textarea da pergunta ativa").height(),
+        88.0
+    );
     assert_eq!(p2.botao_revelar.expect("botão revelar").height(), 32.0);
     assert_eq!(p2.botao_verificar.expect("botão verificar").height(), 32.0);
     assert!(
@@ -446,13 +433,11 @@ fn verificar_resposta_vazia_mostra_validacao_e_nao_registra() {
     assert_eq!(tela.perguntas[1].estado, EstadoPergunta::Ativa);
     assert_eq!(tela.respondidas(), 1);
     assert_eq!(tela.progresso_label(), "1 de 3 respondidas");
-    assert!(
-        tela.estado_local
-            .respostas
-            .values()
-            .all(|resposta| !resposta.verificada
-                || resposta.texto_usuario != "")
-    );
+    assert!(tela
+        .estado_local
+        .respostas
+        .values()
+        .all(|resposta| !resposta.verificada || !resposta.texto_usuario.is_empty()));
     let textos = executar(&mut tela, &ctx, Vec::new());
     let unido = textos.join(" ");
     assert!(
@@ -586,7 +571,11 @@ fn chip_pagina_sincroniza_pdf_sem_revelar_gabarito() {
     assert!(!tela.perguntas[1].gabarito_revelado);
     assert_eq!(tela.perguntas[1].estado, EstadoPergunta::Ativa);
     assert_eq!(tela.progresso_label(), "1 de 3 respondidas");
-    assert!(tela.estado_local.respostas.values().all(|r| !r.verificada || r.texto_usuario != ""));
+    assert!(tela
+        .estado_local
+        .respostas
+        .values()
+        .all(|r| !r.verificada || !r.texto_usuario.is_empty()));
 
     let textos = executar(&mut tela, &ctx, Vec::new());
     let unido = textos.join(" ");
@@ -614,7 +603,14 @@ Arquitetura é sobre trade-offs entre características.
 "#;
     let relatorio: RelatorioCapitulo = parse_relatorio(md, Some(14));
     assert_eq!(relatorio.perguntas.len(), 3);
-    assert_eq!(relatorio.perguntas[1].citacao.as_ref().unwrap().pagina_pdf_inicio, Some(44));
+    assert_eq!(
+        relatorio.perguntas[1]
+            .citacao
+            .as_ref()
+            .unwrap()
+            .pagina_pdf_inicio,
+        Some(44)
+    );
 
     let mut estado = EstadoLocal::default();
     estado::registrar_resposta(
@@ -790,8 +786,8 @@ fn fallback_textual_desenha_texto_e_aviso_na_folha() {
     let ctx = egui::Context::default();
     ctx.set_pixels_per_point(1.0);
     let mut textos = vec![String::new(); 100];
-    textos[64] = "Conteúdo textual extraído da folha 65 sobre características implícitas."
-        .to_string();
+    textos[64] =
+        "Conteúdo textual extraído da folha 65 sobre características implícitas.".to_string();
     let motor = Arc::new(MotorFallback::novo(100, textos));
     let mut tela = TelaFixacao::da_fixture().com_motor(motor);
     let textos = aquecer(&mut tela, &ctx);
@@ -837,7 +833,9 @@ fn chip_sem_coordenadas_exibe_marcador_de_pagina_sincronizada() {
     assert_eq!(tela.pdf.pagina_atual, 66);
     let textos = executar(&mut tela, &ctx, Vec::new());
     assert!(
-        !textos.join(" ").contains(fixacao::MARCADOR_PAGINA_SINCRONIZADA),
+        !textos
+            .join(" ")
+            .contains(fixacao::MARCADOR_PAGINA_SINCRONIZADA),
         "página sem sincronização não deve mostrar marcador"
     );
 
@@ -851,7 +849,10 @@ fn chip_sem_coordenadas_exibe_marcador_de_pagina_sincronizada() {
         unido.contains(fixacao::MARCADOR_PAGINA_SINCRONIZADA),
         "salto sem coordenadas deveria mostrar marcador no topo da folha: {unido}"
     );
-    assert!(unido.contains("folha 65"), "marcador deveria citar a folha: {unido}");
+    assert!(
+        unido.contains("folha 65"),
+        "marcador deveria citar a folha: {unido}"
+    );
 }
 
 #[test]
@@ -941,7 +942,9 @@ Texto de apoio do capítulo.
     let destaque_antes = tela.pdf.destaque_texto.clone();
 
     let geo = tela.geometria();
-    let revelar = geo.perguntas[0].botao_revelar.expect("botão Revelar gabarito");
+    let revelar = geo.perguntas[0]
+        .botao_revelar
+        .expect("botão Revelar gabarito");
     clicar(&mut tela, &ctx, revelar.center());
 
     assert!(tela.perguntas[0].gabarito_revelado);
@@ -1048,8 +1051,14 @@ fn zoom_amplia_folha_com_scroll_e_ajustar_largura_ajusta_ao_viewport() {
         geo200.viewport_pdf.center(),
         egui::vec2(-300.0, -400.0),
     );
-    assert!(tela.scroll_pdf > 0.0, "roda deveria rolar o painel PDF verticalmente");
-    assert!(tela.scroll_pdf_x > 0.0, "roda horizontal deveria rolar a folha ampliada");
+    assert!(
+        tela.scroll_pdf > 0.0,
+        "roda deveria rolar o painel PDF verticalmente"
+    );
+    assert!(
+        tela.scroll_pdf_x > 0.0,
+        "roda horizontal deveria rolar a folha ampliada"
+    );
     let geo_scroll = tela.geometria();
     assert!(geo_scroll.folha_pdf.top() < topo_antes);
     assert!(geo_scroll.folha_pdf.left() < esquerda_antes);
@@ -1116,7 +1125,10 @@ fn pergunta_sem_citacao_nao_inventa_chip() {
     ctx.set_pixels_per_point(1.0);
     let textos = aquecer(&mut tela, &ctx);
     let unido = textos.join(" ");
-    assert!(!unido.contains("p. 15"), "não deve inventar chip p. 15: {unido}");
+    assert!(
+        !unido.contains("p. 15"),
+        "não deve inventar chip p. 15: {unido}"
+    );
     let geo = tela.geometria();
     assert!(
         geo.perguntas[0].chip_pagina.is_none(),
@@ -1168,7 +1180,10 @@ fn chip_pagina_clampa_para_total_de_folhas() {
     );
     let textos = executar(&mut tela, &ctx, Vec::new());
     let unido = textos.join(" ");
-    assert!(unido.contains("100 / 100"), "contador deve mostrar 100 / 100: {unido}");
+    assert!(
+        unido.contains("100 / 100"),
+        "contador deve mostrar 100 / 100: {unido}"
+    );
 }
 
 #[test]
@@ -1187,7 +1202,10 @@ fn controle_de_modo_oculta_perguntas_e_expande_leitor() {
     let geo_pdf = tela.geometria();
     assert!(geo_pdf.central.width() <= 0.1);
     assert_eq!(geo_pdf.painel_pdf.left(), fixacao::LARGURA_SIDEBAR);
-    assert_eq!(geo_pdf.painel_pdf.width(), 1440.0 - fixacao::LARGURA_SIDEBAR);
+    assert_eq!(
+        geo_pdf.painel_pdf.width(),
+        1440.0 - fixacao::LARGURA_SIDEBAR
+    );
     assert!(geo_pdf.viewport_pdf.width() > largura_viewport_normal);
     assert!(geo_pdf.painel_pdf.left() < painel_left_normal);
     assert!(geo_pdf.perguntas.is_empty());
@@ -1230,7 +1248,10 @@ fn busca_interna_chama_motor_e_navega_para_folha() {
         trecho: "trecho encontrado sobre trade-offs".to_string(),
     }];
     let consultas = Arc::new(Mutex::new(Vec::new()));
-    let motor = Arc::new(MotorBusca { inner: motor, consultas: consultas.clone() });
+    let motor = Arc::new(MotorBusca {
+        inner: motor,
+        consultas: consultas.clone(),
+    });
     let mut tela = TelaFixacao::de_relatorio_com_contexto(
         &relatorio,
         &EstadoLocal::default(),
@@ -1428,15 +1449,28 @@ fn botoes_da_barra_pdf_funcionam_em_960x640() {
     let _ = executar_em(&mut tela, &ctx, tela_rect, Vec::new());
     let geo = tela.geometria();
     clicar_em(&mut tela, &ctx, tela_rect, geo.botao_zoom_mais.center());
-    assert_eq!(tela.preferencias.zoom, Zoom::Pct(120), "zoom mais deveria ampliar 110% -> 120%");
+    assert_eq!(
+        tela.preferencias.zoom,
+        Zoom::Pct(120),
+        "zoom mais deveria ampliar 110% -> 120%"
+    );
 
     let geo = tela.geometria();
     clicar_em(&mut tela, &ctx, tela_rect, geo.botao_zoom_menos.center());
-    assert_eq!(tela.preferencias.zoom, Zoom::Pct(110), "zoom menos deveria reduzir 120% -> 110%");
+    assert_eq!(
+        tela.preferencias.zoom,
+        Zoom::Pct(110),
+        "zoom menos deveria reduzir 120% -> 110%"
+    );
 
     let pagina_antes = tela.pdf.pagina_atual;
     let geo = tela.geometria();
-    clicar_em(&mut tela, &ctx, tela_rect, geo.botao_proxima_pagina.center());
+    clicar_em(
+        &mut tela,
+        &ctx,
+        tela_rect,
+        geo.botao_proxima_pagina.center(),
+    );
     assert_eq!(
         tela.pdf.pagina_atual,
         pagina_antes + 1,
@@ -1444,10 +1478,14 @@ fn botoes_da_barra_pdf_funcionam_em_960x640() {
     );
 
     let geo = tela.geometria();
-    clicar_em(&mut tela, &ctx, tela_rect, geo.botao_pagina_anterior.center());
+    clicar_em(
+        &mut tela,
+        &ctx,
+        tela_rect,
+        geo.botao_pagina_anterior.center(),
+    );
     assert_eq!(
-        tela.pdf.pagina_atual,
-        pagina_antes,
+        tela.pdf.pagina_atual, pagina_antes,
         "página anterior deveria voltar"
     );
 
@@ -1463,7 +1501,12 @@ fn botoes_da_barra_pdf_funcionam_em_960x640() {
     assert!(tela.pdf.busca_aberta, "buscar deveria abrir a busca");
 
     let geo = tela.geometria();
-    clicar_em(&mut tela, &ctx, tela_rect, geo.botao_ajustar_largura.center());
+    clicar_em(
+        &mut tela,
+        &ctx,
+        tela_rect,
+        geo.botao_ajustar_largura.center(),
+    );
     assert_eq!(
         tela.preferencias.zoom,
         Zoom::Largura,
@@ -1590,7 +1633,10 @@ fn render_usa_tamanho_exibido_vezes_ppp_e_aguarda_resize_estabilizar() {
     ctx.set_pixels_per_point(1.0);
     executar_instante_fix(&mut tela, &ctx, 1440.0, 900.0, 0.0);
     let quantidade_inicial = pedidos.lock().unwrap().len();
-    assert_eq!(quantidade_inicial, 1, "primeiro quadro deveria renderizar uma vez");
+    assert_eq!(
+        quantidade_inicial, 1,
+        "primeiro quadro deveria renderizar uma vez"
+    );
     let folha = tela.geometria().folha_pdf;
     let escala_1 = pedidos.lock().unwrap().last().unwrap().1;
     let largura_1 = (595.0 * escala_1).round();
@@ -1631,13 +1677,7 @@ fn render_usa_tamanho_exibido_vezes_ppp_e_aguarda_resize_estabilizar() {
     let base = pedidos.lock().unwrap().len();
     for indice in 1..=10 {
         let largura = 1440.0 - indice as f32;
-        executar_instante_fix(
-            &mut tela,
-            &ctx,
-            largura,
-            900.0,
-            0.8 + indice as f64 * 0.016,
-        );
+        executar_instante_fix(&mut tela, &ctx, largura, 900.0, 0.8 + indice as f64 * 0.016);
     }
     assert!(
         pedidos.lock().unwrap().len() <= base + 1,
@@ -1685,11 +1725,7 @@ fn barra_pdf_hibrida_e_pdf_sem_sobreposicao_nas_larguras_com_contador_longo() {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(1.0);
         let mut tela = TelaFixacao::da_fixture();
-        let _ = aquecer_em(
-            &mut tela,
-            &ctx,
-            tela_input_com_tamanho(largura, 800.0),
-        );
+        let _ = aquecer_em(&mut tela, &ctx, tela_input_com_tamanho(largura, 800.0));
         assert_eq!(
             tela.geometria().controle_modo.width(),
             esperado,
@@ -1776,8 +1812,7 @@ fn zoom_menos_nao_amplia_ajuste_abaixo_de_50_e_mais_nao_reduz_acima_de_300() {
         "mais abaixo de 50% deveria ir para o próximo múltiplo mínimo de 10, 50%"
     );
 
-    let mut tela = TelaFixacao::da_fixture()
-        .com_motor(Arc::new(MotorPaginaPequena));
+    let mut tela = TelaFixacao::da_fixture().com_motor(Arc::new(MotorPaginaPequena));
     tela.preferencias.modo = ModoLeitura::Pdf;
     let _ = aquecer(&mut tela, &ctx);
     assert!(
@@ -1884,7 +1919,11 @@ fn render_usa_textura_existente_esticada_enquanto_espera_resize_e_zoom() {
 
     ctx.set_pixels_per_point(1.5);
     let saida = executar_instante_fix_saida(&mut tela, &ctx, 1440.0, 900.0, 0.2);
-    assert_eq!(pedidos.lock().unwrap().len(), 1, "resize ainda aguarda render");
+    assert_eq!(
+        pedidos.lock().unwrap().len(),
+        1,
+        "resize ainda aguarda render"
+    );
     let folha = tela.geometria().folha_pdf;
     let bounds = meshes_da_saida(&saida);
     assert!(
@@ -1899,7 +1938,11 @@ fn render_usa_textura_existente_esticada_enquanto_espera_resize_e_zoom() {
 
     tela.preferencias.zoom = Zoom::Pct(100);
     let saida = executar_instante_fix_saida(&mut tela, &ctx, 1440.0, 900.0, 0.3);
-    assert_eq!(pedidos.lock().unwrap().len(), 1, "zoom ainda aguarda render");
+    assert_eq!(
+        pedidos.lock().unwrap().len(),
+        1,
+        "zoom ainda aguarda render"
+    );
     let folha = tela.geometria().folha_pdf;
     let bounds = meshes_da_saida(&saida);
     assert!(
@@ -1974,7 +2017,10 @@ fn trocar_modo_zoom_e_ajustar_largura_preservam_numero_editado_no_contador() {
         Some("12"),
         "mudar o zoom não deveria apagar o número em edição no contador"
     );
-    assert!(tela.foco_pagina_pdf, "foco do contador deveria continuar ativo");
+    assert!(
+        tela.foco_pagina_pdf,
+        "foco do contador deveria continuar ativo"
+    );
     let _ = executar(&mut tela, &ctx, vec![Event::Text("3".to_string())]);
     assert_eq!(tela.pdf.pagina_editando.as_deref(), Some("123"));
 
@@ -1985,7 +2031,10 @@ fn trocar_modo_zoom_e_ajustar_largura_preservam_numero_editado_no_contador() {
         Some("123"),
         "trocar o modo não deveria apagar o número em edição no contador"
     );
-    assert!(tela.foco_pagina_pdf, "foco do contador deveria continuar ativo");
+    assert!(
+        tela.foco_pagina_pdf,
+        "foco do contador deveria continuar ativo"
+    );
 
     let geo = tela.geometria();
     clicar(&mut tela, &ctx, geo.botao_ajustar_largura.center());
@@ -1994,7 +2043,10 @@ fn trocar_modo_zoom_e_ajustar_largura_preservam_numero_editado_no_contador() {
         Some("123"),
         "ajustar à largura não deveria apagar o número em edição no contador"
     );
-    assert!(tela.foco_pagina_pdf, "foco do contador deveria continuar ativo");
+    assert!(
+        tela.foco_pagina_pdf,
+        "foco do contador deveria continuar ativo"
+    );
 }
 
 #[test]
@@ -2026,14 +2078,25 @@ fn teclas_nao_mexem_no_pdf_com_o_painel_oculto() {
     assert_eq!(tela.preferencias.modo, ModoLeitura::Texto);
     for evento in teclas() {
         let _ = executar(&mut tela, &ctx, vec![evento]);
-        assert_eq!(tela.pdf.pagina_editando.as_deref(), Some("12"), "contador oculto");
-        assert_eq!(tela.pdf.pagina_atual, pagina_inicial, "página não muda às escondidas");
+        assert_eq!(
+            tela.pdf.pagina_editando.as_deref(),
+            Some("12"),
+            "contador oculto"
+        );
+        assert_eq!(
+            tela.pdf.pagina_atual, pagina_inicial,
+            "página não muda às escondidas"
+        );
     }
 
     // De volta ao Híbrido, o número digitado continua lá e o Enter volta a valer.
     let alvo = tela.geometria().segmentos_modo[1].center();
     clicar(&mut tela, &ctx, alvo);
-    let _ = executar(&mut tela, &ctx, teclas().into_iter().skip(1).take(1).collect());
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        teclas().into_iter().skip(1).take(1).collect(),
+    );
     assert_eq!(tela.pdf.pagina_atual, 12);
 
     let alvo = tela.geometria().botao_buscar_pdf.center();
