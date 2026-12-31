@@ -116,6 +116,20 @@ pub(crate) fn gerar_buffer_branco(escala: f32) -> (usize, usize, Vec<u8>) {
     (largura, altura, rgba)
 }
 
+pub(crate) fn remover_acento(caractere: char) -> char {
+    match caractere {
+        'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        'ñ' => 'n',
+        'ý' | 'ÿ' => 'y',
+        outro => outro,
+    }
+}
+
 pub(crate) fn ocorrencias_trechos(texto: &str, consulta: &str) -> Vec<String> {
     let consulta = consulta.trim();
     if consulta.is_empty() || texto.is_empty() {
@@ -123,7 +137,7 @@ pub(crate) fn ocorrencias_trechos(texto: &str, consulta: &str) -> Vec<String> {
     }
     let mut consulta_lower = String::with_capacity(consulta.len());
     for caractere in consulta.chars() {
-        consulta_lower.extend(caractere.to_lowercase());
+        consulta_lower.extend(caractere.to_lowercase().map(remover_acento));
     }
     if consulta_lower.is_empty() {
         return Vec::new();
@@ -134,7 +148,7 @@ pub(crate) fn ocorrencias_trechos(texto: &str, consulta: &str) -> Vec<String> {
     for (indice_original, caractere) in texto.char_indices() {
         mapa.push((texto_lower.len(), indice_original));
         for minusculo in caractere.to_lowercase() {
-            texto_lower.push(minusculo);
+            texto_lower.push(remover_acento(minusculo));
         }
     }
     mapa.push((texto_lower.len(), texto.len()));

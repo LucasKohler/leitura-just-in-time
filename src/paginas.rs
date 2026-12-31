@@ -3,7 +3,9 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::modelos::{BlocoRelatorio, FormatoLivro, MapaLivro, RelatorioCapitulo};
+use crate::modelos::{
+    BlocoRelatorio, CitacaoPagina, ConceitoIndice, FormatoLivro, MapaLivro, RelatorioCapitulo,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaginasDisponiveis {
@@ -63,8 +65,20 @@ impl PaginasDisponiveis {
 
         let mut citadas = BTreeSet::new();
         if let Some(relatorio) = relatorio {
-            for bloco in &relatorio.blocos {
+            // A faixa escrita em PDF já vale pelo cabeçalho: a impressa que a acompanha não é citação.
+            let impressa_do_cabecalho = faixa_cabecalho
+                .and_then(|_| texto_do_cabecalho(relatorio))
+                .and_then(par_do_texto_cabecalho)
+                .map(|par| par.impressa);
+            for (indice, bloco) in relatorio.blocos.iter().enumerate() {
                 for citacao in citacoes_do_bloco(bloco) {
+                    if indice == 1 && impressa_do_cabecalho.is_some() {
+                        let inicio = citacao.pagina_impressa_inicio;
+                        let impressa = inicio.zip(citacao.pagina_impressa_fim.or(inicio));
+                        if impressa == impressa_do_cabecalho {
+                            continue;
+                        }
+                    }
                     adicionar_citacao(&mut citadas, citacao, offset, total);
                 }
             }
@@ -194,6 +208,9 @@ impl PaginasDisponiveis {
 
     pub fn rotulo_contador(&self, pagina: u32, total_paginas: usize) -> String {
         if !self.ilimitada {
+            if self.folha_anterior_a_numeracao_impressa(pagina) {
+                return format!("PDF {pagina}");
+            }
             if let Some((inicio, fim)) = self.faixa {
                 let impresso = self.numero_impresso(pagina);
                 if pagina < inicio || pagina > fim {
@@ -207,6 +224,21 @@ impl PaginasDisponiveis {
         }
         let total = total_paginas.max(1);
         format!("{pagina} / {total}")
+    }
+
+    pub fn rotulo_pagina(&self, pagina: u32) -> String {
+        if self.folha_anterior_a_numeracao_impressa(pagina) {
+            format!("PDF {pagina}")
+        } else {
+            format!("p. {}", self.numero_impresso(pagina))
+        }
+    }
+
+    fn folha_anterior_a_numeracao_impressa(&self, pagina: u32) -> bool {
+        match self.offset_pdf {
+            Some(offset) if offset > 0 => pagina as i64 <= offset as i64,
+            _ => false,
+        }
     }
 
     pub fn rodape_sincronia(&self, pagina: u32) -> Option<String> {
@@ -225,6 +257,214 @@ impl PaginasDisponiveis {
             None => impressa,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DestinoConceito {
+    pub rotulo: String,
+    pub pagina_pdf: Option<u32>,
+    pub disponivel: bool,
+}
+
+pub(crate) fn converter_pagina(pagina_impressa: u32, offset: Option<i32>) -> Option<u32> {
+    converter_impressa(pagina_impressa, offset)
+}
+
+pub(crate) fn rotulo_intervalo(prefixo: &str, inicio: u32, fim: Option<u32>) -> String {
+    match fim {
+        Some(f) if f != inicio && inicio > 0 => format!("{prefixo} {inicio}–{f}"),
+        _ => format!("{prefixo} {inicio}"),
+    }
+}
+
+fn numeros_do_texto(texto: &str) -> Vec<u32> {
+    let mut numeros = Vec::new();
+    let mut atual = String::new();
+    for caractere in texto.chars() {
+        if caractere.is_ascii_digit() {
+            atual.push(caractere);
+        } else if !atual.is_empty() {
+            if let Ok(numero) = atual.parse::<u32>() {
+                numeros.push(numero);
+            }
+            atual.clear();
+        }
+    }
+    if !atual.is_empty() {
+        if let Ok(numero) = atual.parse::<u32>() {
+            numeros.push(numero);
+        }
+    }
+    numeros
+}
+
+fn capitulos_declarados_do_conceito(conceito: &ConceitoIndice) -> Vec<u32> {
+    conceito
+        .capitulos
+        .iter()
+        .flat_map(|capitulo| numeros_do_texto(capitulo))
+        .filter(|numero| *numero > 0)
+        .collect()
+}
+
+fn converter_pagina_por_capitulo(
+    pagina_impressa: u32,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, u32, Option<i32>)],
+    declarados: &[u32],
+) -> Option<u32> {
+    let do_declarado = capitulos
+        .iter()
+        .filter(|(numero, _, _, _)| declarados.contains(numero))
+        .find(|(_, inicio, fim, _)| pagina_impressa >= *inicio && pagina_impressa <= *fim)
+        .or_else(|| {
+            capitulos
+                .iter()
+                .find(|(numero, _, _, _)| declarados.contains(numero))
+        })
+        .and_then(|(_, _, _, offset)| *offset);
+    let da_faixa = capitulos
+        .iter()
+        .find(|(_, inicio, fim, _)| pagina_impressa >= *inicio && pagina_impressa <= *fim)
+        .and_then(|(_, _, _, offset)| *offset);
+    converter_pagina(pagina_impressa, do_declarado.or(da_faixa).or(offset))
+}
+
+fn destino_de_citacao(
+    citacao: &CitacaoPagina,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, u32, Option<i32>)],
+    declarados: &[u32],
+) -> DestinoConceito {
+    let explicita_pdf = citacao.explicita_pdf
+        || (citacao.pagina_impressa_inicio.is_none() && citacao.pagina_pdf_inicio.is_some());
+    if explicita_pdf {
+        let inicio = citacao
+            .pagina_pdf_inicio
+            .or(citacao.pagina_impressa_inicio)
+            .unwrap_or(0);
+        let fim = citacao.pagina_pdf_fim.or(citacao.pagina_pdf_inicio);
+        return DestinoConceito {
+            rotulo: rotulo_intervalo("PDF", inicio, fim),
+            pagina_pdf: citacao.pagina_pdf_inicio.filter(|pagina| *pagina > 0),
+            disponivel: true,
+        };
+    }
+    let inicio = citacao
+        .pagina_impressa_inicio
+        .or(citacao.pagina_pdf_inicio)
+        .unwrap_or(0);
+    let fim = citacao
+        .pagina_impressa_fim
+        .or(citacao.pagina_impressa_inicio);
+    let pagina_pdf = converter_pagina_por_capitulo(inicio, offset, capitulos, declarados)
+        .or(citacao.pagina_pdf_inicio)
+        .filter(|pagina| *pagina > 0);
+    DestinoConceito {
+        rotulo: rotulo_intervalo("p.", inicio, fim),
+        pagina_pdf,
+        disponivel: true,
+    }
+}
+
+fn destinos_das_paginas_texto(
+    paginas: &str,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, u32, Option<i32>)],
+    declarados: &[u32],
+) -> Vec<DestinoConceito> {
+    let mut destinos = Vec::new();
+    for pedaco in paginas.split([',', ';']) {
+        let token = pedaco.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let numeros = numeros_do_texto(token);
+        if numeros.is_empty() {
+            continue;
+        }
+        let explicita_pdf = token.to_lowercase().contains("pdf");
+        if explicita_pdf {
+            let inicio = numeros[0];
+            let fim = numeros.get(1).copied();
+            destinos.push(DestinoConceito {
+                rotulo: rotulo_intervalo("PDF", inicio, fim),
+                pagina_pdf: Some(inicio).filter(|pagina| *pagina > 0),
+                disponivel: true,
+            });
+        } else {
+            let inicio = numeros[0];
+            let fim = numeros.get(1).copied();
+            destinos.push(DestinoConceito {
+                rotulo: rotulo_intervalo("p.", inicio, fim),
+                pagina_pdf: converter_pagina_por_capitulo(inicio, offset, capitulos, declarados),
+                disponivel: true,
+            });
+        }
+    }
+    destinos
+}
+
+pub(crate) fn destinos_do_conceito(
+    conceito: &ConceitoIndice,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, u32, Option<i32>)],
+) -> Vec<DestinoConceito> {
+    let declarados = capitulos_declarados_do_conceito(conceito);
+    if !conceito.citacoes.is_empty() {
+        return conceito
+            .citacoes
+            .iter()
+            .map(|citacao| destino_de_citacao(citacao, offset, capitulos, &declarados))
+            .collect();
+    }
+    destinos_das_paginas_texto(&conceito.paginas, offset, capitulos, &declarados)
+}
+
+pub(crate) fn capitulos_do_mapa(
+    mapa: &MapaLivro,
+    disponiveis: &[(u32, PaginasDisponiveis)],
+) -> Vec<(u32, u32, u32, Option<i32>)> {
+    mapa.capitulos
+        .iter()
+        .filter_map(|capitulo| {
+            if capitulo.paginas_inicio == 0 || capitulo.paginas_fim < capitulo.paginas_inicio {
+                return None;
+            }
+            let offset = disponiveis
+                .iter()
+                .find(|(numero, _)| *numero == capitulo.numero)
+                .and_then(|(_, paginas)| paginas.offset_pdf())
+                .or_else(|| {
+                    let pdf = capitulo.pagina_pdf_inicio.filter(|pagina| *pagina > 0)?;
+                    i32::try_from(pdf as i64 - capitulo.paginas_inicio as i64).ok()
+                });
+            Some((
+                capitulo.numero,
+                capitulo.paginas_inicio,
+                capitulo.paginas_fim,
+                offset,
+            ))
+        })
+        .collect()
+}
+
+pub(crate) fn pagina_do_conceito_disponivel(
+    conceito: &ConceitoIndice,
+    offset: Option<i32>,
+    capitulos: &[(u32, u32, u32, Option<i32>)],
+    disponiveis: &[(u32, PaginasDisponiveis)],
+) -> Option<u32> {
+    destinos_do_conceito(conceito, offset, capitulos)
+        .into_iter()
+        .filter(|destino| destino.disponivel)
+        .find_map(|destino| {
+            let pagina = destino.pagina_pdf?;
+            disponiveis
+                .iter()
+                .any(|(_, paginas)| paginas.contem(pagina))
+                .then_some(pagina)
+        })
 }
 
 fn citacoes_do_bloco(bloco: &BlocoRelatorio) -> &[crate::modelos::CitacaoPagina] {
@@ -315,7 +555,7 @@ fn converter_impressa(pagina: u32, offset: Option<i32>) -> Option<u32> {
 fn texto_do_cabecalho(relatorio: &RelatorioCapitulo) -> Option<&str> {
     let mut blocos = relatorio.blocos.iter();
     match blocos.next()? {
-        BlocoRelatorio::Heading { .. } => {}
+        BlocoRelatorio::Heading { nivel: 1, .. } => {}
         _ => return None,
     }
     match blocos.next()? {
@@ -339,23 +579,27 @@ pub fn derivar_offset_do_cabecalho_valido(
     total_paginas: usize,
 ) -> Option<i32> {
     let texto = texto_do_cabecalho(relatorio)?;
-    let offset = derivar_offset_do_texto_cabecalho(texto)?;
-    let (inicio, fim) = parse_faixa_cabecalho_texto(texto, Some(offset))?;
+    let par = par_do_texto_cabecalho(texto)?;
     let total = total_paginas.min(u32::MAX as usize) as u32;
-    validar_faixa_cabecalho(inicio, fim, total)?;
-    Some(offset)
+    validar_faixa_cabecalho(par.pdf.0, par.pdf.1, total)?;
+    derivar_offset_do_par(&par)
 }
 
-fn derivar_offset_do_texto_cabecalho(texto: &str) -> Option<i32> {
+struct ParFaixaCabecalho {
+    impressa: (u32, u32),
+    pdf: (u32, u32),
+}
+
+fn par_do_texto_cabecalho(texto: &str) -> Option<ParFaixaCabecalho> {
     static RE: OnceLock<Regex> = OnceLock::new();
+    static RE_PDF: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
         Regex::new(
             r"(?i)p(?:á|a)ginas\s+(\d+)(?:\s*[-–—−]\s*(\d+))?(?:\s*\(([^)]*?PDF\s+\d+(?:\s*[-–—−]\s*\d+)?)[^)]*\))?",
         )
-        .expect("regex offset do cabeçalho")
+        .expect("regex par do cabeçalho")
     });
     let c = re.captures(texto)?;
-    let contexto_pdf = c.get(3)?.as_str();
     let inicio_impresso = c[1].parse::<u32>().ok()?;
     let fim_impresso = c
         .get(2)
@@ -364,7 +608,7 @@ fn derivar_offset_do_texto_cabecalho(texto: &str) -> Option<i32> {
     if inicio_impresso == 0 || fim_impresso < inicio_impresso {
         return None;
     }
-    static RE_PDF: OnceLock<Regex> = OnceLock::new();
+    let contexto_pdf = c.get(3)?.as_str();
     let re_pdf = RE_PDF.get_or_init(|| {
         Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?").expect("regex PDF do cabeçalho")
     });
@@ -377,19 +621,33 @@ fn derivar_offset_do_texto_cabecalho(texto: &str) -> Option<i32> {
     if inicio_pdf == 0 || fim_pdf < inicio_pdf {
         return None;
     }
-    let extensao_impressa = fim_impresso - inicio_impresso;
-    let extensao_pdf = fim_pdf - inicio_pdf;
-    if extensao_impressa != extensao_pdf {
+    Some(ParFaixaCabecalho {
+        impressa: (inicio_impresso, fim_impresso),
+        pdf: (inicio_pdf, fim_pdf),
+    })
+}
+
+fn derivar_offset_do_par(par: &ParFaixaCabecalho) -> Option<i32> {
+    if (par.impressa.1 - par.impressa.0) != (par.pdf.1 - par.pdf.0) {
         return None;
     }
-    let offset = inicio_pdf as i64 - inicio_impresso as i64;
+    let offset = par.pdf.0 as i64 - par.impressa.0 as i64;
     i32::try_from(offset).ok()
+}
+
+fn derivar_offset_do_texto_cabecalho(texto: &str) -> Option<i32> {
+    let par = par_do_texto_cabecalho(texto)?;
+    derivar_offset_do_par(&par)
 }
 
 fn parse_faixa_cabecalho_texto(texto: &str, offset: Option<i32>) -> Option<(u32, u32)> {
     static RE_SO_PDF: OnceLock<Regex> = OnceLock::new();
     static RE_IMPRESSA_PDF: OnceLock<Regex> = OnceLock::new();
     static RE_PDF: OnceLock<Regex> = OnceLock::new();
+
+    if let Some(par) = par_do_texto_cabecalho(texto) {
+        return Some(par.pdf);
+    }
 
     let re_so_pdf = RE_SO_PDF.get_or_init(|| {
         Regex::new(r"(?i)p(?:á|a)ginas\s+do\s+PDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
@@ -405,10 +663,8 @@ fn parse_faixa_cabecalho_texto(texto: &str, offset: Option<i32>) -> Option<(u32,
     }
 
     let re_impressa_pdf = RE_IMPRESSA_PDF.get_or_init(|| {
-        Regex::new(
-            r"(?i)p(?:á|a)ginas\s+(\d+)(?:\s*[-–—−]\s*(\d+))?(?:\s*\(([^)]*?PDF\s+\d+(?:\s*[-–—−]\s*\d+)?)[^)]*\))?",
-        )
-        .expect("regex faixa cabeçalho impressa/PDF")
+        Regex::new(r"(?i)p(?:á|a)ginas\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
+            .expect("regex faixa cabeçalho impressa/PDF")
     });
     if let Some(c) = re_impressa_pdf.captures(texto) {
         let inicio_impresso = c[1].parse::<u32>().ok()?;
@@ -416,22 +672,6 @@ fn parse_faixa_cabecalho_texto(texto: &str, offset: Option<i32>) -> Option<(u32,
             .get(2)
             .and_then(|m| m.as_str().parse::<u32>().ok())
             .unwrap_or(inicio_impresso);
-        if let Some(pdf_texto) = c.get(3).map(|m| m.as_str()) {
-            let re_pdf = RE_PDF.get_or_init(|| {
-                Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
-                    .expect("regex PDF no cabeçalho")
-            });
-            if let Some(capt) = re_pdf.captures(pdf_texto) {
-                let inicio = capt[1].parse::<u32>().ok()?;
-                let fim = capt
-                    .get(2)
-                    .and_then(|m| m.as_str().parse::<u32>().ok())
-                    .unwrap_or(inicio);
-                if inicio <= fim && inicio > 0 {
-                    return Some((inicio, fim));
-                }
-            }
-        }
         if inicio_impresso <= fim_impresso && inicio_impresso > 0 {
             let inicio = converter_impressa(inicio_impresso, offset)?;
             let fim = converter_impressa(fim_impresso, offset)?;

@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use leitura_just_in_time::captura;
 use leitura_just_in_time::estado::{self, EstadoLocal};
-use leitura_just_in_time::modelos::{PerguntaFixacao, Prioridade, RelatorioCapitulo};
+use leitura_just_in_time::modelos::{FormatoLivro, PerguntaFixacao, Prioridade, RelatorioCapitulo};
+use leitura_just_in_time::paginas::PaginasDisponiveis;
 use leitura_just_in_time::parsers::relatorio::parse_relatorio;
 use leitura_just_in_time::pdf::{
     MotorPdf, OcorrenciaBusca, PaginaRenderizada, RetanguloNormalizado,
@@ -2111,4 +2112,113 @@ fn teclas_nao_mexem_no_pdf_com_o_painel_oculto() {
         assert_eq!(tela.pdf.busca_texto, "ar", "busca do PDF oculta");
         assert_eq!(tela.pdf.pagina_atual, 12);
     }
+}
+
+#[test]
+fn folha_antes_da_numeracao_mostra_pdf_e_digitacao_abre_25() {
+    let md = r#"# Cap. 1 — Antes da numeração
+
+## Perguntas de fixação
+
+1. Primeira? (PDF 5)
+   - resposta: pontos
+2. Segunda? (p. 1)
+   - resposta: pontos
+"#;
+    let relatorio = parse_relatorio(md, Some(24));
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 1, 100, FormatoLivro::Pdf);
+    let mut tela = TelaFixacao::de_relatorio(&relatorio, &EstadoLocal::default())
+        .com_motor(Arc::new(MotorFake::novo(100)));
+    tela.definir_paginas(paginas);
+    tela.ir_para_pagina(5);
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let textos = aquecer(&mut tela, &ctx);
+    assert!(
+        textos.join(" ").contains("PDF 5"),
+        "folha 5 deveria mostrar PDF 5: {textos:?}"
+    );
+
+    tela.ir_para_pagina(25);
+    let textos = executar(&mut tela, &ctx, Vec::new());
+    assert!(
+        textos.join(" ").contains("p. 1"),
+        "folha 25 deveria mostrar p. 1: {textos:?}"
+    );
+
+    tela.ir_para_pagina(5);
+    let _ = executar(&mut tela, &ctx, Vec::new());
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.rotulo_pagina.center());
+    let _ = executar(&mut tela, &ctx, vec![Event::Text("1".to_string())]);
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }],
+    );
+    assert_eq!(
+        tela.pdf.pagina_atual, 25,
+        "digitar 1 deveria abrir a folha 25"
+    );
+}
+
+#[test]
+fn trocar_modo_tira_foco_da_busca_e_seta_passa_pagina() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaFixacao::da_fixture();
+    let _ = aquecer(&mut tela, &ctx);
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.botao_buscar_pdf.center());
+    let _ = executar(&mut tela, &ctx, Vec::new());
+    let _ = executar(&mut tela, &ctx, vec![Event::Text("ar".to_string())]);
+    assert_eq!(tela.pdf.busca_texto, "ar");
+    assert!(tela.pdf.busca_aberta);
+    assert!(tela.foco_busca_pdf);
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.segmentos_modo[0].center());
+    let _ = executar(&mut tela, &ctx, Vec::new());
+    assert_eq!(tela.preferencias.modo, ModoLeitura::Texto);
+    assert_eq!(tela.pdf.busca_texto, "ar", "texto da busca deve continuar");
+    assert!(tela.pdf.busca_aberta, "busca deve continuar aberta");
+    assert!(!tela.foco_busca_pdf, "trocar de modo tira o foco da busca");
+
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.segmentos_modo[1].center());
+    let _ = executar(&mut tela, &ctx, Vec::new());
+    assert_eq!(tela.preferencias.modo, ModoLeitura::Hibrido);
+    assert_eq!(tela.pdf.busca_texto, "ar");
+    assert!(tela.pdf.busca_aberta);
+    assert!(!tela.foco_busca_pdf);
+
+    let pagina_antes = tela.pdf.pagina_atual;
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![Event::Key {
+            key: Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }],
+    );
+    assert_eq!(
+        tela.pdf.pagina_atual,
+        pagina_antes + 1,
+        "com a busca aberta sem foco, seta direita deve passar página"
+    );
+
+    let geo = tela.geometria();
+    let campo = geo.campo_busca_pdf.expect("campo de busca visível");
+    clicar(&mut tela, &ctx, campo.center());
+    let _ = executar(&mut tela, &ctx, Vec::new());
+    assert!(tela.foco_busca_pdf, "clicar no campo deve devolver o foco");
 }

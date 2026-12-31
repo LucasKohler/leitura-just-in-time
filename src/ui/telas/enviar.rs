@@ -786,6 +786,9 @@ impl TelaEnviar {
     }
 
     fn processar_entrada(&mut self, ctx: &Context) {
+        if crate::ui::busca::entrada_bloqueada(ctx) {
+            return;
+        }
         let arquivos_soltos = ctx.input(|entrada| entrada.raw.dropped_files.clone());
         if let Some(caminho) = arquivos_soltos.into_iter().find_map(|arquivo| arquivo.path) {
             self.selecionar_arquivo(caminho);
@@ -856,7 +859,7 @@ impl TelaEnviar {
 
         let fixture = fixtures::envio_livro();
         let breadcrumb: Vec<&str> = fixture.breadcrumb.to_vec();
-        let mut resposta = chrome::desenhar_barra_superior_com_lateral(
+        let mut resposta = chrome::desenhar_barra_superior_com_lateral_e_busca(
             ctx,
             &ConfigChrome {
                 breadcrumb: &breadcrumb,
@@ -866,6 +869,7 @@ impl TelaEnviar {
                 largura_busca: Some(LARGURA_BUSCA),
             },
             self.lateral_visivel,
+            self.carregando,
         );
         if self.carregando && matches!(resposta.acao, Some(chrome::AcaoTopo::Migalha(_))) {
             resposta.acao = None;
@@ -946,13 +950,14 @@ impl TelaEnviar {
             TEXTO_PRIMARIO,
         );
 
-        let clique_fora_campos = ctx.input(|entrada| {
-            entrada.pointer.button_clicked(PointerButton::Primary)
-                && entrada.pointer.interact_pos().is_some_and(|pos| {
-                    !geo.textarea_objetivo.contains(pos)
-                        && !(geo.campo_offset.contains(pos) && !self.offset_desabilitado())
-                })
-        });
+        let clique_fora_campos = !crate::ui::busca::entrada_bloqueada(&ctx)
+            && ctx.input(|entrada| {
+                entrada.pointer.button_clicked(PointerButton::Primary)
+                    && entrada.pointer.interact_pos().is_some_and(|pos| {
+                        !geo.textarea_objetivo.contains(pos)
+                            && !(geo.campo_offset.contains(pos) && !self.offset_desabilitado())
+                    })
+            });
 
         // Rótulo do arquivo e caixa de seleção/drop
         self.desenhar_rotulo(&painter, geo.rotulo_arquivo, fixture.rotulo_arquivo);
