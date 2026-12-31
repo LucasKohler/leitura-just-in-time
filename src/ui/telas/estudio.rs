@@ -4171,6 +4171,7 @@ fn largura_chip(painter: &Painter, citacao: &CitacaoEstudio) -> f32 {
         }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn adicionar_tokens_texto(
     painter: &Painter,
     tokens: &mut Vec<TokenInline>,
@@ -4183,6 +4184,7 @@ fn adicionar_tokens_texto(
     posicoes_citacoes: &[usize],
     citacoes: &[CitacaoEstudio],
 ) {
+    #[allow(clippy::too_many_arguments)]
     fn emitir_segmento(
         tokens: &mut Vec<TokenInline>,
         segmento: &str,
@@ -4426,6 +4428,7 @@ fn altura_tokens(painter: &Painter, tokens: &[TokenInline], largura_max: f32) ->
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn construir_celula_layout(
     painter: &Painter,
     texto: &str,
@@ -4507,7 +4510,7 @@ fn montar_layout_tabela(
     let fonte_cabecalho = tema::fonte_ui(13.0);
     let fonte_corpo = tema::fonte_ui(14.0);
     let mut minimas = vec![TABELA_MIN_COLUNA; n_colunas];
-    for coluna in 0..n_colunas {
+    for (coluna, minima_coluna) in minimas.iter_mut().enumerate() {
         let mut minima = TABELA_MIN_COLUNA;
         if let Some(cabecalho) = cabecalho_inline.get(coluna) {
             if !cabecalho.is_empty() {
@@ -4527,7 +4530,7 @@ fn montar_layout_tabela(
                 }
             }
         }
-        minimas[coluna] = minima;
+        *minima_coluna = minima;
     }
     let soma_minimas: f32 = minimas.iter().sum();
     if largura + 0.5 >= soma_minimas {
@@ -4598,8 +4601,8 @@ fn montar_layout_tabela(
         let mut linhas = Vec::with_capacity(tabela.linhas.len());
         for linha in &tabela.linhas {
             let mut celulas = Vec::with_capacity(n_colunas);
-            for coluna in 0..n_colunas {
-                let largura_conteudo = (larguras[coluna] - TABELA_PAD_X * 2.0).max(1.0);
+            for (coluna, largura_coluna) in larguras.iter().enumerate() {
+                let largura_conteudo = (largura_coluna - TABELA_PAD_X * 2.0).max(1.0);
                 let (texto, negritos, indices, posicoes) = linha
                     .get(coluna)
                     .map(|celula| {
@@ -4739,6 +4742,7 @@ fn montar_layout_tabela(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn desenhar_layout_tabela(
     ui: &mut Ui,
     painter: &Painter,
