@@ -8,8 +8,8 @@ use leitura_just_in_time::modelos::{FormatoLivro, MapaLivro};
 use leitura_just_in_time::paginas::PaginasDisponiveis;
 use leitura_just_in_time::parsers::mapa::parse_mapa;
 use leitura_just_in_time::parsers::relatorio::parse_relatorio;
-use leitura_just_in_time::ui::tema;
 use leitura_just_in_time::ui::telas::mapa::{self, AcaoMapa, TelaMapa};
+use leitura_just_in_time::ui::tema;
 
 fn rgb(cor: Color32) -> (u8, u8, u8) {
     let [r, g, b, _] = cor.to_array();
@@ -156,13 +156,12 @@ Arquitetura é decisão.
         }
         for conceito in &mut mapa.conceitos {
             for citacao in &mut conceito.citacoes {
-                citacao.pagina_pdf_inicio =
-                    citacao.pagina_impressa_inicio.map(|pagina| {
-                        (pagina as i64 + offset as i64).max(1) as u32
-                    });
-                citacao.pagina_pdf_fim = citacao.pagina_impressa_fim.map(|pagina| {
-                    (pagina as i64 + offset as i64).max(1) as u32
-                });
+                citacao.pagina_pdf_inicio = citacao
+                    .pagina_impressa_inicio
+                    .map(|pagina| (pagina as i64 + offset as i64).max(1) as u32);
+                citacao.pagina_pdf_fim = citacao
+                    .pagina_impressa_fim
+                    .map(|pagina| (pagina as i64 + offset as i64).max(1) as u32);
             }
         }
     } else {
@@ -345,7 +344,10 @@ fn tabela_de_capitulos_prioridades_paginas_estado_e_clique() {
         "Relatório pronto",
         "Pendente",
     ] {
-        assert!(unido.contains(rotulo), "tabela deveria exibir {rotulo}: {unido}");
+        assert!(
+            unido.contains(rotulo),
+            "tabela deveria exibir {rotulo}: {unido}"
+        );
     }
     assert_eq!(unido.matches("Relatório pronto").count(), 4);
     assert_eq!(unido.matches("Pendente").count(), 4);
@@ -387,7 +389,11 @@ fn busca_ao_vivo_no_indice_de_conceitos_filtra_e_mostra_vazio() {
     assert!(!unido.contains("Fitness Functions"));
     assert_eq!(tela.geometria().conceitos.len(), 1);
 
-    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Escape, Modifiers::default())]);
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![tecla(Key::Escape, Modifiers::default())],
+    );
     assert!(!tela.busca_conceito_focada);
     assert!(tela.busca_conceito.is_empty());
     assert_eq!(tela.geometria().conceitos.len(), 7);
@@ -400,7 +406,11 @@ fn busca_ao_vivo_no_indice_de_conceitos_filtra_e_mostra_vazio() {
     assert_eq!(tela.geometria().conceitos.len(), 0);
 
     // Busca ao vivo sem acento encontra conceito acentuado.
-    let _ = executar(&mut tela, &ctx, vec![tecla(Key::Escape, Modifiers::default())]);
+    let _ = executar(
+        &mut tela,
+        &ctx,
+        vec![tecla(Key::Escape, Modifiers::default())],
+    );
     let busca_pos = tela.geometria().busca_conceito.center();
     clicar(&mut tela, &ctx, busca_pos);
     let textos = executar(
@@ -527,7 +537,10 @@ fn rolagem_navega_tabela_com_muitos_capitulos_e_indice_com_muitos_conceitos() {
     assert_eq!(inicial.conceitos.len(), 24);
     assert_eq!(tela.scroll_capitulos, 0.0);
     assert_eq!(tela.scroll_conceitos, 0.0);
-    assert_eq!(inicial.linhas[0].top(), inicial.cabecalho_tabela.bottom() + 1.0);
+    assert_eq!(
+        inicial.linhas[0].top(),
+        inicial.cabecalho_tabela.bottom() + 1.0
+    );
     assert_eq!(inicial.conceitos[0].top(), 144.0);
     assert!(inicial.max_scroll_capitulos > 0.0);
     assert!(inicial.max_scroll_conceitos > 0.0);
@@ -548,10 +561,7 @@ fn rolagem_navega_tabela_com_muitos_capitulos_e_indice_com_muitos_conceitos() {
     // Roda de volta para cima: volta ao topo e não passa do limite.
     rolar_roda(&mut tela, &ctx, inicial.tabela_viewport.center(), 2000.0);
     assert_eq!(tela.scroll_capitulos, 0.0);
-    assert_eq!(
-        tela.geometria().linhas[0].top(),
-        inicial.linhas[0].top()
-    );
+    assert_eq!(tela.geometria().linhas[0].top(), inicial.linhas[0].top());
 
     // Roda para baixo sobre o índice de conceitos: só o índice rola.
     let indice_inicial = tela.geometria();
@@ -565,7 +575,9 @@ fn rolagem_navega_tabela_com_muitos_capitulos_e_indice_com_muitos_conceitos() {
     assert!(tela.scroll_conceitos > 0.0, "roda deveria rolar o índice");
     assert_eq!(tela.scroll_capitulos, 0.0);
     assert!(indice_rolado.conceitos[23].top() >= indice_rolado.conceitos_viewport.top() - 0.5);
-    assert!(indice_rolado.conceitos[23].bottom() <= indice_rolado.conceitos_viewport.bottom() + 0.5);
+    assert!(
+        indice_rolado.conceitos[23].bottom() <= indice_rolado.conceitos_viewport.bottom() + 0.5
+    );
     let centro_ultimo_conceito = indice_rolado.conceitos[23].center();
     clicar(&mut tela, &ctx, centro_ultimo_conceito);
     assert_eq!(
@@ -589,7 +601,10 @@ fn de_resumo_considera_relatorios_realmente_existentes_no_livro() {
     );
     // O mapa cita `01-fundamentos.md` (que não existe) e omite 02/03.
     // A lista real do diretório deve ser a fonte de verdade.
-    let relatorios = ["02-estilos.md", "relatorios/arquitetura-limpa/03-referencia.md"];
+    let relatorios = [
+        "02-estilos.md",
+        "relatorios/arquitetura-limpa/03-referencia.md",
+    ];
     let mut tela = TelaMapa::de_resumo_com_relatorios(&resumo, &relatorios);
     let unido = aquecer(&mut tela, &ctx).join(" ");
     assert_eq!(unido.matches("Relatório pronto").count(), 2);
@@ -733,18 +748,26 @@ Tese curta.
             "chip invadiu a margem direita do painel: {chip:?}"
         );
         assert!(chip.left() >= geo.painel_conceitos.left());
-        assert!(chip.left() > geo.conteudo.right(), "chip invadiu a área central");
+        assert!(
+            chip.left() > geo.conteudo.right(),
+            "chip invadiu a área central"
+        );
         assert!(chip.top() >= linha.top() - 0.5);
         assert!(chip.bottom() <= linha.bottom() + 0.5);
     }
     for (i, a) in chips.iter().enumerate() {
         for b in chips.iter().skip(i + 1) {
-            assert!(!a.intersects(*b), "chips não deveriam se sobrepor: {a:?} x {b:?}");
+            assert!(
+                !a.intersects(*b),
+                "chips não deveriam se sobrepor: {a:?} x {b:?}"
+            );
         }
     }
     let primeira_linha_y = chips[0].top();
     assert!(
-        chips.iter().any(|chip| (chip.top() - primeira_linha_y).abs() > 1.0),
+        chips
+            .iter()
+            .any(|chip| (chip.top() - primeira_linha_y).abs() > 1.0),
         "chips longos deveriam quebrar em mais de uma linha"
     );
 
@@ -877,9 +900,18 @@ fn captura_02_mapa_livro_1440x900_com_dados_da_fixture() {
             }
         }
     }
-    assert!(prioridade_original > 20, "pontos 🔴 deveriam aparecer na tabela");
-    assert!(prioridade_relatorio > 20, "pontos 🟡 deveriam aparecer na tabela");
-    assert!(prioridade_referencia > 20, "pontos ⚪ deveriam aparecer na tabela");
+    assert!(
+        prioridade_original > 20,
+        "pontos 🔴 deveriam aparecer na tabela"
+    );
+    assert!(
+        prioridade_relatorio > 20,
+        "pontos 🟡 deveriam aparecer na tabela"
+    );
+    assert!(
+        prioridade_referencia > 20,
+        "pontos ⚪ deveriam aparecer na tabela"
+    );
 }
 
 #[test]
@@ -918,13 +950,8 @@ fn conceito_usa_offset_do_capitulo_declarado_fora_da_faixa_impressa() {
 Texto (p. 39).
 "#;
     let relatorio = parse_relatorio(relatorio_md, Some(24));
-    let paginas_cap2 = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        Some(&mapa),
-        2,
-        100,
-        FormatoLivro::Pdf,
-    );
+    let paginas_cap2 =
+        PaginasDisponiveis::calcular(Some(&relatorio), Some(&mapa), 2, 100, FormatoLivro::Pdf);
     assert_eq!(paginas_cap2.offset_pdf(), Some(24));
 
     let mut tela = TelaMapa::de_resumo(&resumo_com_mapa(
@@ -969,10 +996,7 @@ fn coletar_textos_rect(shape: &egui::Shape, textos: &mut Vec<(String, Rect)>) {
     }
 }
 
-fn executar_mapa_textos(
-    tela: &mut TelaMapa,
-    ctx: &egui::Context,
-) -> Vec<(String, Rect)> {
+fn executar_mapa_textos(tela: &mut TelaMapa, ctx: &egui::Context) -> Vec<(String, Rect)> {
     let saida = executar_saida(tela, ctx, Vec::new());
     let mut textos = Vec::new();
     for clipped in &saida.shapes {
@@ -1023,7 +1047,10 @@ fn tese_cortada_termina_com_reticencia_unica_e_mostrar_mais_revela_tudo() {
         })
         .map(|(texto, rect)| (texto.as_str(), *rect))
         .collect();
-    assert!(!linhas_tese.is_empty(), "tese cortada com reticência ausente");
+    assert!(
+        !linhas_tese.is_empty(),
+        "tese cortada com reticência ausente"
+    );
     let (ultima_tese, rect_ultima_tese) = linhas_tese
         .iter()
         .max_by(|a, b| a.1.top().total_cmp(&b.1.top()))
@@ -1042,7 +1069,12 @@ fn tese_cortada_termina_com_reticencia_unica_e_mostrar_mais_revela_tudo() {
     let botao_mais = textos
         .iter()
         .find(|(texto, _)| texto == "Mostrar mais")
-        .unwrap_or_else(|| panic!("botão Mostrar mais ausente: {:?}", textos.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>()))
+        .unwrap_or_else(|| {
+            panic!(
+                "botão Mostrar mais ausente: {:?}",
+                textos.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>()
+            )
+        })
         .1;
     assert!(
         botao_mais.top() >= rect_ultima_tese.bottom() - 1.0,
@@ -1063,8 +1095,14 @@ fn tese_cortada_termina_com_reticencia_unica_e_mostrar_mais_revela_tudo() {
         .map(|(texto, _)| texto.as_str())
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(unido.contains("Mostrar menos"), "botão vira Mostrar menos: {unido}");
-    assert!(!unido.contains("Mostrar mais"), "Mostrar mais some ao expandir");
+    assert!(
+        unido.contains("Mostrar menos"),
+        "botão vira Mostrar menos: {unido}"
+    );
+    assert!(
+        !unido.contains("Mostrar mais"),
+        "Mostrar mais some ao expandir"
+    );
     for trecho in ["governa", "degrade", "fitness functions"] {
         assert!(
             unido.contains(trecho),

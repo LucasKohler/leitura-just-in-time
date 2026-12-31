@@ -101,10 +101,7 @@ pub fn sanitizar_markdown_com_negritos(texto: &str) -> (String, Vec<(usize, usiz
         }
     }
 
-    let mut linhas: Vec<&str> = saida
-        .lines()
-        .map(|linha| linha.trim_end())
-        .collect();
+    let mut linhas: Vec<&str> = saida.lines().map(|linha| linha.trim_end()).collect();
     while linhas
         .first()
         .map(|linha| linha.trim().is_empty())

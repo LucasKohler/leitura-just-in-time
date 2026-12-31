@@ -58,8 +58,7 @@ fn criar_pdf_com_outline(
         "BaseFont" => "Helvetica",
     });
 
-    let page_ids: Vec<lopdf::ObjectId> =
-        (0..total_paginas).map(|_| doc.new_object_id()).collect();
+    let page_ids: Vec<lopdf::ObjectId> = (0..total_paginas).map(|_| doc.new_object_id()).collect();
     let mut kids: Vec<Object> = Vec::new();
     for page_id in &page_ids {
         let content = Content {
@@ -131,7 +130,8 @@ fn criar_pdf_com_outline(
         if indice + 1 < item_ids.len() {
             item.set("Next", item_ids[indice + 1]);
         }
-        doc.objects.insert(item_ids[indice], Object::Dictionary(item));
+        doc.objects
+            .insert(item_ids[indice], Object::Dictionary(item));
     }
     doc.objects.insert(
         outlines_id,
@@ -161,17 +161,14 @@ fn criar_pdf_com_outline(
     fs::read(caminho).expect("ler PDF com outline")
 }
 
-fn criar_epub_com_hrefs(
-    caminho: &Path,
-    capitulos: &[(&str, &str, &str, &str)],
-) -> Vec<u8> {
+fn criar_epub_com_hrefs(caminho: &Path, capitulos: &[(&str, &str, &str, &str)]) -> Vec<u8> {
     if let Some(pai) = caminho.parent() {
         fs::create_dir_all(pai).expect("criar pasta do EPUB de hrefs");
     }
     let arquivo = fs::File::create(caminho).expect("criar EPUB de hrefs");
     let mut zip = zip::ZipWriter::new(arquivo);
-    let opcoes = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Stored);
+    let opcoes =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
 
     zip.start_file("mimetype", opcoes).unwrap();
     zip.write_all(b"application/epub+zip").unwrap();
@@ -281,8 +278,8 @@ fn criar_epub(caminho: &Path, capitulos: &[(&str, &str)]) -> Vec<u8> {
     }
     let arquivo = fs::File::create(caminho).expect("criar arquivo EPUB de teste");
     let mut zip = zip::ZipWriter::new(arquivo);
-    let opcoes = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Stored);
+    let opcoes =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
 
     zip.start_file("mimetype", opcoes).unwrap();
     zip.write_all(b"application/epub+zip").unwrap();
@@ -395,10 +392,7 @@ fn descoberta_local_mapeia_livros_com_mapa_ausentes_e_soltos() {
     let raiz = dir.path();
 
     escrever(
-        &raiz
-            .join("relatorios")
-            .join("completo")
-            .join("objetivo.md"),
+        &raiz.join("relatorios").join("completo").join("objetivo.md"),
         &objetivo_md(
             "Livro Completo",
             "Ana Silva, Bruno Costa",
@@ -408,19 +402,12 @@ fn descoberta_local_mapeia_livros_com_mapa_ausentes_e_soltos() {
     );
     escrever(
         &raiz.join("relatorios").join("completo").join("00-mapa.md"),
-        &mapa_md(
-            "Livro Completo",
-            24,
-            &[("Fitness functions", "1", "6–8")],
-        ),
+        &mapa_md("Livro Completo", 24, &[("Fitness functions", "1", "6–8")]),
     );
     escrever(&raiz.join("livros").join("completo.pdf"), "pdf fictício");
 
     escrever(
-        &raiz
-            .join("relatorios")
-            .join("ausente")
-            .join("objetivo.md"),
+        &raiz.join("relatorios").join("ausente").join("objetivo.md"),
         &objetivo_md(
             "Livro Ausente",
             "Autora Ausente",
@@ -561,7 +548,10 @@ fn descoberta_livro_real_fundamentals() {
 
     assert_eq!(livro.status, StatusLivro::ComMapa);
     assert_eq!(livro.formato, FormatoLivro::Pdf);
-    assert_eq!(livro.titulo, "Fundamentals of Software Architecture (2ª ed.)");
+    assert_eq!(
+        livro.titulo,
+        "Fundamentals of Software Architecture (2ª ed.)"
+    );
     assert_eq!(
         livro.autores,
         vec!["Mark Richards".to_string(), "Neal Ford".to_string()]
@@ -593,10 +583,7 @@ fn filtros_e_busca_rapida_por_titulo_autor_e_conceito() {
         ("fim", 100),
     ] {
         escrever(
-            &raiz
-                .join("relatorios")
-                .join(slug)
-                .join("objetivo.md"),
+            &raiz.join("relatorios").join(slug).join("objetivo.md"),
             &objetivo_md(
                 &format!("Livro {slug}"),
                 "Autora Comum",
@@ -608,10 +595,7 @@ fn filtros_e_busca_rapida_por_titulo_autor_e_conceito() {
     }
 
     escrever(
-        &raiz
-            .join("relatorios")
-            .join("procura")
-            .join("objetivo.md"),
+        &raiz.join("relatorios").join("procura").join("objetivo.md"),
         &objetivo_md(
             "Arquitetura Sustentável",
             "Mark Richards, Neal Ford",
@@ -709,7 +693,10 @@ fn ingestao_pdf_gera_arquivos_e_mapas_parseaveis() {
     let dir = TempDir::new().expect("tempdir");
     let raiz = dir.path();
     let origem = raiz.join("entrada").join("arquitetura-moderna.PDF");
-    let bytes_pdf = criar_pdf(&origem, &["Primeira pagina do livro", "Segunda pagina do livro"]);
+    let bytes_pdf = criar_pdf(
+        &origem,
+        &["Primeira pagina do livro", "Segunda pagina do livro"],
+    );
 
     let pedido = PedidoIngestao {
         arquivo_origem: origem,
@@ -788,10 +775,7 @@ fn ingestao_epub_gera_mapas_com_titulos_do_spine() {
     let origem = raiz.join("entrada").join("livro-epub.epub");
     let bytes_epub = criar_epub(
         &origem,
-        &[
-            ("cap1", "Capítulo Um"),
-            ("cap2", "Capítulo Dois"),
-        ],
+        &[("cap1", "Capítulo Um"), ("cap2", "Capítulo Dois")],
     );
 
     let pedido = PedidoIngestao {
@@ -834,11 +818,7 @@ fn ingestao_epub_gera_mapas_com_titulos_do_spine() {
     assert!(md_mapa.to_lowercase().contains("epub"));
     let mapa = parse_mapa(&md_mapa);
     assert_eq!(mapa.offset_pdf, None);
-    let titulos: Vec<&str> = mapa
-        .capitulos
-        .iter()
-        .map(|c| c.titulo.as_str())
-        .collect();
+    let titulos: Vec<&str> = mapa.capitulos.iter().map(|c| c.titulo.as_str()).collect();
     assert_eq!(titulos, vec!["Capítulo Um", "Capítulo Dois"]);
 }
 
@@ -865,16 +845,14 @@ fn ingestao_livro_preexistente_sem_mapa_preserva_original() {
 
     assert!(resultado.caminho_objetivo.is_file());
     assert!(resultado.caminho_mapa.is_file());
-    let objetivo = parse_objetivo(
-        &fs::read_to_string(&resultado.caminho_objetivo).expect("ler objetivo"),
-    );
+    let objetivo =
+        parse_objetivo(&fs::read_to_string(&resultado.caminho_objetivo).expect("ler objetivo"));
     assert_eq!(objetivo.titulo, "Guia Existente");
     assert_eq!(
         objetivo.arquivo_pdf.as_deref(),
         Some("livros/guia-existente.pdf")
     );
-    let mapa =
-        parse_mapa(&fs::read_to_string(&resultado.caminho_mapa).expect("ler mapa"));
+    let mapa = parse_mapa(&fs::read_to_string(&resultado.caminho_mapa).expect("ler mapa"));
     assert!(!mapa.capitulos.is_empty());
 }
 
@@ -944,7 +922,10 @@ fn ingestao_valida_e_faz_rollback_em_erro_de_escrita() {
 
 #[test]
 fn slug_normaliza_para_minusculas_com_hifens() {
-    assert_eq!(gerar_slug("Meu Livro Incrível (2ª ed.)"), "meu-livro-incrivel-2e");
+    assert_eq!(
+        gerar_slug("Meu Livro Incrível (2ª ed.)"),
+        "meu-livro-incrivel-2e"
+    );
     assert_eq!(gerar_slug("  Ação & Reação!  "), "acao-reacao");
     assert_eq!(gerar_slug("guidelines"), "guidelines");
 }
@@ -955,13 +936,15 @@ fn estado_persiste_leitura_respostas_e_gabarito() {
     let vazio = carregar_estado(dir.path());
     assert_eq!(vazio, EstadoLocal::default());
 
-    let mut estado = EstadoLocal::default();
-    estado.ultima_leitura = Some(UltimaLeitura {
-        livro_slug: "livro-a".to_string(),
-        capitulo_id: "02".to_string(),
-        capitulo_titulo: "Cap. 2 — Teste".to_string(),
-        pagina_pdf: 44,
-    });
+    let mut estado = EstadoLocal {
+        ultima_leitura: Some(UltimaLeitura {
+            livro_slug: "livro-a".to_string(),
+            capitulo_id: "02".to_string(),
+            capitulo_titulo: "Cap. 2 — Teste".to_string(),
+            pagina_pdf: 44,
+        }),
+        ..EstadoLocal::default()
+    };
     estado.progresso_livros.insert("livro-a".to_string(), 64);
     registrar_resposta(&mut estado, "livro-a", "02", "Pergunta A?", "Resposta A")
         .expect("registrar resposta A");
@@ -988,10 +971,7 @@ fn estado_persiste_leitura_respostas_e_gabarito() {
     assert_eq!(ultima.pagina_pdf, 44);
     assert_eq!(carregado.progresso_livros.get("livro-a"), Some(&64));
 
-    for (pergunta, esperado) in [
-        ("Pergunta B?", "Resposta B"),
-        ("Pergunta A?", "Resposta A"),
-    ] {
+    for (pergunta, esperado) in [("Pergunta B?", "Resposta B"), ("Pergunta A?", "Resposta A")] {
         let chave = format!("livro-a::02::{}", hash_enunciado(pergunta));
         let salva = carregado
             .respostas
@@ -1135,7 +1115,15 @@ fn rollback_pdf_somente_leitura_nao_deixa_arquivos_parciais() {
     }
 
     let mut permissoes = fs::metadata(&fonte).unwrap().permissions();
-    permissoes.set_readonly(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissoes.set_mode(permissoes.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    {
+        permissoes.set_readonly(false);
+    }
     let _ = fs::set_permissions(&fonte, permissoes);
 }
 
@@ -1168,12 +1156,18 @@ fn outline_pdf_com_offset_converte_pagina_impressa() {
     assert_eq!(mapa.capitulos.len(), 2);
     assert_eq!(mapa.capitulos[0].titulo, "Capítulo Um");
     assert_eq!(
-        (mapa.capitulos[0].paginas_inicio, mapa.capitulos[0].paginas_fim),
+        (
+            mapa.capitulos[0].paginas_inicio,
+            mapa.capitulos[0].paginas_fim
+        ),
         (1, 1)
     );
     assert_eq!(mapa.capitulos[1].titulo, "Capítulo Dois");
     assert_eq!(
-        (mapa.capitulos[1].paginas_inicio, mapa.capitulos[1].paginas_fim),
+        (
+            mapa.capitulos[1].paginas_inicio,
+            mapa.capitulos[1].paginas_fim
+        ),
         (2, 2)
     );
 }
@@ -1216,18 +1210,8 @@ fn epub_decodifica_hrefs_percentuais_e_ignora_escape() {
     criar_epub_com_hrefs(
         &origem,
         &[
-            (
-                "cap1",
-                "cap%201.xhtml",
-                "cap 1.xhtml",
-                "Capítulo Um",
-            ),
-            (
-                "cap2",
-                "cap%202.xhtml",
-                "cap%202.xhtml",
-                "Capítulo Dois",
-            ),
+            ("cap1", "cap%201.xhtml", "cap 1.xhtml", "Capítulo Um"),
+            ("cap2", "cap%202.xhtml", "cap%202.xhtml", "Capítulo Dois"),
             ("cap3", "../fora.xhtml", "fora.xhtml", "Fora"),
         ],
     );

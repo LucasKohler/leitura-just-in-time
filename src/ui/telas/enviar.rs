@@ -31,15 +31,12 @@ pub const GAP_COLUNAS_PERFIL: f32 = 16.0;
 pub const LARGURA_BUSCA: f32 = 320.0;
 
 pub const MSG_ARQUIVO_AUSENTE: &str = "Selecione um arquivo PDF ou EPUB para gerar o mapa.";
-pub const MSG_FORMATO_INVALIDO: &str =
-    "Formato não suportado. Escolha um arquivo .pdf ou .epub.";
-pub const MSG_PDF_INVALIDO: &str =
-    "Arquivo PDF inválido ou corrompido. Selecione um PDF válido.";
+pub const MSG_FORMATO_INVALIDO: &str = "Formato não suportado. Escolha um arquivo .pdf ou .epub.";
+pub const MSG_PDF_INVALIDO: &str = "Arquivo PDF inválido ou corrompido. Selecione um PDF válido.";
 pub const MSG_EPUB_INVALIDO: &str =
     "Arquivo EPUB inválido ou corrompido. Selecione um EPUB válido.";
 pub const MSG_ARQUIVO_NAO_ENCONTRADO: &str = "Arquivo não encontrado no disco.";
-pub const MSG_OBJETIVO_VAZIO: &str =
-    "Informe o objetivo de leitura antes de gerar o mapa.";
+pub const MSG_OBJETIVO_VAZIO: &str = "Informe o objetivo de leitura antes de gerar o mapa.";
 pub const MSG_OFFSET_INVALIDO: &str =
     "Informe um número inteiro para o offset (ex.: 14) ou deixe em branco.";
 pub const MSG_INGESTAO_INTERROMPIDA: &str =
@@ -253,10 +250,7 @@ impl TelaEnviar {
         }
     }
 
-    pub fn definir_seletor_arquivo(
-        &mut self,
-        seletor: impl FnMut() -> Option<PathBuf> + 'static,
-    ) {
+    pub fn definir_seletor_arquivo(&mut self, seletor: impl FnMut() -> Option<PathBuf> + 'static) {
         self.seletor_arquivo = Some(Box::new(seletor));
     }
 
@@ -442,9 +436,7 @@ impl TelaEnviar {
         self.tentou_submeter = true;
         self.atualizar_validacao_conteudo();
         self.recalcular_erros_campos();
-        self.erro_arquivo.is_none()
-            && self.erro_objetivo.is_none()
-            && self.erro_offset.is_none()
+        self.erro_arquivo.is_none() && self.erro_objetivo.is_none() && self.erro_offset.is_none()
     }
 
     pub fn submeter(&mut self) -> Result<(), String> {
@@ -514,10 +506,10 @@ impl TelaEnviar {
     }
 
     fn coletar_resultado_ingestao(&mut self, ctx: &Context) {
-        let recebido = match self.recebimento_ingestao.as_ref() {
-            Some(recebimento) => Some(recebimento.try_recv()),
-            None => None,
-        };
+        let recebido = self
+            .recebimento_ingestao
+            .as_ref()
+            .map(|recebimento| recebimento.try_recv());
         let Some(recebido) = recebido else {
             return;
         };
@@ -571,24 +563,15 @@ impl TelaEnviar {
         };
         let principal = Rect::from_min_size(
             Pos2::new(largura_lateral, tema::ALTURA_CHROME),
-            Vec2::new(
-                1440.0 - largura_lateral,
-                900.0 - tema::ALTURA_CHROME,
-            ),
+            Vec2::new(1440.0 - largura_lateral, 900.0 - tema::ALTURA_CHROME),
         );
         self.calcular_geometria(principal)
     }
 
     fn calcular_geometria(&self, principal: Rect) -> GeometriaEnvio {
         let fixture = fixtures::envio_livro();
-        let tela = Rect::from_min_max(
-            Pos2::ZERO,
-            Pos2::new(principal.right(), principal.bottom()),
-        );
-        let chrome = Rect::from_min_size(
-            Pos2::ZERO,
-            Vec2::new(tela.right(), tema::ALTURA_CHROME),
-        );
+        let tela = Rect::from_min_max(Pos2::ZERO, Pos2::new(principal.right(), principal.bottom()));
+        let chrome = Rect::from_min_size(Pos2::ZERO, Vec2::new(tela.right(), tema::ALTURA_CHROME));
         let largura_sidebar = if self.lateral_visivel {
             tema::LARGURA_SIDEBAR_PRINCIPAL
         } else {
@@ -604,24 +587,27 @@ impl TelaEnviar {
         let container_right = container_left + largura_container;
         let container = Rect::from_min_max(
             Pos2::new(container_left, principal.top() + PADDING_FORMULARIO),
-            Pos2::new(
-                container_right,
-                principal.bottom() - PADDING_FORMULARIO,
-            ),
+            Pos2::new(container_right, principal.bottom() - PADDING_FORMULARIO),
         );
 
         let mut y = principal.top() + PADDING_FORMULARIO;
         // O link ocupa a linha de base do bloco (24px), com o conteúdo
         // visualmente alinhado ao topo como no protótipo.
-        let link_voltar =
-            Rect::from_min_size(Pos2::new(container_left, y), Vec2::new(largura_container, 24.0));
+        let link_voltar = Rect::from_min_size(
+            Pos2::new(container_left, y),
+            Vec2::new(largura_container, 24.0),
+        );
         y += 24.0 + 8.0;
-        let titulo =
-            Rect::from_min_size(Pos2::new(container_left, y), Vec2::new(largura_container, 34.0));
+        let titulo = Rect::from_min_size(
+            Pos2::new(container_left, y),
+            Vec2::new(largura_container, 34.0),
+        );
         y += 34.0 + GAP_SECOES;
 
-        let rotulo_arquivo =
-            Rect::from_min_size(Pos2::new(container_left, y), Vec2::new(largura_container, ALTURA_ROTULO));
+        let rotulo_arquivo = Rect::from_min_size(
+            Pos2::new(container_left, y),
+            Vec2::new(largura_container, ALTURA_ROTULO),
+        );
         y += ALTURA_ROTULO + GAP_ROTULO_CAMPO;
         let area_arquivo = Rect::from_min_size(
             Pos2::new(container_left, y),
@@ -632,8 +618,7 @@ impl TelaEnviar {
         } else {
             fixture.arquivo.acao_selecionar
         };
-        let largura_botao_arquivo =
-            largura_botao_aprox(rotulo_botao_arquivo);
+        let largura_botao_arquivo = largura_botao_aprox(rotulo_botao_arquivo);
         let botao_arquivo = Rect::from_min_size(
             Pos2::new(
                 area_arquivo.right() - 16.0 - largura_botao_arquivo,
@@ -665,8 +650,10 @@ impl TelaEnviar {
         };
         y += GAP_SECOES;
 
-        let rotulo_objetivo =
-            Rect::from_min_size(Pos2::new(container_left, y), Vec2::new(largura_container, ALTURA_ROTULO));
+        let rotulo_objetivo = Rect::from_min_size(
+            Pos2::new(container_left, y),
+            Vec2::new(largura_container, ALTURA_ROTULO),
+        );
         y += ALTURA_ROTULO + GAP_ROTULO_CAMPO;
         let textarea_objetivo = Rect::from_min_size(
             Pos2::new(container_left, y),
@@ -685,17 +672,17 @@ impl TelaEnviar {
         };
         y += GAP_SECOES;
 
-        let rotulo_perfil =
-            Rect::from_min_size(Pos2::new(container_left, y), Vec2::new(largura_container, ALTURA_ROTULO));
+        let rotulo_perfil = Rect::from_min_size(
+            Pos2::new(container_left, y),
+            Vec2::new(largura_container, ALTURA_ROTULO),
+        );
         y += ALTURA_ROTULO + 4.0;
-        let largura_opcao =
-            ((largura_container - GAP_COLUNAS_PERFIL) / 2.0).max(0.0);
+        let largura_opcao = ((largura_container - GAP_COLUNAS_PERFIL) / 2.0).max(0.0);
         let opcoes_perfil = (0..fixture.perfis.len())
             .map(|indice| {
                 Rect::from_min_size(
                     Pos2::new(
-                        container_left
-                            + indice as f32 * (largura_opcao + GAP_COLUNAS_PERFIL),
+                        container_left + indice as f32 * (largura_opcao + GAP_COLUNAS_PERFIL),
                         y,
                     ),
                     Vec2::new(largura_opcao, ALTURA_OPCAO_PERFIL),
@@ -714,10 +701,7 @@ impl TelaEnviar {
             ),
         );
         let campo_offset = Rect::from_min_size(
-            Pos2::new(
-                container_right - LARGURA_CAMPO_OFFSET,
-                offset_row_top,
-            ),
+            Pos2::new(container_right - LARGURA_CAMPO_OFFSET, offset_row_top),
             Vec2::new(LARGURA_CAMPO_OFFSET, ALTURA_CAMPO_OFFSET),
         );
         y = offset_row_top + ALTURA_CAMPO_OFFSET;
@@ -743,30 +727,22 @@ impl TelaEnviar {
             Vec2::new(largura_primario, ALTURA_BOTAO_ACAO),
         );
         let botao_cancelar = Rect::from_min_size(
-            Pos2::new(
-                botao_gerar.left() - 8.0 - largura_secundario,
-                botoes_top,
-            ),
+            Pos2::new(botao_gerar.left() - 8.0 - largura_secundario, botoes_top),
             Vec2::new(largura_secundario, ALTURA_BOTAO_ACAO),
         );
         let rodape = Rect::from_min_size(
             Pos2::new(container_left, divisor_rodape_y),
-            Vec2::new(
-                largura_container,
-                1.0 + 24.0 + ALTURA_BOTAO_ACAO,
-            ),
+            Vec2::new(largura_container, 1.0 + 24.0 + ALTURA_BOTAO_ACAO),
         );
-        let linha_rodape = self
-            .explicacao_bloqueio()
-            .map(|_| {
-                Rect::from_min_size(
-                    Pos2::new(container_left, botoes_top),
-                    Vec2::new(
-                        (botao_cancelar.left() - 12.0 - container_left).max(0.0),
-                        ALTURA_BOTAO_ACAO,
-                    ),
-                )
-            });
+        let linha_rodape = self.explicacao_bloqueio().map(|_| {
+            Rect::from_min_size(
+                Pos2::new(container_left, botoes_top),
+                Vec2::new(
+                    (botao_cancelar.left() - 12.0 - container_left).max(0.0),
+                    ALTURA_BOTAO_ACAO,
+                ),
+            )
+        });
 
         GeometriaEnvio {
             tela,
@@ -838,9 +814,7 @@ impl TelaEnviar {
                     }
                 },
                 Event::Key {
-                    key,
-                    pressed: true,
-                    ..
+                    key, pressed: true, ..
                 } => match key {
                     Key::Backspace => match campo {
                         CampoFormulario::Objetivo => {
@@ -952,10 +926,7 @@ impl TelaEnviar {
             Vec2::splat(16.0),
         );
         desenhar_icone_voltar(&painter, icone_voltar, cor_voltar);
-        let texto_voltar = fixture
-            .link_voltar
-            .trim_start_matches('←')
-            .trim_start();
+        let texto_voltar = fixture.link_voltar.trim_start_matches('←').trim_start();
         painter.text(
             Pos2::new(
                 geo.link_voltar.left() + 16.0 + 4.0,
@@ -982,15 +953,11 @@ impl TelaEnviar {
         let clique_fora_campos = !crate::ui::busca::entrada_bloqueada(&ctx)
             && ctx.input(|entrada| {
                 entrada.pointer.button_clicked(PointerButton::Primary)
-                    && entrada
-                    .pointer
-                    .interact_pos()
-                    .map_or(false, |pos| {
+                    && entrada.pointer.interact_pos().is_some_and(|pos| {
                         !geo.textarea_objetivo.contains(pos)
-                            && !(geo.campo_offset.contains(pos)
-                                && !self.offset_desabilitado())
+                            && !(geo.campo_offset.contains(pos) && !self.offset_desabilitado())
                     })
-        });
+            });
 
         // Rótulo do arquivo e caixa de seleção/drop
         self.desenhar_rotulo(&painter, geo.rotulo_arquivo, fixture.rotulo_arquivo);
@@ -1011,9 +978,7 @@ impl TelaEnviar {
                 .as_deref()
                 .or(self.erro_arquivo.as_deref());
             if let Some(mensagem) = mensagem {
-                let painter_recortado = painter.with_clip_rect(
-                    painter.clip_rect().intersect(rect),
-                );
+                let painter_recortado = painter.with_clip_rect(painter.clip_rect().intersect(rect));
                 painter_recortado.text(
                     Pos2::new(rect.left(), rect.center().y),
                     Align2::LEFT_CENTER,
@@ -1045,11 +1010,7 @@ impl TelaEnviar {
             let Some(&rect) = geo.opcoes_perfil.get(indice) else {
                 continue;
             };
-            let resp = ui.interact(
-                rect,
-                Id::new(("envio_perfil", indice)),
-                Sense::click(),
-            );
+            let resp = ui.interact(rect, Id::new(("envio_perfil", indice)), Sense::click());
             if resp.clicked() {
                 self.perfil = opcao.perfil.clone();
                 self.erro_ingestao = None;
@@ -1066,10 +1027,7 @@ impl TelaEnviar {
             painter.rect_stroke(
                 rect,
                 RAIO_BOTAO,
-                Stroke::new(
-                    1.0_f32,
-                    if ativo { ACENTO_PRIMARIO } else { DIVISORIA },
-                ),
+                Stroke::new(1.0_f32, if ativo { ACENTO_PRIMARIO } else { DIVISORIA }),
                 StrokeKind::Inside,
             );
             painter.text(
@@ -1136,8 +1094,7 @@ impl TelaEnviar {
         } else {
             fixture.acao_primaria
         };
-        let largura_primario =
-            largura_texto(&painter, rotulo_primario, fonte_botao.clone()) + 32.0;
+        let largura_primario = largura_texto(&painter, rotulo_primario, fonte_botao.clone()) + 32.0;
         let largura_secundario =
             largura_texto(&painter, fixture.acao_secundaria, fonte_botao.clone()) + 32.0;
         let botao_gerar_rect = Rect::from_min_size(
@@ -1158,13 +1115,10 @@ impl TelaEnviar {
         if let Some(rect) = geo.linha_rodape {
             if let Some(explicacao) = self.explicacao_bloqueio() {
                 let largura_disponivel = (botao_cancelar_rect.left() - 12.0 - rect.left()).max(0.0);
-                let rect_texto = Rect::from_min_size(
-                    rect.min,
-                    Vec2::new(largura_disponivel, rect.height()),
-                );
-                let painter_texto = painter.with_clip_rect(
-                    painter.clip_rect().intersect(rect_texto),
-                );
+                let rect_texto =
+                    Rect::from_min_size(rect.min, Vec2::new(largura_disponivel, rect.height()));
+                let painter_texto =
+                    painter.with_clip_rect(painter.clip_rect().intersect(rect_texto));
                 painter_texto.text(
                     Pos2::new(rect_texto.left(), rect_texto.center().y),
                     Align2::LEFT_CENTER,
@@ -1252,11 +1206,7 @@ impl TelaEnviar {
             ),
             Vec2::new(largura_botao, ALTURA_BOTAO_ACAO),
         );
-        let resp_botao = ui.interact(
-            botao_rect,
-            Id::new("envio_botao_arquivo"),
-            Sense::click(),
-        );
+        let resp_botao = ui.interact(botao_rect, Id::new("envio_botao_arquivo"), Sense::click());
 
         let fundo = if arrastando {
             ACENTO_FUNDO_SUAVE
@@ -1277,7 +1227,10 @@ impl TelaEnviar {
         );
 
         let icone = Rect::from_min_size(
-            Pos2::new(geo.area_arquivo.left() + 16.0, geo.area_arquivo.center().y - 11.0),
+            Pos2::new(
+                geo.area_arquivo.left() + 16.0,
+                geo.area_arquivo.center().y - 11.0,
+            ),
             Vec2::splat(22.0),
         );
         desenhar_icone_descricao(painter, icone, ACENTO_PRIMARIO);
@@ -1293,11 +1246,8 @@ impl TelaEnviar {
             );
             let meta_y = geo.area_arquivo.top() + 42.0;
             let mut meta_x = texto_x;
-            let tamanho_largura = largura_texto(
-                painter,
-                &arquivo.tamanho_label,
-                tema::fonte_mono(12.0),
-            );
+            let tamanho_largura =
+                largura_texto(painter, &arquivo.tamanho_label, tema::fonte_mono(12.0));
             painter.text(
                 Pos2::new(meta_x, meta_y),
                 Align2::LEFT_CENTER,
@@ -1418,21 +1368,12 @@ impl TelaEnviar {
         let _ = ctx;
     }
 
-    fn desenhar_campo_offset(
-        &mut self,
-        ui: &mut Ui,
-        painter: &Painter,
-        geo: &GeometriaEnvio,
-    ) {
+    fn desenhar_campo_offset(&mut self, ui: &mut Ui, painter: &Painter, geo: &GeometriaEnvio) {
         let desabilitado = self.offset_desabilitado();
         let resp = if desabilitado {
             None
         } else {
-            Some(ui.interact(
-                geo.campo_offset,
-                Id::new("envio_offset"),
-                Sense::click(),
-            ))
+            Some(ui.interact(geo.campo_offset, Id::new("envio_offset"), Sense::click()))
         };
         if let Some(resp) = &resp {
             if resp.clicked() {
@@ -1449,10 +1390,7 @@ impl TelaEnviar {
         painter.rect_stroke(
             geo.campo_offset,
             RAIO_BOTAO,
-            Stroke::new(
-                1.0_f32,
-                if focado { ACENTO_PRIMARIO } else { DIVISORIA },
-            ),
+            Stroke::new(1.0_f32, if focado { ACENTO_PRIMARIO } else { DIVISORIA }),
             StrokeKind::Inside,
         );
         painter.text(
@@ -1483,9 +1421,7 @@ fn formatar_tamanho(bytes: u64) -> String {
 }
 
 fn mensagem_colisao_extensao(nome: &str) -> String {
-    format!(
-        "Já existe um livro com o mesmo slug em livros/ com extensão diferente ({nome})."
-    )
+    format!("Já existe um livro com o mesmo slug em livros/ com extensão diferente ({nome}).")
 }
 
 fn inspecionar_pdf(caminho: &Path) -> Result<u32, String> {
@@ -1498,8 +1434,7 @@ fn inspecionar_pdf(caminho: &Path) -> Result<u32, String> {
     if &cabecalho != b"%PDF-" {
         return Err(MSG_PDF_INVALIDO.to_string());
     }
-    let documento =
-        lopdf::Document::load(caminho).map_err(|_| MSG_PDF_INVALIDO.to_string())?;
+    let documento = lopdf::Document::load(caminho).map_err(|_| MSG_PDF_INVALIDO.to_string())?;
     let paginas = documento.get_pages().len() as u32;
     if paginas == 0 {
         Err(MSG_PDF_INVALIDO.to_string())
@@ -1521,7 +1456,8 @@ fn validar_epub(caminho: &Path) -> Result<(), String> {
             .map_err(|_| MSG_EPUB_INVALIDO.to_string())?;
         conteudo
     };
-    let rootfile = extrair_rootfile_epub(&container).ok_or_else(|| MSG_EPUB_INVALIDO.to_string())?;
+    let rootfile =
+        extrair_rootfile_epub(&container).ok_or_else(|| MSG_EPUB_INVALIDO.to_string())?;
     let rootfile = rootfile.trim_start_matches('/');
     if rootfile.is_empty() || zip.by_name(rootfile).is_err() {
         return Err(MSG_EPUB_INVALIDO.to_string());
@@ -1562,9 +1498,7 @@ fn detectar_slug_existente(raiz: &Path, caminho: &Path) -> Option<String> {
     if arquivo.parent()? != dir_livros.as_path() {
         return None;
     }
-    if FormatoEnvio::de_caminho(&arquivo).is_none() {
-        return None;
-    }
+    FormatoEnvio::de_caminho(&arquivo)?;
     let stem = arquivo.file_stem()?.to_str()?;
     let slug = crate::ingestao::gerar_slug(stem);
     if raiz.join("relatorios").join(&slug).exists() {
@@ -1573,11 +1507,7 @@ fn detectar_slug_existente(raiz: &Path, caminho: &Path) -> Option<String> {
     Some(slug)
 }
 
-fn detectar_colisao_livros(
-    raiz: &Path,
-    caminho: &Path,
-    formato: FormatoEnvio,
-) -> Option<PathBuf> {
+fn detectar_colisao_livros(raiz: &Path, caminho: &Path, formato: FormatoEnvio) -> Option<PathBuf> {
     let stem = caminho.file_stem()?.to_str()?;
     let slug = crate::ingestao::gerar_slug(stem);
     let dir_livros = fs::read_dir(raiz.join("livros")).ok()?;
@@ -1812,19 +1742,10 @@ fn desenhar_borda_tracejada(painter: &Painter, rect: Rect, raio: f32, stroke: St
 }
 
 fn ponto_icone(origem: Pos2, tamanho: f32, x: f32, y: f32) -> Pos2 {
-    Pos2::new(
-        origem.x + x * tamanho / 24.0,
-        origem.y + y * tamanho / 24.0,
-    )
+    Pos2::new(origem.x + x * tamanho / 24.0, origem.y + y * tamanho / 24.0)
 }
 
-fn linha_icone(
-    painter: &Painter,
-    origem: Pos2,
-    tamanho: f32,
-    pontos: &[(f32, f32)],
-    cor: Color32,
-) {
+fn linha_icone(painter: &Painter, origem: Pos2, tamanho: f32, pontos: &[(f32, f32)], cor: Color32) {
     let pontos: Vec<Pos2> = pontos
         .iter()
         .map(|&(x, y)| ponto_icone(origem, tamanho, x, y))
@@ -1930,7 +1851,13 @@ fn desenhar_icone_voltar(painter: &Painter, rect: Rect, cor: Color32) {
     let o = rect.left_top();
     let t = rect.width();
     linha_icone(painter, o, t, &[(19.0, 12.0), (5.0, 12.0)], cor);
-    linha_icone(painter, o, t, &[(11.0, 6.0), (5.0, 12.0), (11.0, 18.0)], cor);
+    linha_icone(
+        painter,
+        o,
+        t,
+        &[(11.0, 6.0), (5.0, 12.0), (11.0, 18.0)],
+        cor,
+    );
 }
 
 fn desenhar_icone_descricao(painter: &Painter, rect: Rect, cor: Color32) {

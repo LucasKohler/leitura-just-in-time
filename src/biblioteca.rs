@@ -310,10 +310,7 @@ pub fn descobrir_livros(raiz: &Path, estado: &EstadoLocal) -> Vec<ResumoLivro> {
     livros
 }
 
-pub fn filtrar_livros<'a>(
-    livros: &'a [ResumoLivro],
-    filtro: FiltroBiblioteca,
-) -> Vec<&'a ResumoLivro> {
+pub fn filtrar_livros(livros: &[ResumoLivro], filtro: FiltroBiblioteca) -> Vec<&ResumoLivro> {
     livros
         .iter()
         .filter(|livro| match filtro {
@@ -339,11 +336,7 @@ fn remover_acento(caractere: char) -> char {
 }
 
 fn normalizar_busca(texto: &str) -> String {
-    let sem_acento: String = texto
-        .to_lowercase()
-        .chars()
-        .map(remover_acento)
-        .collect();
+    let sem_acento: String = texto.to_lowercase().chars().map(remover_acento).collect();
     sem_acento.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

@@ -2,9 +2,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use crate::modelos::{
-    CapituloMapa, ConceitoIndice, MapaLivro, Prioridade,
-};
+use crate::modelos::{CapituloMapa, ConceitoIndice, MapaLivro, Prioridade};
 use crate::parsers::citacoes::{eh_coluna_paginas, extrair_citacoes_tabela};
 use crate::parsers::sanitizar_markdown;
 
@@ -115,8 +113,8 @@ fn limpar_inline(texto: &str) -> String {
 
 pub fn separar_lista_numerada(texto: &str) -> String {
     static RE_ITEM: OnceLock<Regex> = OnceLock::new();
-    let re = RE_ITEM
-        .get_or_init(|| Regex::new(r"(^|\s)(\d{1,3}\.\s)").expect("regex lista numerada"));
+    let re =
+        RE_ITEM.get_or_init(|| Regex::new(r"(^|\s)(\d{1,3}\.\s)").expect("regex lista numerada"));
     let mut saida = String::new();
     let mut cursor = 0usize;
     for capturas in re.captures_iter(texto) {
@@ -161,15 +159,12 @@ pub fn parse_offset_pdf(md: &str) -> Option<i32> {
     static RE_MINUS: OnceLock<Regex> = OnceLock::new();
     static RE_ZERO: OnceLock<Regex> = OnceLock::new();
 
-    let re_plus = RE_PLUS.get_or_init(|| {
-        Regex::new(r"impressa\s*\+\s*(\d+)").expect("regex offset positivo")
-    });
-    let re_minus = RE_MINUS.get_or_init(|| {
-        Regex::new(r"impressa\s*[-−–—]\s*(\d+)").expect("regex offset negativo")
-    });
-    let re_zero = RE_ZERO.get_or_init(|| {
-        Regex::new(r"(?i)deslocamento\s+zero").expect("regex deslocamento zero")
-    });
+    let re_plus = RE_PLUS
+        .get_or_init(|| Regex::new(r"impressa\s*\+\s*(\d+)").expect("regex offset positivo"));
+    let re_minus = RE_MINUS
+        .get_or_init(|| Regex::new(r"impressa\s*[-−–—]\s*(\d+)").expect("regex offset negativo"));
+    let re_zero = RE_ZERO
+        .get_or_init(|| Regex::new(r"(?i)deslocamento\s+zero").expect("regex deslocamento zero"));
 
     if let Some(capturas) = re_plus.captures(md) {
         if let Ok(valor) = capturas[1].parse::<i32>() {
@@ -261,9 +256,7 @@ fn parse_prioridade(celula: &str) -> Option<Prioridade> {
         let minusculo = celula.to_lowercase();
         if minusculo.contains("essencial") || minusculo.contains("ler no original") {
             Some(Prioridade::LerNoOriginal)
-        } else if minusculo.contains("só relatório")
-            || minusculo.contains("so relatorio")
-        {
+        } else if minusculo.contains("só relatório") || minusculo.contains("so relatorio") {
             Some(Prioridade::SoRelatorio)
         } else if minusculo.contains("referência")
             || minusculo.contains("referencia")
@@ -283,15 +276,9 @@ fn parse_prioridade(celula: &str) -> Option<Prioridade> {
 fn cabecalho_e_capitulos(cabecalho: &[String]) -> bool {
     let chaves: Vec<String> = cabecalho.iter().map(|c| chave_cabecalho(c)).collect();
     let tem_cap = chaves.iter().any(|c| {
-        c == "cap"
-            || c == "cap."
-            || c.starts_with("cap.")
-            || c == "capítulo"
-            || c == "capitulo"
+        c == "cap" || c == "cap." || c.starts_with("cap.") || c == "capítulo" || c == "capitulo"
     });
-    let tem_titulo = chaves
-        .iter()
-        .any(|c| c == "título" || c == "titulo");
+    let tem_titulo = chaves.iter().any(|c| c == "título" || c == "titulo");
     tem_cap && tem_titulo
 }
 
@@ -311,17 +298,10 @@ fn parse_capitulos(
     };
 
     let col_numero = indice(&|c| {
-        c == "cap"
-            || c == "cap."
-            || c.starts_with("cap.")
-            || c == "capítulo"
-            || c == "capitulo"
+        c == "cap" || c == "cap." || c.starts_with("cap.") || c == "capítulo" || c == "capitulo"
     });
     let col_titulo = indice(&|c| c == "título" || c == "titulo");
-    let col_paginas = tabela
-        .cabecalho
-        .iter()
-        .position(|c| eh_coluna_paginas(c));
+    let col_paginas = tabela.cabecalho.iter().position(|c| eh_coluna_paginas(c));
     let col_classe = indice(&|c| c == "classe" || c == "prioridade");
     let col_porque = indice(&|c| c.starts_with("por qu"));
     let col_arquivo = indice(&|c| c == "arquivo");
@@ -413,17 +393,10 @@ fn parse_conceitos(tabela: &TabelaMd, offset: Option<i32>) -> Vec<ConceitoIndice
         .iter()
         .position(|c| c == "conceito" || c.starts_with("conceito"));
     let col_cap = chaves.iter().position(|c| {
-        c == "cap"
-            || c == "cap."
-            || c.starts_with("cap.")
-            || c == "capítulo"
-            || c == "capitulo"
+        c == "cap" || c == "cap." || c.starts_with("cap.") || c == "capítulo" || c == "capitulo"
     });
     let col_onde = chaves.iter().position(|c| c == "onde");
-    let col_paginas = tabela
-        .cabecalho
-        .iter()
-        .position(|c| eh_coluna_paginas(c));
+    let col_paginas = tabela.cabecalho.iter().position(|c| eh_coluna_paginas(c));
 
     let Some(col_conceito) = col_conceito else {
         return Vec::new();
@@ -456,10 +429,7 @@ fn parse_conceitos(tabela: &TabelaMd, offset: Option<i32>) -> Vec<ConceitoIndice
             .map(|celula| limpar_inline(celula))
             .filter(|texto| !texto.is_empty());
 
-        let celula_paginas = linha
-            .get(col_paginas)
-            .map(String::as_str)
-            .unwrap_or("");
+        let celula_paginas = linha.get(col_paginas).map(String::as_str).unwrap_or("");
         let paginas = limpar_inline(celula_paginas);
         let citacoes = extrair_citacoes_tabela(celula_paginas, offset);
 
@@ -486,11 +456,9 @@ pub fn parse_mapa(md: &str) -> MapaLivro {
     }
 
     let offset = parse_offset_pdf(md);
-    let tese_central = extrair_secao(md, |titulo| {
-        titulo.to_lowercase().contains("tese central")
-    })
-    .map(|texto| separar_lista_numerada(&sanitizar_markdown(&texto)))
-    .unwrap_or_default();
+    let tese_central = extrair_secao(md, |titulo| titulo.to_lowercase().contains("tese central"))
+        .map(|texto| separar_lista_numerada(&sanitizar_markdown(&texto)))
+        .unwrap_or_default();
     let proximo_passo = extrair_secao(md, |titulo| {
         let minusculo = titulo.to_lowercase();
         minusculo.contains("próximo passo") || minusculo.contains("proximo passo")

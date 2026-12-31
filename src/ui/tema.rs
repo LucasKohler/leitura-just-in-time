@@ -33,8 +33,7 @@ pub const FAMILIA_MONO: &str = "JetBrainsMono";
 
 const INTER_TTF: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
 const NEWSREADER_TTF: &[u8] = include_bytes!("../../assets/fonts/Newsreader-Regular.ttf");
-const JETBRAINS_MONO_TTF: &[u8] =
-    include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
+const JETBRAINS_MONO_TTF: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
 
 pub fn definicoes_fontes() -> egui::FontDefinitions {
     let mut fontes = egui::FontDefinitions::default();

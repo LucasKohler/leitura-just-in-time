@@ -17,10 +17,7 @@ use leitura_just_in_time::ui::telas::mapa::TelaMapa;
 
 fn entrada(largura: f32, altura: f32, eventos: Vec<Event>) -> RawInput {
     RawInput {
-        screen_rect: Some(Rect::from_min_size(
-            Pos2::ZERO,
-            egui::vec2(largura, altura),
-        )),
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(largura, altura))),
         time: Some(0.0),
         events: eventos,
         ..Default::default()
@@ -61,15 +58,11 @@ fn juntar(textos: &[(String, Rect)]) -> String {
 fn textos_logicos(textos: &[(String, Rect)]) -> Vec<(String, Rect)> {
     let mut saida: Vec<(String, Rect)> = Vec::new();
     for (texto, rect) in textos {
-        let duplicado_enfase = saida
-            .iter()
-            .rev()
-            .take(6)
-            .any(|(anterior, rect_anterior)| {
-                anterior == texto
-                    && (rect_anterior.top() - rect.top()).abs() <= 1.5
-                    && (rect_anterior.left() - rect.left()).abs() <= 1.5
-            });
+        let duplicado_enfase = saida.iter().rev().take(6).any(|(anterior, rect_anterior)| {
+            anterior == texto
+                && (rect_anterior.top() - rect.top()).abs() <= 1.5
+                && (rect_anterior.left() - rect.left()).abs() <= 1.5
+        });
         if !duplicado_enfase {
             saida.push((texto.clone(), *rect));
         }
@@ -100,7 +93,9 @@ fn aquecer_estudio_com_cores(
     altura: f32,
 ) -> (Vec<(String, Rect)>, Vec<[u8; 4]>) {
     for tempo in [0.0, 0.016] {
-        let saida = ctx.run(entrada(largura, altura, Vec::new()), |ctx| tela.mostrar(ctx));
+        let saida = ctx.run(entrada(largura, altura, Vec::new()), |ctx| {
+            tela.mostrar(ctx)
+        });
         if tempo > 0.0 {
             return textos_e_cores_da_saida(&saida, ctx);
         }
@@ -115,7 +110,9 @@ fn aquecer_estudio(
     altura: f32,
 ) -> Vec<(String, Rect)> {
     for tempo in [0.0, 0.016] {
-        let saida = ctx.run(entrada(largura, altura, Vec::new()), |ctx| tela.mostrar(ctx));
+        let saida = ctx.run(entrada(largura, altura, Vec::new()), |ctx| {
+            tela.mostrar(ctx)
+        });
         if tempo > 0.0 {
             return textos_da_saida(&saida);
         }
@@ -133,10 +130,7 @@ fn clicar_estudio(
     for (indice, pressed) in [true, false].into_iter().enumerate() {
         let _ = ctx.run(
             RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    Pos2::ZERO,
-                    egui::vec2(largura, altura),
-                )),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(largura, altura))),
                 time: Some(0.1 + indice as f64 * 0.016),
                 events: vec![
                     Event::PointerMoved(pos),
@@ -231,9 +225,7 @@ Tese com **forte**, *ênfase*, `código`, [link](https://exemplo.test), snake_ca
     let ctx_mapa = egui::Context::default();
     ctx_mapa.set_pixels_per_point(1.0);
     let _ = ctx_mapa.run(entrada(1440.0, 900.0, Vec::new()), |ctx| mapa.mostrar(ctx));
-    let saida_mapa = ctx_mapa.run(entrada(1440.0, 900.0, Vec::new()), |ctx| {
-        mapa.mostrar(ctx)
-    });
+    let saida_mapa = ctx_mapa.run(entrada(1440.0, 900.0, Vec::new()), |ctx| mapa.mostrar(ctx));
     assert_sem_markdown_cru(&textos_da_saida(&saida_mapa), "Mapa");
 
     // Biblioteca.
@@ -269,7 +261,8 @@ Tese com **forte**, *ênfase*, `código`, [link](https://exemplo.test), snake_ca
     let mut fixacao = TelaFixacao::de_relatorio(&rel_fix, &EstadoLocal::default());
     fixacao.perguntas[0].gabarito_revelado = true;
     fixacao.perguntas[0].estado = EstadoPergunta::Ativa;
-    fixacao.perguntas[0].feedback = Some("Feedback **forte** com `snake_case` e 2 * 3.".to_string());
+    fixacao.perguntas[0].feedback =
+        Some("Feedback **forte** com `snake_case` e 2 * 3.".to_string());
     let ctx_fix = egui::Context::default();
     ctx_fix.set_pixels_per_point(1.0);
     let _ = ctx_fix.run(entrada(1440.0, 900.0, Vec::new()), |ctx| {
@@ -286,7 +279,10 @@ Tese com **forte**, *ênfase*, `código`, [link](https://exemplo.test), snake_ca
     let mut busca_global = BuscaGlobal {
         aberta: true,
         texto: "teste".to_string(),
-        ultimo_campo: Some(Rect::from_min_size(Pos2::new(300.0, 12.0), egui::vec2(800.0, 28.0))),
+        ultimo_campo: Some(Rect::from_min_size(
+            Pos2::new(300.0, 12.0),
+            egui::vec2(800.0, 28.0),
+        )),
         ..Default::default()
     };
     busca_global.grupos = vec![GrupoBusca::novo(
@@ -315,10 +311,18 @@ Tese com **forte**, *ênfase*, `código`, [link](https://exemplo.test), snake_ca
         ],
     )];
     let _ = ctx_busca.run(entrada(1440.0, 900.0, Vec::new()), |ctx| {
-        busca::mostrar_lista(ctx, &mut busca_global, Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)));
+        busca::mostrar_lista(
+            ctx,
+            &mut busca_global,
+            Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)),
+        );
     });
     let saida_busca = ctx_busca.run(entrada(1440.0, 900.0, Vec::new()), |ctx| {
-        busca::mostrar_lista(ctx, &mut busca_global, Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)));
+        busca::mostrar_lista(
+            ctx,
+            &mut busca_global,
+            Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)),
+        );
     });
     assert_sem_markdown_cru(&textos_da_saida(&saida_busca), "Busca");
 }
@@ -385,14 +389,21 @@ fn tabela_de_tres_colunas_fica_dentro_das_colunas_e_do_relatorio_em_varias_largu
                 .expect("cabeçalho Páginas")
                 .1;
             assert!(
-                cabecalho_1.left() < cabecalho_2.left()
-                    && cabecalho_2.left() < cabecalho_3.left(),
+                cabecalho_1.left() < cabecalho_2.left() && cabecalho_2.left() < cabecalho_3.left(),
                 "{contexto}: títulos fora de ordem"
             );
 
             for (texto, rect) in &textos {
-                if ["Critério", "Descrição", "Páginas", "Alfa", "Beta", "p. 10", "p. 12"]
-                    .contains(&texto.as_str())
+                if [
+                    "Critério",
+                    "Descrição",
+                    "Páginas",
+                    "Alfa",
+                    "Beta",
+                    "p. 10",
+                    "p. 12",
+                ]
+                .contains(&texto.as_str())
                 {
                     assert!(
                         rect.left() >= relatorio.left() - 1.0
@@ -409,7 +420,10 @@ fn tabela_de_tres_colunas_fica_dentro_das_colunas_e_do_relatorio_em_varias_largu
                 .find(|(texto, _)| texto == "Alfa")
                 .expect("célula Alfa")
                 .1;
-            assert!(alfa.left() < cabecalho_2.left(), "{contexto}: Alfa invadiu descrição");
+            assert!(
+                alfa.left() < cabecalho_2.left(),
+                "{contexto}: Alfa invadiu descrição"
+            );
             let texto_celula = textos
                 .iter()
                 .filter(|(texto, rect)| {
@@ -463,7 +477,10 @@ fn tabela_em_coluna_estreita_vira_blocos_com_titulo_da_coluna() {
         .cloned()
         .collect();
     let unido = juntar(&textos_logicos(&textos_relatorio));
-    assert!(unido.contains("Alfa"), "primeira célula como título: {unido}");
+    assert!(
+        unido.contains("Alfa"),
+        "primeira célula como título: {unido}"
+    );
     assert!(
         unido.contains("Descrição: Texto longo com negrito e código")
             || (unido.contains("Descrição:") && unido.contains("Texto longo com negrito e código")),
@@ -488,7 +505,10 @@ fn tabela_em_coluna_estreita_vira_blocos_com_titulo_da_coluna() {
             );
         }
     }
-    assert!(conferidos > 0, "nenhum bloco da tabela desenhado no relatório");
+    assert!(
+        conferidos > 0,
+        "nenhum bloco da tabela desenhado no relatório"
+    );
 }
 
 #[test]
@@ -523,8 +543,14 @@ fn cabecalho_do_relatorio_sem_aspas_sem_classe_repetida_e_com_chips() {
         !unido.contains('“') && !unido.contains('”'),
         "cabeçalho não é citação com aspas: {unido}"
     );
-    assert!(unido.contains("Como usar"), "parágrafo Como usar ausente: {unido}");
-    assert!(unido.contains("Leia o relatório e consulte as páginas."), "{unido}");
+    assert!(
+        unido.contains("Como usar"),
+        "parágrafo Como usar ausente: {unido}"
+    );
+    assert!(
+        unido.contains("Leia o relatório e consulte as páginas."),
+        "{unido}"
+    );
 
     let geo = tela.geometria();
     let indice = tela
@@ -532,7 +558,10 @@ fn cabecalho_do_relatorio_sem_aspas_sem_classe_repetida_e_com_chips() {
         .iter()
         .position(|c| c.pagina_impressa_inicio == Some(10))
         .expect("citação do cabeçalho");
-    assert!(geo.chips[indice].is_positive(), "chip do cabeçalho clicável");
+    assert!(
+        geo.chips[indice].is_positive(),
+        "chip do cabeçalho clicável"
+    );
     clicar_estudio(&mut tela, &ctx, 1440.0, 900.0, geo.chips[indice].center());
     assert_eq!(tela.pagina_atual, 24, "p. 10 + offset 14 = PDF 24");
 }
@@ -601,7 +630,10 @@ fn mapa_responsivo_sem_sobreposicao_e_tese_dentro_da_coluna() {
             })
             .map(|(texto, rect)| (texto.as_str(), *rect))
             .collect();
-        assert!(!linhas_titulo.is_empty(), "{contexto}: título não desenhado");
+        assert!(
+            !linhas_titulo.is_empty(),
+            "{contexto}: título não desenhado"
+        );
         let titulo_junto = linhas_titulo
             .iter()
             .map(|(texto, _)| *texto)
@@ -719,7 +751,10 @@ Texto com 🔴 ponto, 🟡 atenção e ⚪ neutro.
     let textos = aquecer_estudio(&mut tela, &ctx, 1440.0, 900.0);
     let unido = juntar(&textos);
     for esperado in ["A", "B", "Linha", "ok", "não", "ponto", "atenção", "neutro"] {
-        assert!(unido.contains(esperado), "texto ausente {esperado:?}: {unido}");
+        assert!(
+            unido.contains(esperado),
+            "texto ausente {esperado:?}: {unido}"
+        );
     }
     for emoji in ['🔴', '🟡', '⚪', '✅', '❌'] {
         assert!(
@@ -728,7 +763,10 @@ Texto com 🔴 ponto, 🟡 atenção e ⚪ neutro.
         );
     }
     for proibido in ["**", "__", "`"] {
-        assert!(!unido.contains(proibido), "markdown cru {proibido:?}: {unido}");
+        assert!(
+            !unido.contains(proibido),
+            "markdown cru {proibido:?}: {unido}"
+        );
     }
 }
 
@@ -788,11 +826,7 @@ fn tabelas_dos_relatorios_preservam_parenteses_e_texto_das_celulas() {
             .replace("**", "")
             .chars()
             .filter(|c| {
-                !c.is_whitespace()
-                    && !matches!(
-                        c,
-                        '✅' | '❌' | '🔴' | '🟡' | '⚪' | '\u{FE0F}'
-                    )
+                !c.is_whitespace() && !matches!(c, '✅' | '❌' | '🔴' | '🟡' | '⚪' | '\u{FE0F}')
             })
             .collect()
     };
@@ -800,7 +834,10 @@ fn tabelas_dos_relatorios_preservam_parenteses_e_texto_das_celulas() {
         let mut relatorio = parse_relatorio(md, Some(24));
         let mut celulas_esperadas = Vec::new();
         for bloco in &relatorio.blocos {
-            if let BlocoRelatorio::Tabela { cabecalho, linhas, .. } = bloco {
+            if let BlocoRelatorio::Tabela {
+                cabecalho, linhas, ..
+            } = bloco
+            {
                 celulas_esperadas.extend(cabecalho.iter().cloned());
                 for linha in linhas {
                     celulas_esperadas.extend(linha.iter().cloned());
@@ -901,11 +938,7 @@ fn enfase_de_tabela_so_no_trecho_em_negrito_com_um_pixel_fisico() {
     let contar = |alvo: &str| textos.iter().filter(|(texto, _)| texto == alvo).count();
     assert_eq!(contar("tudo"), 1, "'tudo' não é negrito: {textos:?}");
     assert_eq!(contar("é"), 1, "'é' não é negrito");
-    assert_eq!(
-        contar("trade-off"),
-        1,
-        "'trade-off' não é negrito"
-    );
+    assert_eq!(contar("trade-off"), 1, "'trade-off' não é negrito");
     assert_eq!(contar("Você"), 2, "'Você' não é negrito nas duas linhas");
     assert_eq!(
         contar("boa"),
@@ -1006,10 +1039,13 @@ Aviso ⚠️ atenção agora.
         !unido.contains('⚠'),
         "aviso deve ser vetor, não glifo: {unido}"
     );
-    let tem_ambar = cores.iter().any(|[r, g, b, _]| {
-        *r >= 180 && (90..=170).contains(g) && *b <= 60
-    });
-    assert!(tem_ambar, "aviso deveria ser desenhado em vetor âmbar: {cores:?}");
+    let tem_ambar = cores
+        .iter()
+        .any(|[r, g, b, _]| *r >= 180 && (90..=170).contains(g) && *b <= 60);
+    assert!(
+        tem_ambar,
+        "aviso deveria ser desenhado em vetor âmbar: {cores:?}"
+    );
 }
 
 #[test]
@@ -1038,9 +1074,7 @@ fn cabecalho_separa_itens_e_primeiro_chip_por_16px() {
         .chips
         .iter()
         .copied()
-        .filter(|rect| {
-            rect.is_positive() && (rect.center().y - mins[1].center().y).abs() <= 14.0
-        })
+        .filter(|rect| rect.is_positive() && (rect.center().y - mins[1].center().y).abs() <= 14.0)
         .min_by(|a, b| a.left().total_cmp(&b.left()))
         .expect("primeiro chip do cabeçalho");
     let entre_item_chip = chip.left() - mins[1].right();
@@ -1084,8 +1118,14 @@ fn listas_com_subitens_e_numeradas_tem_recuo_marcador_e_citacao_clicavel() {
     let segundo = rect_de("Segundo");
     let subitem = rect_de("Subitem");
     let outro = rect_de("Outro");
-    assert!(um.right() <= primeiro.left() + 0.5, "número antes do texto: {um:?} {primeiro:?}");
-    assert!(dois.right() <= segundo.left() + 0.5, "número alinhado: {dois:?} {segundo:?}");
+    assert!(
+        um.right() <= primeiro.left() + 0.5,
+        "número antes do texto: {um:?} {primeiro:?}"
+    );
+    assert!(
+        dois.right() <= segundo.left() + 0.5,
+        "número alinhado: {dois:?} {segundo:?}"
+    );
     assert!(
         (primeiro.left() - segundo.left()).abs() < 0.5,
         "texto dos itens numerados alinhado: {primeiro:?} {segundo:?}"
@@ -1117,4 +1157,3 @@ fn listas_com_subitens_e_numeradas_tem_recuo_marcador_e_citacao_clicavel() {
     clicar_estudio(&mut tela, &ctx, 1440.0, 900.0, chip.center());
     assert_eq!(tela.pagina_atual, 26, "p. 12 + offset 14 = PDF 26");
 }
-

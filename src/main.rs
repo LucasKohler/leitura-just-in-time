@@ -28,7 +28,8 @@ fn raiz_cli() -> Option<PathBuf> {
 }
 
 fn main() -> eframe::Result<()> {
-    let icone = eframe::icon_data::from_png_bytes(ICONE_PNG).expect("ícone embutido é um PNG válido");
+    let icone =
+        eframe::icon_data::from_png_bytes(ICONE_PNG).expect("ícone embutido é um PNG válido");
     let cli = raiz_cli();
     let raiz = resolver_raiz_aplicativo(cli.as_deref());
     let opcoes = eframe::NativeOptions {

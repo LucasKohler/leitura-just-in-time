@@ -1,6 +1,5 @@
 use egui::{
-    Align2, Color32, FontId, Id, Key, Modifiers, Order, Pos2, Rect, Sense, Stroke, StrokeKind,
-    Vec2,
+    Align2, Color32, FontId, Id, Key, Modifiers, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 
 use crate::parsers::sanitizar_markdown;
@@ -181,7 +180,11 @@ pub fn publicar_aberta(ctx: &egui::Context, aberta: bool) {
 }
 
 pub fn entrada_bloqueada(ctx: &egui::Context) -> bool {
-    ctx.data(|dados| dados.get_temp::<bool>(Id::new(CHAVE_ABERTA)).unwrap_or(false))
+    ctx.data(|dados| {
+        dados
+            .get_temp::<bool>(Id::new(CHAVE_ABERTA))
+            .unwrap_or(false)
+    })
 }
 
 pub fn bloquear_fundo(ctx: &egui::Context, tela: Rect) {
@@ -221,7 +224,7 @@ pub fn mostrar_campo(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
         if campo.contains(pos) {
             return false;
         }
-        if busca.ultima_lista.map_or(false, |lista| lista.contains(pos)) {
+        if busca.ultima_lista.is_some_and(|lista| lista.contains(pos)) {
             return false;
         }
         true
@@ -276,9 +279,7 @@ pub fn mostrar_campo(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                     .margin(egui::Margin::symmetric(4, 4))
                     .font(tema::fonte_ui(13.0))
                     .text_color(tema::TEXTO_PRIMARIO)
-                    .hint_text(
-                        egui::RichText::new("Buscar").color(tema::TEXTO_DISCRETO),
-                    )
+                    .hint_text(egui::RichText::new("Buscar").color(tema::TEXTO_DISCRETO))
                     .desired_width(rect_edit.width()),
             );
             if !resposta.has_focus() {
@@ -292,15 +293,17 @@ pub fn mostrar_campo(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                 busca.selecionar_tudo = false;
             }
             if resposta.has_focus() {
-                ctx.memory_mut(|memoria| memoria.set_focus_lock_filter(
-                    id_campo,
-                    egui::EventFilter {
-                        tab: false,
-                        horizontal_arrows: true,
-                        vertical_arrows: false,
-                        escape: true,
-                    },
-                ));
+                ctx.memory_mut(|memoria| {
+                    memoria.set_focus_lock_filter(
+                        id_campo,
+                        egui::EventFilter {
+                            tab: false,
+                            horizontal_arrows: true,
+                            vertical_arrows: false,
+                            escape: true,
+                        },
+                    )
+                });
             }
         });
     if pedir_foco {
@@ -431,12 +434,7 @@ fn montar_geometria(
     }
 }
 
-fn truncar(
-    painter: &egui::Painter,
-    texto: &str,
-    fonte: FontId,
-    largura_max: f32,
-) -> String {
+fn truncar(painter: &egui::Painter, texto: &str, fonte: FontId, largura_max: f32) -> String {
     if largura_max <= 0.0 {
         return String::new();
     }
@@ -531,13 +529,7 @@ fn faixa_destaque(texto: &str, termo: &str) -> Option<(usize, usize)> {
     Some((inicio_original, fim_original.max(inicio_original)))
 }
 
-fn desenhar_trecho(
-    painter: &egui::Painter,
-    rect: Rect,
-    texto: &str,
-    termo: &str,
-    cor: Color32,
-) {
+fn desenhar_trecho(painter: &egui::Painter, rect: Rect, texto: &str, termo: &str, cor: Color32) {
     let fonte = tema::fonte_ui(13.0);
     let mut job = egui::text::LayoutJob::default();
     let formato_base = egui::TextFormat {
@@ -552,7 +544,9 @@ fn desenhar_trecho(
         ..Default::default()
     };
     match faixa_destaque(texto, termo) {
-        Some((inicio, fim)) if inicio < fim && texto.is_char_boundary(inicio) && texto.is_char_boundary(fim) => {
+        Some((inicio, fim))
+            if inicio < fim && texto.is_char_boundary(inicio) && texto.is_char_boundary(fim) =>
+        {
             if inicio > 0 {
                 job.append(&texto[..inicio], 0.0, formato_base.clone());
             }
@@ -566,11 +560,9 @@ fn desenhar_trecho(
     job.wrap.max_width = rect.width();
     let galeria = painter.layout_job(job);
     let pos = Pos2::new(rect.left(), rect.top() + 4.0);
-    painter.with_clip_rect(painter.clip_rect().intersect(rect)).galley(
-        pos,
-        galeria,
-        cor,
-    );
+    painter
+        .with_clip_rect(painter.clip_rect().intersect(rect))
+        .galley(pos, galeria, cor);
 }
 
 pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
@@ -610,8 +602,7 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                     busca.scroll_lista = (busca.scroll_lista - delta).max(0.0);
                 } else if linha.rect.bottom() > geometria.panel.bottom() - PADDING_LISTA {
                     let delta = linha.rect.bottom() - (geometria.panel.bottom() - PADDING_LISTA);
-                    busca.scroll_lista =
-                        (busca.scroll_lista + delta).min(geometria.scroll_max);
+                    busca.scroll_lista = (busca.scroll_lista + delta).min(geometria.scroll_max);
                 }
                 geometria = montar_geometria(busca, campo, tela, &consulta);
             }
@@ -622,8 +613,7 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
         if geometria.panel.contains(ponteiro) {
             let delta = ctx.input(|entrada| entrada.raw_scroll_delta.y);
             if delta != 0.0 {
-                busca.scroll_lista =
-                    (busca.scroll_lista - delta).clamp(0.0, geometria.scroll_max);
+                busca.scroll_lista = (busca.scroll_lista - delta).clamp(0.0, geometria.scroll_max);
                 geometria = montar_geometria(busca, campo, tela, &consulta);
             }
         }
@@ -689,7 +679,7 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                 let item_indice = linha.item.unwrap_or(0);
                 let item = &busca.grupos[linha.grupo].itens[item_indice];
                 let selecionado = linha.indice_flat == Some(busca.selecao);
-                let hover = hover_pos.map_or(false, |pos| linha.rect.contains(pos));
+                let hover = hover_pos.is_some_and(|pos| linha.rect.contains(pos));
                 if selecionado {
                     painter_lista.rect_filled(
                         linha.rect,
@@ -714,21 +704,19 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                 let fonte = tema::fonte_ui(13.0);
                 let largura_linha = linha.rect.width();
                 let direita_largura = match item {
-                    ResultadoBusca::Conceito { livro_titulo: Some(_), .. } => {
-                        (largura_linha * 0.38).max(80.0)
-                    }
-                    ResultadoBusca::Conceito { .. }
-                    | ResultadoBusca::Trecho { .. } => 60.0,
+                    ResultadoBusca::Conceito {
+                        livro_titulo: Some(_),
+                        ..
+                    } => (largura_linha * 0.38).max(80.0),
+                    ResultadoBusca::Conceito { .. } | ResultadoBusca::Trecho { .. } => 60.0,
                     ResultadoBusca::Livro { .. } => 0.0,
                     ResultadoBusca::Capitulo { .. } => 0.0,
                 };
-                let esquerda_largura =
-                    (largura_linha - 24.0 - direita_largura - 8.0).max(0.0);
+                let esquerda_largura = (largura_linha - 24.0 - direita_largura - 8.0).max(0.0);
                 match item {
                     ResultadoBusca::Livro { titulo, .. } => {
                         let titulo_limpo = limpar_texto_busca(titulo);
-                        let texto =
-                            truncar(&painter_lista, &titulo_limpo, fonte, esquerda_largura);
+                        let texto = truncar(&painter_lista, &titulo_limpo, fonte, esquerda_largura);
                         painter_lista.text(
                             Pos2::new(linha.rect.left() + 12.0, linha.rect.center().y),
                             Align2::LEFT_CENTER,
@@ -739,8 +727,7 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                     }
                     ResultadoBusca::Capitulo { rotulo, .. } => {
                         let rotulo_limpo = limpar_texto_busca(rotulo);
-                        let texto =
-                            truncar(&painter_lista, &rotulo_limpo, fonte, esquerda_largura);
+                        let texto = truncar(&painter_lista, &rotulo_limpo, fonte, esquerda_largura);
                         painter_lista.text(
                             Pos2::new(linha.rect.left() + 12.0, linha.rect.center().y),
                             Align2::LEFT_CENTER,

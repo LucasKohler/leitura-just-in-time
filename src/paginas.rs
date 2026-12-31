@@ -354,7 +354,9 @@ fn destino_de_citacao(
         .pagina_impressa_inicio
         .or(citacao.pagina_pdf_inicio)
         .unwrap_or(0);
-    let fim = citacao.pagina_impressa_fim.or(citacao.pagina_impressa_inicio);
+    let fim = citacao
+        .pagina_impressa_fim
+        .or(citacao.pagina_impressa_inicio);
     let pagina_pdf = converter_pagina_por_capitulo(inicio, offset, capitulos, declarados)
         .or(citacao.pagina_pdf_inicio)
         .filter(|pagina| *pagina > 0);
@@ -395,12 +397,7 @@ fn destinos_das_paginas_texto(
             let fim = numeros.get(1).copied();
             destinos.push(DestinoConceito {
                 rotulo: rotulo_intervalo("p.", inicio, fim),
-                pagina_pdf: converter_pagina_por_capitulo(
-                    inicio,
-                    offset,
-                    capitulos,
-                    declarados,
-                ),
+                pagina_pdf: converter_pagina_por_capitulo(inicio, offset, capitulos, declarados),
                 disponivel: true,
             });
         }
@@ -613,8 +610,7 @@ fn par_do_texto_cabecalho(texto: &str) -> Option<ParFaixaCabecalho> {
     }
     let contexto_pdf = c.get(3)?.as_str();
     let re_pdf = RE_PDF.get_or_init(|| {
-        Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
-            .expect("regex PDF do cabeçalho")
+        Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?").expect("regex PDF do cabeçalho")
     });
     let pdf = re_pdf.captures(contexto_pdf)?;
     let inicio_pdf = pdf[1].parse::<u32>().ok()?;
@@ -687,8 +683,7 @@ fn parse_faixa_cabecalho_texto(texto: &str, offset: Option<i32>) -> Option<(u32,
     }
 
     let re_pdf = RE_PDF.get_or_init(|| {
-        Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?")
-            .expect("regex PDF no cabeçalho")
+        Regex::new(r"(?i)\bPDF\s+(\d+)(?:\s*[-–—−]\s*(\d+))?").expect("regex PDF no cabeçalho")
     });
     if let Some(c) = re_pdf.captures(texto) {
         let inicio = c[1].parse::<u32>().ok()?;
