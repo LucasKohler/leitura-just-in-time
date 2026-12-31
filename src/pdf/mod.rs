@@ -108,7 +108,7 @@ pub(crate) fn gerar_buffer_branco(escala: f32) -> (usize, usize, Vec<u8>) {
     let escala = clamp_escala(escala);
     let fator_limite = (crate::ui::leitura::LIMITE_LADO_IMAGEM
         / (ALTURA_BASE_PAGINA as f32 * escala).max(1.0))
-        .min(1.0);
+    .min(1.0);
     let escala = escala * fator_limite;
     let largura = ((LARGURA_BASE_PAGINA as f32 * escala).round() as usize).max(1);
     let altura = ((ALTURA_BASE_PAGINA as f32 * escala).round() as usize).max(1);
@@ -163,7 +163,9 @@ pub(crate) fn ocorrencias_trechos(texto: &str, consulta: &str) -> Vec<String> {
     };
     let fim_original = |pos_lower: usize| -> usize {
         let indice = mapa.partition_point(|(pos, _)| *pos < pos_lower);
-        mapa.get(indice).map(|(_, original)| *original).unwrap_or(texto.len())
+        mapa.get(indice)
+            .map(|(_, original)| *original)
+            .unwrap_or(texto.len())
     };
 
     let mut trechos = Vec::new();
@@ -177,7 +179,11 @@ pub(crate) fn ocorrencias_trechos(texto: &str, consulta: &str) -> Vec<String> {
         let inicio = inicio_original(inicio_lower).min(texto.len());
         let fim = fim_original(fim_lower).min(texto.len()).max(inicio);
 
-        let antes: String = texto[..inicio].chars().rev().take(40).collect::<Vec<_>>()
+        let antes: String = texto[..inicio]
+            .chars()
+            .rev()
+            .take(40)
+            .collect::<Vec<_>>()
             .into_iter()
             .rev()
             .collect();
@@ -222,7 +228,10 @@ pub(crate) fn retangulos_destaque(
         return Vec::new();
     }
 
-    let linhas: Vec<&str> = texto.lines().filter(|linha| !linha.trim().is_empty()).collect();
+    let linhas: Vec<&str> = texto
+        .lines()
+        .filter(|linha| !linha.trim().is_empty())
+        .collect();
     let mut retangulos = Vec::new();
     if linhas.is_empty() {
         retangulos.push(RetanguloNormalizado {

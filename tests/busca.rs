@@ -33,7 +33,10 @@ fn criar_pdf(caminho: &Path, paginas: u32) {
                 Operation::new("BT", vec![]),
                 Operation::new("Tf", vec!["F1".into(), 18.into()]),
                 Operation::new("Td", vec![72.into(), 720.into()]),
-                Operation::new("Tj", vec![Object::string_literal(format!("Pagina {numero}"))]),
+                Operation::new(
+                    "Tj",
+                    vec![Object::string_literal(format!("Pagina {numero}"))],
+                ),
                 Operation::new("ET", vec![]),
             ],
         };
@@ -217,13 +220,7 @@ fn aquecer(app: &mut AppLeitor, ctx: &egui::Context, screen: Rect, tempo: &mut f
     let _ = executar(app, ctx, screen, tempo, Vec::new());
 }
 
-fn clicar(
-    app: &mut AppLeitor,
-    ctx: &egui::Context,
-    screen: Rect,
-    pos: Pos2,
-    tempo: &mut f64,
-) {
+fn clicar(app: &mut AppLeitor, ctx: &egui::Context, screen: Rect, pos: Pos2, tempo: &mut f64) {
     let _ = executar(app, ctx, screen, tempo, vec![Event::PointerMoved(pos)]);
     let _ = executar(app, ctx, screen, tempo, Vec::new());
     let _ = executar(app, ctx, screen, tempo, Vec::new());
@@ -357,7 +354,10 @@ fn abre_por_clique_e_ctrl_k_em_cada_tela_sem_sair_dela() {
 
         let campo = campo_busca(&app);
         clicar(&mut app, &ctx, screen, campo.center(), &mut tempo);
-        assert_eq!(app.tela_atual, tela, "clique no campo não deve sair da tela");
+        assert_eq!(
+            app.tela_atual, tela,
+            "clique no campo não deve sair da tela"
+        );
         let saida = executar(
             &mut app,
             &ctx,
@@ -492,13 +492,7 @@ fn esc_e_clique_fora_fecham_e_texto_setas_nao_vazam_para_fixacao() {
         &mut tempo,
         vec![Event::Text("Conceito".to_string())],
     );
-    clicar(
-        &mut app,
-        &ctx,
-        screen,
-        Pos2::new(60.0, 500.0),
-        &mut tempo,
-    );
+    clicar(&mut app, &ctx, screen, Pos2::new(60.0, 500.0), &mut tempo);
     let saida = executar(&mut app, &ctx, screen, &mut tempo, Vec::new());
     assert!(!texto_da_saida(&saida).contains("Conceito Base"));
     assert_eq!(app.tela_atual, TelaAtual::Fixacao);
@@ -603,7 +597,11 @@ fn enter_abre_primeiro_resultado_e_trecho_abre_pagina_com_termo() {
     );
     let texto = texto_da_saida(&saida);
     assert!(texto.contains("Cap. 3 — Fim") || texto.contains("Nada encontrado"));
-    assert!(app.busca.grupos.is_empty(), "capítulo pendente não entra: {:?}", app.busca.grupos);
+    assert!(
+        app.busca.grupos.is_empty(),
+        "capítulo pendente não entra: {:?}",
+        app.busca.grupos
+    );
     assert!(texto.contains("Nada encontrado para “Fim”"), "{texto}");
     let _ = executar(
         &mut app,
@@ -637,10 +635,7 @@ fn enter_abre_primeiro_resultado_e_trecho_abre_pagina_com_termo() {
         "conceito pendente não entra: {:?}",
         app.busca.grupos
     );
-    assert!(
-        texto.contains("Nada encontrado para “Pendente”"),
-        "{texto}"
-    );
+    assert!(texto.contains("Nada encontrado para “Pendente”"), "{texto}");
     let _ = executar(
         &mut app,
         &ctx,
@@ -668,7 +663,11 @@ fn enter_abre_primeiro_resultado_e_trecho_abre_pagina_com_termo() {
         texto.contains("Nada encontrado para “Pagina 40”"),
         "{texto}"
     );
-    assert!(app.busca.grupos.is_empty(), "trecho de página indisponível não entra: {:?}", app.busca.grupos);
+    assert!(
+        app.busca.grupos.is_empty(),
+        "trecho de página indisponível não entra: {:?}",
+        app.busca.grupos
+    );
 }
 
 #[test]
@@ -697,10 +696,7 @@ fn conceito_sem_destino_nao_entra_e_sem_motor_nao_ha_trechos() {
     );
     let texto = texto_da_saida(&saida);
     assert!(app.busca.grupos.is_empty(), "conceito fora não entra");
-    assert!(
-        texto.contains("Nada encontrado para “Fora”"),
-        "{texto}"
-    );
+    assert!(texto.contains("Nada encontrado para “Fora”"), "{texto}");
     let _ = executar(
         &mut app,
         &ctx,
@@ -966,7 +962,9 @@ fn ctrl_k_com_busca_aberta_seleciona_tudo() {
     assert!(texto.contains("Conceito Meio"), "{texto}");
     assert!(app.busca.grupos.iter().all(|grupo| {
         grupo.itens.iter().all(|item| match item {
-            leitura_just_in_time::ui::busca::ResultadoBusca::Conceito { nome, .. } => nome != "Conceito Base",
+            leitura_just_in_time::ui::busca::ResultadoBusca::Conceito { nome, .. } => {
+                nome != "Conceito Base"
+            }
             _ => true,
         })
     }));
@@ -1169,10 +1167,7 @@ fn lista_cabe_na_janela_e_fica_por_cima_em_960x640() {
     let ultimo_opaco = retangulos
         .iter()
         .rev()
-        .find(|(_, r)| {
-            r.rect.contains(centro)
-                && r.fill.a() > 200
-        })
+        .find(|(_, r)| r.rect.contains(centro) && r.fill.a() > 200)
         .expect("forma opaca no centro da lista");
     assert!(
         [
@@ -1191,7 +1186,10 @@ fn lista_cabe_na_janela_e_fica_por_cima_em_960x640() {
 fn trecho_nao_comeca_nem_termina_no_meio_da_palavra() {
     use leitura_just_in_time::ui::busca::aparar_trecho;
     assert_eq!(
-        aparar_trecho("verything in software is a trade-off, sometimes with incom", "TRADE"),
+        aparar_trecho(
+            "verything in software is a trade-off, sometimes with incom",
+            "TRADE"
+        ),
         "…in software is a trade-off, sometimes with…"
     );
     assert_eq!(aparar_trecho("decisão única", "decisao"), "decisão…");
@@ -1203,9 +1201,18 @@ fn trecho_com_acento_e_achado_sem_acento_e_destacado_como_esta_no_livro() {
     let dir = criar_raiz_com_livro();
     // Sem PDFium o texto vem do .txt: a página 20 ganha uma palavra acentuada.
     let paginas: Vec<String> = (1..=30)
-        .map(|numero| if numero == 20 { "uma decisão difícil".into() } else { format!("folha {numero}") })
+        .map(|numero| {
+            if numero == 20 {
+                "uma decisão difícil".into()
+            } else {
+                format!("folha {numero}")
+            }
+        })
         .collect();
-    escrever(&dir.path().join("livros/livro-teste.txt"), &paginas.join("\u{c}"));
+    escrever(
+        &dir.path().join("livros/livro-teste.txt"),
+        &paginas.join("\u{c}"),
+    );
     let motor = leitura_just_in_time::pdf::fallback::FallbackTextoMotor::abrir(
         &dir.path().join("livros/livro-teste.pdf"),
         Some(&dir.path().join("livros/livro-teste.txt")),
@@ -1412,15 +1419,8 @@ fn executar_busca_conceito_biblioteca(raiz: &Path, consulta: &str) -> Option<usi
         vec![Event::Text(consulta.to_string())],
     );
     let _ = executar(&mut app, &ctx, screen, &mut tempo, Vec::new());
-    let rect = app
-        .biblioteca
-        .geometria()
-        .conceitos
-        .first()
-        .copied();
-    let Some(rect) = rect else {
-        return None;
-    };
+    let rect = app.biblioteca.geometria().conceitos.first().copied();
+    let rect = rect?;
     clicar(&mut app, &ctx, screen, rect.center(), &mut tempo);
     let _ = executar(&mut app, &ctx, screen, &mut tempo, Vec::new());
     (app.tela_atual == TelaAtual::Estudio)

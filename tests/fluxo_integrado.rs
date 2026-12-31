@@ -39,7 +39,10 @@ fn criar_pdf(caminho: &Path, paginas: u32) {
                 Operation::new("BT", vec![]),
                 Operation::new("Tf", vec!["F1".into(), 18.into()]),
                 Operation::new("Td", vec![72.into(), 720.into()]),
-                Operation::new("Tj", vec![Object::string_literal(format!("Pagina {numero}"))]),
+                Operation::new(
+                    "Tj",
+                    vec![Object::string_literal(format!("Pagina {numero}"))],
+                ),
                 Operation::new("ET", vec![]),
             ],
         };
@@ -148,8 +151,7 @@ fn criar_epub_minimo(caminho: &Path) {
     }
     let arquivo = fs::File::create(caminho).expect("criar arquivo EPUB de teste");
     let mut zip = zip::ZipWriter::new(arquivo);
-    let opcoes = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Stored);
+    let opcoes = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let arquivos: [(&str, &str); 4] = [
         (
             "META-INF/container.xml",
@@ -201,7 +203,8 @@ fn criar_epub_minimo(caminho: &Path) {
         ),
     ];
     for (nome, conteudo) in arquivos {
-        zip.start_file(nome, opcoes).expect("iniciar arquivo do EPUB");
+        zip.start_file(nome, opcoes)
+            .expect("iniciar arquivo do EPUB");
         zip.write_all(conteudo.as_bytes())
             .expect("escrever arquivo do EPUB");
     }
@@ -241,10 +244,7 @@ fn criar_raiz_com_dois_livros() -> TempDir {
     ] {
         criar_pdf(&raiz.join("livros").join(format!("{slug}.pdf")), 80);
         escrever(
-            &raiz
-                .join("relatorios")
-                .join(slug)
-                .join("objetivo.md"),
+            &raiz.join("relatorios").join(slug).join("objetivo.md"),
             &objetivo_md(titulo, &format!("livros/{slug}.pdf"), objetivo),
         );
         escrever(
@@ -399,8 +399,7 @@ fn aquecer_app_em(app: &mut AppLeitor, ctx: &egui::Context, screen: Rect) {
 fn coletar_bordas_acento(shape: &egui::Shape, bordas: &mut Vec<Rect>) {
     match shape {
         egui::Shape::Rect(retangulo)
-            if retangulo.stroke.color == tema::ACENTO_PRIMARIO
-                && retangulo.stroke.width >= 1.0 =>
+            if retangulo.stroke.color == tema::ACENTO_PRIMARIO && retangulo.stroke.width >= 1.0 =>
         {
             bordas.push(retangulo.rect);
         }
@@ -431,12 +430,7 @@ fn quadro_de_tamanho(largura: f32, altura: f32) -> Rect {
     Rect::from_min_size(Pos2::ZERO, egui::vec2(largura, altura))
 }
 
-fn avancar_um_quadro(
-    app: &mut AppLeitor,
-    ctx: &egui::Context,
-    screen: Rect,
-    tempo: &mut f64,
-) {
+fn avancar_um_quadro(app: &mut AppLeitor, ctx: &egui::Context, screen: Rect, tempo: &mut f64) {
     *tempo += 0.016;
     let _ = executar_app_em_tempo(app, ctx, screen, *tempo, Vec::new());
 }
@@ -449,13 +443,7 @@ fn clicar_com_quadros(
     tempo: &mut f64,
 ) {
     *tempo += 0.016;
-    let _ = executar_app_em_tempo(
-        app,
-        ctx,
-        screen,
-        *tempo,
-        vec![Event::PointerMoved(pos)],
-    );
+    let _ = executar_app_em_tempo(app, ctx, screen, *tempo, vec![Event::PointerMoved(pos)]);
     for _ in 0..2 {
         *tempo += 0.016;
         let _ = executar_app_em_tempo(app, ctx, screen, *tempo, Vec::new());
@@ -545,7 +533,10 @@ fn clicar_acao_card(app: &mut AppLeitor, ctx: &egui::Context, indice: usize, map
     executar_app(app, ctx, vec![Event::PointerMoved(card.center())]);
     let card_destacado = card.translate(egui::vec2(0.0, -4.0));
     let pos = if mapa {
-        Pos2::new(card_destacado.right() - 36.0, card_destacado.bottom() - 24.0)
+        Pos2::new(
+            card_destacado.right() - 36.0,
+            card_destacado.bottom() - 24.0,
+        )
     } else {
         Pos2::new(card_destacado.left() + 40.0, card_destacado.bottom() - 24.0)
     };
@@ -584,7 +575,11 @@ fn navegacao_completa_biblioteca_mapa_estudio_fixacao_mapa_enviar() {
     let estudio = app.estudio.as_ref().expect("tela Estúdio aberta");
     assert_eq!(estudio.pagina_atual, 15);
     assert_eq!(estudio.total_paginas, 80);
-    assert!(estudio.erro_pdf.is_none(), "motor PDF deveria abrir: {:?}", estudio.erro_pdf);
+    assert!(
+        estudio.erro_pdf.is_none(),
+        "motor PDF deveria abrir: {:?}",
+        estudio.erro_pdf
+    );
     assert!(estudio.capitulo.contains("Capítulo 1 — Base"));
     assert_eq!(estudio.capitulos.len(), 3);
 
@@ -631,7 +626,10 @@ fn navegacao_completa_biblioteca_mapa_estudio_fixacao_mapa_enviar() {
         .values()
         .any(|resposta| resposta.gabarito_revelado));
     let salvo = estado::carregar_estado(dir.path());
-    assert!(salvo.respostas.values().any(|resposta| resposta.gabarito_revelado));
+    assert!(salvo
+        .respostas
+        .values()
+        .any(|resposta| resposta.gabarito_revelado));
 
     // Responde à primeira pergunta pelo textarea e verifica pelo botão.
     aquecer_app(&mut app, &ctx);
@@ -674,7 +672,12 @@ fn navegacao_completa_biblioteca_mapa_estudio_fixacao_mapa_enviar() {
     let geo_fix = app.fixacao.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo_fix.abas[1].center());
     assert_eq!(app.tela_atual, TelaAtual::Estudio);
-    assert!(app.estudio.as_ref().unwrap().capitulo.contains("Capítulo 1 — Base"));
+    assert!(app
+        .estudio
+        .as_ref()
+        .unwrap()
+        .capitulo
+        .contains("Capítulo 1 — Base"));
 
     // Estúdio -> Mapa pela aba Mapa.
     aquecer_app(&mut app, &ctx);
@@ -690,7 +693,10 @@ fn navegacao_completa_biblioteca_mapa_estudio_fixacao_mapa_enviar() {
     clicar_app(
         &mut app,
         &ctx,
-        Pos2::new(geo_bib.cabecalho.right() - 80.0, geo_bib.cabecalho.center().y),
+        Pos2::new(
+            geo_bib.cabecalho.right() - 80.0,
+            geo_bib.cabecalho.center().y,
+        ),
     );
     assert_eq!(app.tela_atual, TelaAtual::Enviar);
     let enviar = app.enviar.as_ref().expect("tela Enviar aberta");
@@ -787,7 +793,9 @@ fn estado_persiste_entre_duas_instancias_e_retomar_leitura_abre_pagina() {
         executar_app(
             &mut app,
             &ctx,
-            vec![Event::Text("Trade-offs priorizam características.".to_string())],
+            vec![Event::Text(
+                "Trade-offs priorizam características.".to_string(),
+            )],
         );
         let geo = app.fixacao.as_ref().unwrap().geometria();
         clicar_app(
@@ -805,7 +813,10 @@ fn estado_persiste_entre_duas_instancias_e_retomar_leitura_abre_pagina() {
     }
 
     let salvo = estado::carregar_estado(dir.path());
-    let ultima = salvo.ultima_leitura.clone().expect("ultima_leitura persistida");
+    let ultima = salvo
+        .ultima_leitura
+        .clone()
+        .expect("ultima_leitura persistida");
     assert_eq!(ultima.livro_slug, "livro-teste");
     assert_eq!(ultima.capitulo_id, "01");
     assert_eq!(ultima.pagina_pdf, 16);
@@ -818,7 +829,10 @@ fn estado_persiste_entre_duas_instancias_e_retomar_leitura_abre_pagina() {
     ctx2.set_pixels_per_point(1.0);
     let mut app2 = AppLeitor::nova(dir.path());
     aquecer_app(&mut app2, &ctx2);
-    assert_eq!(app2.estado.ultima_leitura.as_ref().map(|u| u.pagina_pdf), Some(16));
+    assert_eq!(
+        app2.estado.ultima_leitura.as_ref().map(|u| u.pagina_pdf),
+        Some(16)
+    );
     let retomar = app2
         .biblioteca
         .retomar
@@ -844,8 +858,7 @@ fn estado_persiste_entre_duas_instancias_e_retomar_leitura_abre_pagina() {
     let fixacao = app2.fixacao.as_ref().unwrap();
     assert_eq!(fixacao.perguntas[0].estado, EstadoPergunta::Respondida);
     assert!(fixacao.perguntas[0].gabarito_revelado);
-    assert!(fixacao
-        .perguntas[0]
+    assert!(fixacao.perguntas[0]
         .resposta
         .contains("Trade-offs priorizam"));
 }
@@ -899,18 +912,11 @@ fn ingestao_pela_tela_enviar_recarrega_biblioteca_e_abre_mapa_do_livro_criado() 
     clicar_app(&mut app, &ctx, geo.botao_arquivo.center());
     assert!(app.enviar.as_ref().unwrap().arquivo.is_some());
     assert_eq!(
-        app.enviar
-            .as_ref()
-            .unwrap()
-            .arquivo
-            .as_ref()
-            .unwrap()
-            .nome,
+        app.enviar.as_ref().unwrap().arquivo.as_ref().unwrap().nome,
         "novo-livro.pdf"
     );
 
-    app.enviar.as_mut().unwrap().objetivo =
-        "Dominar integração ponta a ponta".to_string();
+    app.enviar.as_mut().unwrap().objetivo = "Dominar integração ponta a ponta".to_string();
     aquecer_app(&mut app, &ctx);
     let geo = app.enviar.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.botao_gerar.center());
@@ -929,7 +935,11 @@ fn ingestao_pela_tela_enviar_recarrega_biblioteca_e_abre_mapa_do_livro_criado() 
     assert!(raiz.join("relatorios/novo-livro/00-mapa.md").is_file());
     assert!(raiz.join("relatorios/novo-livro/objetivo.md").is_file());
     assert!(app.resumos.iter().any(|resumo| resumo.slug == "novo-livro"));
-    assert!(app.biblioteca.livros_visiveis().iter().any(|livro| livro.slug == "novo-livro"));
+    assert!(app
+        .biblioteca
+        .livros_visiveis()
+        .iter()
+        .any(|livro| livro.slug == "novo-livro"));
     let mapa = app.mapa.as_ref().expect("tela Mapa do livro criado");
     assert_eq!(mapa.slug, "novo-livro");
     assert!(app.estado.ultima_leitura.is_none());
@@ -951,7 +961,11 @@ fn epub_no_estudio_e_na_fixacao_usa_modo_fallback_textual() {
         estudio.modo_fallback,
         "EPUB deveria usar modo fallback textual no Estúdio"
     );
-    assert!(estudio.erro_pdf.is_none(), "EPUB deveria abrir sem erro: {:?}", estudio.erro_pdf);
+    assert!(
+        estudio.erro_pdf.is_none(),
+        "EPUB deveria abrir sem erro: {:?}",
+        estudio.erro_pdf
+    );
     let textos = executar_app(&mut app, &ctx, Vec::new());
     assert!(
         textos.contains("trade-offs"),
@@ -1057,12 +1071,18 @@ fn merge_na_fixacao_preserva_respostas_e_progresso_de_outra_instancia() {
     assert!(salvo.respostas.contains_key("outra-instancia::01::hash"));
     assert!(salvo.respostas.contains_key("esta-instancia::01::hash"));
     assert_eq!(
-        salvo.ultima_leitura.as_ref().map(|ultima| ultima.pagina_pdf),
+        salvo
+            .ultima_leitura
+            .as_ref()
+            .map(|ultima| ultima.pagina_pdf),
         Some(50),
         "Fixação sem alteração local de última leitura deveria preservar a do disco"
     );
     assert_eq!(app.estado.progresso_livros.get("livro-teste"), Some(&70));
-    assert!(app.estado.respostas.contains_key("outra-instancia::01::hash"));
+    assert!(app
+        .estado
+        .respostas
+        .contains_key("outra-instancia::01::hash"));
 }
 
 #[test]
@@ -1102,7 +1122,10 @@ fn merge_no_estudio_preserva_respostas_e_progresso_do_disco() {
     assert_eq!(salvo.progresso_livros.get("livro-teste"), Some(&70));
     assert_eq!(salvo.progresso_livros.get("outro-livro"), Some(&40));
     assert!(salvo.respostas.contains_key("outra-instancia::02::hash"));
-    assert_eq!(salvo.respostas["outra-instancia::02::hash"].texto_usuario, "Resposta preservada");
+    assert_eq!(
+        salvo.respostas["outra-instancia::02::hash"].texto_usuario,
+        "Resposta preservada"
+    );
     let ultima = salvo.ultima_leitura.expect("última leitura atualizada");
     assert_eq!(ultima.livro_slug, "livro-teste");
     assert_eq!(ultima.pagina_pdf, 16);
@@ -1566,8 +1589,18 @@ fn lateral_da_tela(app: &AppLeitor) -> bool {
     match app.tela_atual {
         TelaAtual::Biblioteca => app.biblioteca.lateral_visivel,
         TelaAtual::Mapa => app.mapa.as_ref().expect("mapa aberto").lateral_visivel,
-        TelaAtual::Estudio => app.estudio.as_ref().expect("estudio aberto").lateral_visivel,
-        TelaAtual::Fixacao => app.fixacao.as_ref().expect("fixacao aberta").lateral_visivel,
+        TelaAtual::Estudio => {
+            app.estudio
+                .as_ref()
+                .expect("estudio aberto")
+                .lateral_visivel
+        }
+        TelaAtual::Fixacao => {
+            app.fixacao
+                .as_ref()
+                .expect("fixacao aberta")
+                .lateral_visivel
+        }
         TelaAtual::Enviar => app.enviar.as_ref().expect("enviar aberta").lateral_visivel,
     }
 }
@@ -1605,43 +1638,54 @@ fn largura_lateral_e_esquerda_conteudo(app: &AppLeitor) -> (f32, f32) {
 
 fn retangulo_seletor(app: &AppLeitor) -> Rect {
     match app.tela_atual {
-        TelaAtual::Mapa => app.mapa.as_ref().expect("mapa aberto").geometria().seletor_livro,
-        TelaAtual::Estudio => app
-            .estudio
-            .as_ref()
-            .expect("estudio aberto")
-            .geometria()
-            .seletor_livro,
-        TelaAtual::Fixacao => app
-            .fixacao
-            .as_ref()
-            .expect("fixacao aberta")
-            .geometria()
-            .seletor_livro,
+        TelaAtual::Mapa => {
+            app.mapa
+                .as_ref()
+                .expect("mapa aberto")
+                .geometria()
+                .seletor_livro
+        }
+        TelaAtual::Estudio => {
+            app.estudio
+                .as_ref()
+                .expect("estudio aberto")
+                .geometria()
+                .seletor_livro
+        }
+        TelaAtual::Fixacao => {
+            app.fixacao
+                .as_ref()
+                .expect("fixacao aberta")
+                .geometria()
+                .seletor_livro
+        }
         _ => panic!("tela sem seletor de livro"),
     }
 }
 
 fn itens_seletor(app: &AppLeitor) -> Vec<Rect> {
     match app.tela_atual {
-        TelaAtual::Mapa => app
-            .mapa
-            .as_ref()
-            .expect("mapa aberto")
-            .geometria()
-            .itens_livros,
-        TelaAtual::Estudio => app
-            .estudio
-            .as_ref()
-            .expect("estudio aberto")
-            .geometria()
-            .itens_livros,
-        TelaAtual::Fixacao => app
-            .fixacao
-            .as_ref()
-            .expect("fixacao aberta")
-            .geometria()
-            .itens_livros,
+        TelaAtual::Mapa => {
+            app.mapa
+                .as_ref()
+                .expect("mapa aberto")
+                .geometria()
+                .itens_livros
+        }
+        TelaAtual::Estudio => {
+            app.estudio
+                .as_ref()
+                .expect("estudio aberto")
+                .geometria()
+                .itens_livros
+        }
+        TelaAtual::Fixacao => {
+            app.fixacao
+                .as_ref()
+                .expect("fixacao aberta")
+                .geometria()
+                .itens_livros
+        }
         _ => panic!("tela sem seletor de livro"),
     }
 }
@@ -1659,16 +1703,18 @@ fn livros_da_tela(app: &AppLeitor) -> &[(String, String)] {
 fn seletor_aberto_da_tela(app: &AppLeitor) -> bool {
     match app.tela_atual {
         TelaAtual::Mapa => app.mapa.as_ref().expect("mapa aberto").seletor_livro_aberto,
-        TelaAtual::Estudio => app
-            .estudio
-            .as_ref()
-            .expect("estudio aberto")
-            .seletor_livro_aberto,
-        TelaAtual::Fixacao => app
-            .fixacao
-            .as_ref()
-            .expect("fixacao aberta")
-            .seletor_livro_aberto,
+        TelaAtual::Estudio => {
+            app.estudio
+                .as_ref()
+                .expect("estudio aberto")
+                .seletor_livro_aberto
+        }
+        TelaAtual::Fixacao => {
+            app.fixacao
+                .as_ref()
+                .expect("fixacao aberta")
+                .seletor_livro_aberto
+        }
         _ => false,
     }
 }
@@ -1695,7 +1741,13 @@ fn pressionar_tecla(
     key: Key,
 ) {
     *tempo += 0.016;
-    let _ = executar_app_em_tempo(app, ctx, screen, *tempo, vec![tecla(key, Modifiers::default())]);
+    let _ = executar_app_em_tempo(
+        app,
+        ctx,
+        screen,
+        *tempo,
+        vec![tecla(key, Modifiers::default())],
+    );
     *tempo += 0.016;
     let _ = executar_app_em_tempo(app, ctx, screen, *tempo, Vec::new());
 }
@@ -1723,7 +1775,13 @@ fn migalhas_do_topo_navegam_biblioteca_livro_e_capitulo_em_tres_tamanhos() {
                 "{largura}x{altura} {tela:?}: migalhas deveriam ter retângulos reais"
             );
             let mut tempo = 0.5;
-            clicar_com_quadros(&mut app, &ctx, screen, topo.migalhas[0].center(), &mut tempo);
+            clicar_com_quadros(
+                &mut app,
+                &ctx,
+                screen,
+                topo.migalhas[0].center(),
+                &mut tempo,
+            );
             assert_eq!(
                 app.tela_atual,
                 TelaAtual::Biblioteca,
@@ -1745,7 +1803,13 @@ fn migalhas_do_topo_navegam_biblioteca_livro_e_capitulo_em_tres_tamanhos() {
             "{largura}x{altura} Estúdio: deveria ter migalha do livro"
         );
         let mut tempo = 0.5;
-        clicar_com_quadros(&mut app, &ctx, screen, topo.migalhas[1].center(), &mut tempo);
+        clicar_com_quadros(
+            &mut app,
+            &ctx,
+            screen,
+            topo.migalhas[1].center(),
+            &mut tempo,
+        );
         assert_eq!(
             app.tela_atual,
             TelaAtual::Mapa,
@@ -1767,7 +1831,13 @@ fn migalhas_do_topo_navegam_biblioteca_livro_e_capitulo_em_tres_tamanhos() {
             "{largura}x{altura} Fixação: deveria ter migalha do capítulo"
         );
         let mut tempo = 0.5;
-        clicar_com_quadros(&mut app, &ctx, screen, topo.migalhas[1].center(), &mut tempo);
+        clicar_com_quadros(
+            &mut app,
+            &ctx,
+            screen,
+            topo.migalhas[1].center(),
+            &mut tempo,
+        );
         assert_eq!(
             app.tela_atual,
             TelaAtual::Mapa,
@@ -1781,7 +1851,13 @@ fn migalhas_do_topo_navegam_biblioteca_livro_e_capitulo_em_tres_tamanhos() {
         aquecer_app_em(&mut app, &ctx, screen);
         let topo = topo_da_tela(&app).clone();
         let mut tempo = 0.5;
-        clicar_com_quadros(&mut app, &ctx, screen, topo.migalhas[2].center(), &mut tempo);
+        clicar_com_quadros(
+            &mut app,
+            &ctx,
+            screen,
+            topo.migalhas[2].center(),
+            &mut tempo,
+        );
         assert_eq!(
             app.tela_atual,
             TelaAtual::Estudio,
@@ -1834,7 +1910,10 @@ fn botao_de_menu_oculta_e_mostra_a_lateral_em_cada_tela_e_persiste_ao_navegar() 
             ctx.set_pixels_per_point(1.0);
             let mut app = preparar_app_tela(dir.path(), tela);
             aquecer_app_em(&mut app, &ctx, screen);
-            assert!(app.lateral_visivel, "{largura}x{altura} {tela:?}: lateral inicia visível");
+            assert!(
+                app.lateral_visivel,
+                "{largura}x{altura} {tela:?}: lateral inicia visível"
+            );
             assert!(lateral_da_tela(&app));
             let (largura_visivel, _) = largura_lateral_e_esquerda_conteudo(&app);
             assert!(
@@ -1846,7 +1925,10 @@ fn botao_de_menu_oculta_e_mostra_a_lateral_em_cada_tela_e_persiste_ao_navegar() 
             assert_eq!(menu.height(), 28.0);
             let mut tempo = 0.5;
             clicar_com_quadros(&mut app, &ctx, screen, menu.center(), &mut tempo);
-            assert!(!app.lateral_visivel, "{largura}x{altura} {tela:?}: clique deveria ocultar lateral");
+            assert!(
+                !app.lateral_visivel,
+                "{largura}x{altura} {tela:?}: clique deveria ocultar lateral"
+            );
             assert!(!lateral_da_tela(&app));
             avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
             let (largura_oculta, esquerda) = largura_lateral_e_esquerda_conteudo(&app);
@@ -1860,7 +1942,10 @@ fn botao_de_menu_oculta_e_mostra_a_lateral_em_cada_tela_e_persiste_ao_navegar() 
             );
             let menu = topo_da_tela(&app).botao_menu;
             clicar_com_quadros(&mut app, &ctx, screen, menu.center(), &mut tempo);
-            assert!(app.lateral_visivel, "{largura}x{altura} {tela:?}: segundo clique deveria mostrar lateral");
+            assert!(
+                app.lateral_visivel,
+                "{largura}x{altura} {tela:?}: segundo clique deveria mostrar lateral"
+            );
             assert!(lateral_da_tela(&app));
             avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
             let (largura_mostrada, _) = largura_lateral_e_esquerda_conteudo(&app);
@@ -1876,7 +1961,10 @@ fn botao_de_menu_oculta_e_mostra_a_lateral_em_cada_tela_e_persiste_ao_navegar() 
         clicar_com_quadros(&mut app, &ctx, screen, menu.center(), &mut tempo);
         assert!(!app.lateral_visivel);
         assert!(app.abrir_mapa("alfa"));
-        assert!(!app.lateral_visivel, "{largura}x{altura}: estado oculto deveria persistir ao abrir o Mapa");
+        assert!(
+            !app.lateral_visivel,
+            "{largura}x{altura}: estado oculto deveria persistir ao abrir o Mapa"
+        );
         avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
         assert!(!app.mapa.as_ref().expect("mapa aberto").lateral_visivel);
         let (largura_oculta, esquerda) = largura_lateral_e_esquerda_conteudo(&app);
@@ -1886,8 +1974,16 @@ fn botao_de_menu_oculta_e_mostra_a_lateral_em_cada_tela_e_persiste_ao_navegar() 
         clicar_com_quadros(&mut app, &ctx, screen, menu.center(), &mut tempo);
         assert!(app.lateral_visivel);
         assert!(app.abrir_estudio("alfa", Some(1), None));
-        assert!(app.lateral_visivel, "{largura}x{altura}: estado visível deveria persistir ao abrir o Estúdio");
-        assert!(app.estudio.as_ref().expect("estudio aberto").lateral_visivel);
+        assert!(
+            app.lateral_visivel,
+            "{largura}x{altura}: estado visível deveria persistir ao abrir o Estúdio"
+        );
+        assert!(
+            app.estudio
+                .as_ref()
+                .expect("estudio aberto")
+                .lateral_visivel
+        );
     }
 }
 
@@ -1898,34 +1994,63 @@ fn seletor_de_livro_troca_fecha_com_esc_e_clique_fora_sem_acionar_atras_em_tres_
         let dir = criar_raiz_com_dois_livros();
         let screen = quadro_de_tamanho(largura, altura);
 
-        for tela in [TelaTopoTeste::Mapa, TelaTopoTeste::Estudio, TelaTopoTeste::Fixacao] {
+        for tela in [
+            TelaTopoTeste::Mapa,
+            TelaTopoTeste::Estudio,
+            TelaTopoTeste::Fixacao,
+        ] {
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(1.0);
             let mut app = preparar_app_tela(dir.path(), tela);
             aquecer_app_em(&mut app, &ctx, screen);
             let livros = livros_da_tela(&app).to_vec();
-            assert_eq!(livros.len(), 2, "{largura}x{altura} {tela:?}: dois livros no seletor");
+            assert_eq!(
+                livros.len(),
+                2,
+                "{largura}x{altura} {tela:?}: dois livros no seletor"
+            );
             assert!(livros.iter().any(|(slug, _)| slug == "alfa"));
             assert!(livros.iter().any(|(slug, _)| slug == "beta"));
             let seletor = retangulo_seletor(&app);
             let mut tempo = 0.5;
             clicar_com_quadros(&mut app, &ctx, screen, seletor.center(), &mut tempo);
-            assert!(seletor_aberto_da_tela(&app), "{largura}x{altura} {tela:?}: clique abre a lista");
+            assert!(
+                seletor_aberto_da_tela(&app),
+                "{largura}x{altura} {tela:?}: clique abre a lista"
+            );
             avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
             let itens = itens_seletor(&app);
-            assert_eq!(itens.len(), 2, "{largura}x{altura} {tela:?}: lista deveria mostrar os dois livros");
+            assert_eq!(
+                itens.len(),
+                2,
+                "{largura}x{altura} {tela:?}: lista deveria mostrar os dois livros"
+            );
             let indice_beta = livros
                 .iter()
                 .position(|(slug, _)| slug == "beta")
                 .expect("beta na lista");
-            clicar_com_quadros(&mut app, &ctx, screen, itens[indice_beta].center(), &mut tempo);
-            assert_eq!(app.tela_atual, match tela {
-                TelaTopoTeste::Mapa => TelaAtual::Mapa,
-                TelaTopoTeste::Estudio => TelaAtual::Estudio,
-                TelaTopoTeste::Fixacao => TelaAtual::Fixacao,
-                _ => unreachable!(),
-            }, "{largura}x{altura} {tela:?}: escolher livro mantém a mesma tela");
-            assert_eq!(slug_da_tela(&app), "beta", "{largura}x{altura} {tela:?}: livro trocado");
+            clicar_com_quadros(
+                &mut app,
+                &ctx,
+                screen,
+                itens[indice_beta].center(),
+                &mut tempo,
+            );
+            assert_eq!(
+                app.tela_atual,
+                match tela {
+                    TelaTopoTeste::Mapa => TelaAtual::Mapa,
+                    TelaTopoTeste::Estudio => TelaAtual::Estudio,
+                    TelaTopoTeste::Fixacao => TelaAtual::Fixacao,
+                    _ => unreachable!(),
+                },
+                "{largura}x{altura} {tela:?}: escolher livro mantém a mesma tela"
+            );
+            assert_eq!(
+                slug_da_tela(&app),
+                "beta",
+                "{largura}x{altura} {tela:?}: livro trocado"
+            );
             assert!(!seletor_aberto_da_tela(&app));
 
             let ctx = egui::Context::default();
@@ -1938,22 +2063,44 @@ fn seletor_de_livro_troca_fecha_com_esc_e_clique_fora_sem_acionar_atras_em_tres_
             assert!(seletor_aberto_da_tela(&app));
             avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
             pressionar_tecla(&mut app, &ctx, screen, &mut tempo, Key::Escape);
-            assert!(!seletor_aberto_da_tela(&app), "{largura}x{altura} {tela:?}: Esc fecha a lista");
-            assert_eq!(slug_da_tela(&app), "alfa", "{largura}x{altura} {tela:?}: Esc não troca o livro");
-            assert_eq!(app.tela_atual, match tela {
-                TelaTopoTeste::Mapa => TelaAtual::Mapa,
-                TelaTopoTeste::Estudio => TelaAtual::Estudio,
-                TelaTopoTeste::Fixacao => TelaAtual::Fixacao,
-                _ => unreachable!(),
-            });
+            assert!(
+                !seletor_aberto_da_tela(&app),
+                "{largura}x{altura} {tela:?}: Esc fecha a lista"
+            );
+            assert_eq!(
+                slug_da_tela(&app),
+                "alfa",
+                "{largura}x{altura} {tela:?}: Esc não troca o livro"
+            );
+            assert_eq!(
+                app.tela_atual,
+                match tela {
+                    TelaTopoTeste::Mapa => TelaAtual::Mapa,
+                    TelaTopoTeste::Estudio => TelaAtual::Estudio,
+                    TelaTopoTeste::Fixacao => TelaAtual::Fixacao,
+                    _ => unreachable!(),
+                }
+            );
 
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(1.0);
             let mut app = preparar_app_tela(dir.path(), tela);
             aquecer_app_em(&mut app, &ctx, screen);
             let alvo_atras = match tela {
-                TelaTopoTeste::Mapa => app.mapa.as_ref().expect("mapa aberto").geometria().botao_abrir.center(),
-                TelaTopoTeste::Estudio => app.estudio.as_ref().expect("estudio aberto").geometria().proxima.center(),
+                TelaTopoTeste::Mapa => app
+                    .mapa
+                    .as_ref()
+                    .expect("mapa aberto")
+                    .geometria()
+                    .botao_abrir
+                    .center(),
+                TelaTopoTeste::Estudio => app
+                    .estudio
+                    .as_ref()
+                    .expect("estudio aberto")
+                    .geometria()
+                    .proxima
+                    .center(),
                 TelaTopoTeste::Fixacao => app
                     .fixacao
                     .as_ref()
@@ -1964,8 +2111,16 @@ fn seletor_de_livro_troca_fecha_com_esc_e_clique_fora_sem_acionar_atras_em_tres_
                 _ => unreachable!(),
             };
             let pagina_antes = match tela {
-                TelaTopoTeste::Estudio => app.estudio.as_ref().expect("estudio aberto").pagina_atual as u32,
-                TelaTopoTeste::Fixacao => app.fixacao.as_ref().expect("fixacao aberta").pdf.pagina_atual,
+                TelaTopoTeste::Estudio => {
+                    app.estudio.as_ref().expect("estudio aberto").pagina_atual as u32
+                }
+                TelaTopoTeste::Fixacao => {
+                    app.fixacao
+                        .as_ref()
+                        .expect("fixacao aberta")
+                        .pdf
+                        .pagina_atual
+                }
                 _ => 0,
             };
             let seletor = retangulo_seletor(&app);
@@ -1974,16 +2129,29 @@ fn seletor_de_livro_troca_fecha_com_esc_e_clique_fora_sem_acionar_atras_em_tres_
             assert!(seletor_aberto_da_tela(&app));
             avancar_quadros(&mut app, &ctx, screen, &mut tempo, 2);
             clicar_com_quadros(&mut app, &ctx, screen, alvo_atras, &mut tempo);
-            assert!(!seletor_aberto_da_tela(&app), "{largura}x{altura} {tela:?}: clique fora fecha a lista");
-            assert_eq!(slug_da_tela(&app), "alfa", "{largura}x{altura} {tela:?}: clique fora não troca o livro");
+            assert!(
+                !seletor_aberto_da_tela(&app),
+                "{largura}x{altura} {tela:?}: clique fora fecha a lista"
+            );
+            assert_eq!(
+                slug_da_tela(&app),
+                "alfa",
+                "{largura}x{altura} {tela:?}: clique fora não troca o livro"
+            );
             match tela {
                 TelaTopoTeste::Mapa => {
                     assert_eq!(app.tela_atual, TelaAtual::Mapa);
-                    assert!(app.estudio.is_none(), "{largura}x{altura}: clique atrás não abre Estúdio");
+                    assert!(
+                        app.estudio.is_none(),
+                        "{largura}x{altura}: clique atrás não abre Estúdio"
+                    );
                 }
                 TelaTopoTeste::Estudio => {
                     assert_eq!(app.tela_atual, TelaAtual::Estudio);
-                    assert_eq!(app.estudio.as_ref().unwrap().pagina_atual as u32, pagina_antes);
+                    assert_eq!(
+                        app.estudio.as_ref().unwrap().pagina_atual as u32,
+                        pagina_antes
+                    );
                 }
                 TelaTopoTeste::Fixacao => {
                     assert_eq!(app.tela_atual, TelaAtual::Fixacao);
@@ -2006,8 +2174,17 @@ fn seletor_de_livro_troca_fecha_com_esc_e_clique_fora_sem_acionar_atras_em_tres_
                 .position(|(slug, _)| slug == "alfa")
                 .expect("alfa na lista");
             let itens = itens_seletor(&app);
-            clicar_com_quadros(&mut app, &ctx, screen, itens[indice_alfa].center(), &mut tempo);
-            assert!(!seletor_aberto_da_tela(&app), "clicar no livro atual fecha a lista");
+            clicar_com_quadros(
+                &mut app,
+                &ctx,
+                screen,
+                itens[indice_alfa].center(),
+                &mut tempo,
+            );
+            assert!(
+                !seletor_aberto_da_tela(&app),
+                "clicar no livro atual fecha a lista"
+            );
             assert_eq!(slug_da_tela(&app), "alfa");
         }
     }
@@ -2015,10 +2192,12 @@ fn seletor_de_livro_troca_fecha_com_esc_e_clique_fora_sem_acionar_atras_em_tres_
 
 #[test]
 fn titulo_de_livro_com_120_caracteres_nao_sobrepoe_migalhas_menu_nem_busca() {
-    let titulo_longo: String = "Arquitetura de Sistemas Distribuídos e Padrões de Escalabilidade em Nuvem ".repeat(2)
-        .chars()
-        .take(120)
-        .collect();
+    let titulo_longo: String =
+        "Arquitetura de Sistemas Distribuídos e Padrões de Escalabilidade em Nuvem "
+            .repeat(2)
+            .chars()
+            .take(120)
+            .collect();
     assert_eq!(titulo_longo.chars().count(), 120);
     let dir = tempfile::tempdir().expect("tempdir");
     let raiz = dir.path();
@@ -2028,8 +2207,14 @@ fn titulo_de_livro_com_120_caracteres_nao_sobrepoe_migalhas_menu_nem_busca() {
         &objetivo_md(&titulo_longo, "livros/longo.pdf", "Testar título longo"),
     );
     escrever(&raiz.join("relatorios/longo/00-mapa.md"), mapa_md());
-    escrever(&raiz.join("relatorios/longo/01-base.md"), relatorio_base_md());
-    escrever(&raiz.join("relatorios/longo/02-meio.md"), relatorio_meio_md());
+    escrever(
+        &raiz.join("relatorios/longo/01-base.md"),
+        relatorio_base_md(),
+    );
+    escrever(
+        &raiz.join("relatorios/longo/02-meio.md"),
+        relatorio_meio_md(),
+    );
 
     let tamanhos = [(960.0, 640.0), (1440.0, 900.0), (1918.0, 1064.0)];
     for (largura, altura) in tamanhos {
@@ -2070,7 +2255,9 @@ fn titulo_de_livro_com_120_caracteres_nao_sobrepoe_migalhas_menu_nem_busca() {
                 "{largura}x{altura} {tela:?}: deveria haver migalhas"
             );
             assert!(
-                topo.migalhas.iter().all(|m| m.width() > 1.0 && m.height() > 1.0),
+                topo.migalhas
+                    .iter()
+                    .all(|m| m.width() > 1.0 && m.height() > 1.0),
                 "{largura}x{altura} {tela:?}: nenhuma migalha visível deveria sumir"
             );
             for par in topo.migalhas.windows(2) {
@@ -2080,10 +2267,19 @@ fn titulo_de_livro_com_120_caracteres_nao_sobrepoe_migalhas_menu_nem_busca() {
                 );
             }
             for migalha in &topo.migalhas {
-                assert!(!sobrepoe(*migalha, menu), "{largura}x{altura} {tela:?}: migalha sobrepõe menu");
-                assert!(!sobrepoe(*migalha, busca), "{largura}x{altura} {tela:?}: migalha invade a busca");
+                assert!(
+                    !sobrepoe(*migalha, menu),
+                    "{largura}x{altura} {tela:?}: migalha sobrepõe menu"
+                );
+                assert!(
+                    !sobrepoe(*migalha, busca),
+                    "{largura}x{altura} {tela:?}: migalha invade a busca"
+                );
             }
-            assert!(!sobrepoe(menu, busca), "{largura}x{altura} {tela:?}: menu sobrepõe busca");
+            assert!(
+                !sobrepoe(menu, busca),
+                "{largura}x{altura} {tela:?}: menu sobrepõe busca"
+            );
             assert_eq!(menu.width(), 28.0);
             assert_eq!(menu.height(), 28.0);
             assert!(menu.right() <= topo.migalhas[0].left() + 0.01);
@@ -2094,7 +2290,10 @@ fn titulo_de_livro_com_120_caracteres_nao_sobrepoe_migalhas_menu_nem_busca() {
                 textos.iter().any(|t| t == "Biblioteca"),
                 "{largura}x{altura} {tela:?}: primeira migalha Biblioteca deveria aparecer"
             );
-            if matches!(tela, TelaTopoTeste::Mapa | TelaTopoTeste::Estudio | TelaTopoTeste::Fixacao) {
+            if matches!(
+                tela,
+                TelaTopoTeste::Mapa | TelaTopoTeste::Estudio | TelaTopoTeste::Fixacao
+            ) {
                 assert!(
                     textos.iter().any(|t| t.contains('…')),
                     "{largura}x{altura} {tela:?}: última migalha deveria truncar com reticências"
@@ -2131,7 +2330,11 @@ fn trocar_de_livro_nao_leva_o_capitulo_do_livro_anterior() {
             TelaTopoTeste::Fixacao => app.fixacao.as_ref().and_then(|f| f.capitulo_selecionado),
             _ => app.numero_estudio,
         };
-        assert_eq!(numero, Some(1), "{tela:?}: deveria abrir o primeiro capítulo do livro novo");
+        assert_eq!(
+            numero,
+            Some(1),
+            "{tela:?}: deveria abrir o primeiro capítulo do livro novo"
+        );
     }
 }
 
@@ -2204,7 +2407,10 @@ fn roda_do_mouse_nao_move_o_mapa_com_a_lista_de_livros_aberta() {
     assert!(app.abrir_mapa("alfa"));
     aquecer_app_em(&mut app, &ctx, screen);
     let geometria = app.mapa.as_ref().unwrap().geometria();
-    assert!(geometria.max_scroll_capitulos > 0.0, "a tabela precisa rolar neste tamanho");
+    assert!(
+        geometria.max_scroll_capitulos > 0.0,
+        "a tabela precisa rolar neste tamanho"
+    );
     let ponto = geometria.tabela_viewport.center();
     let roda = || {
         vec![
@@ -2265,7 +2471,10 @@ fn ctrl_k_na_fixacao_guarda_o_rascunho() {
     assert_eq!(app.tela_atual, TelaAtual::Fixacao);
     assert!(app.busca.aberta);
     assert!(app.abrir_fixacao("alfa", Some(1), None));
-    assert_eq!(app.fixacao.as_ref().unwrap().perguntas[0].resposta, "Meu rascunho");
+    assert_eq!(
+        app.fixacao.as_ref().unwrap().perguntas[0].resposta,
+        "Meu rascunho"
+    );
 }
 
 fn mapa_paginas_md() -> &'static str {
@@ -2379,13 +2588,7 @@ fn rolar_roda_app(
 ) {
     let screen = tela_input();
     *tempo += 0.016;
-    let _ = executar_app_em_tempo(
-        app,
-        ctx,
-        screen,
-        *tempo,
-        vec![Event::PointerMoved(pos)],
-    );
+    let _ = executar_app_em_tempo(app, ctx, screen, *tempo, vec![Event::PointerMoved(pos)]);
     *tempo += 0.016;
     let _ = executar_app_em_tempo(
         app,
@@ -2417,7 +2620,10 @@ fn estudio_navega_pela_lista_usa_contador_impresso_e_filtra_busca_pdf() {
     assert_eq!(estudio.pagina_atual, 24);
     assert_eq!(estudio.rodape_sincronia, "Página 10");
     let textos = executar_app(&mut app, &ctx, Vec::new());
-    assert!(textos.contains("10 / 10"), "contador deveria usar número impresso: {textos}");
+    assert!(
+        textos.contains("10 / 10"),
+        "contador deveria usar número impresso: {textos}"
+    );
 
     let geo = app.estudio.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.proxima.center());
@@ -2431,30 +2637,54 @@ fn estudio_navega_pela_lista_usa_contador_impresso_e_filtra_busca_pdf() {
     let geo = app.estudio.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.proxima.center());
     assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 54);
-    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowLeft, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::ArrowLeft, Modifiers::default())],
+    );
     assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 24);
 
     // Campo de página recebe número impresso e normaliza pedido fora da lista.
     let geo = app.estudio.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
     executar_app(&mut app, &ctx, vec![Event::Text("5".to_string())]);
-    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::Enter, Modifiers::default())],
+    );
     assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 19);
 
     let geo = app.estudio.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
     executar_app(&mut app, &ctx, vec![Event::Text("30".to_string())]);
-    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::Enter, Modifiers::default())],
+    );
     assert_eq!(
         app.estudio.as_ref().unwrap().pagina_atual,
         15,
         "página fora da lista deveria cair no início do capítulo"
     );
 
-    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowRight, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::ArrowRight, Modifiers::default())],
+    );
     assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 16);
-    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowLeft, Modifiers::default())]);
-    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowLeft, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::ArrowLeft, Modifiers::default())],
+    );
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::ArrowLeft, Modifiers::default())],
+    );
     assert_eq!(
         app.estudio.as_ref().unwrap().pagina_atual,
         15,
@@ -2465,19 +2695,31 @@ fn estudio_navega_pela_lista_usa_contador_impresso_e_filtra_busca_pdf() {
     let geo = app.estudio.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.botao_busca_pdf.center());
     executar_app(&mut app, &ctx, vec![Event::Text("Pagina 55".to_string())]);
-    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::Enter, Modifiers::default())],
+    );
     let estudio = app.estudio.as_ref().unwrap();
     assert!(
         estudio.resultados_busca.is_empty(),
         "resultado fora da lista não deveria aparecer"
     );
     assert_eq!(estudio.pagina_atual, 15);
-    executar_app(&mut app, &ctx, vec![tecla(Key::Escape, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::Escape, Modifiers::default())],
+    );
 
     let geo = app.estudio.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.botao_busca_pdf.center());
     executar_app(&mut app, &ctx, vec![Event::Text("Pagina 20".to_string())]);
-    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::Enter, Modifiers::default())],
+    );
     let estudio = app.estudio.as_ref().unwrap();
     assert_eq!(estudio.resultados_busca.len(), 1);
     assert_eq!(estudio.resultados_busca[0].pagina_1based, 20);
@@ -2499,16 +2741,27 @@ fn fixacao_abre_na_pergunta_ativa_setas_respeitam_foco_e_capitulo_pendente_nao_a
     let geo = fixacao.geometria();
     clicar_app(&mut app, &ctx, geo.botao_proxima_pagina.center());
     assert_eq!(app.fixacao.as_ref().unwrap().pdf.pagina_atual, 21);
-    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowRight, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::ArrowRight, Modifiers::default())],
+    );
     assert_eq!(app.fixacao.as_ref().unwrap().pdf.pagina_atual, 22);
 
     let geo = app.fixacao.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
     executar_app(&mut app, &ctx, vec![Event::Text("5".to_string())]);
-    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::Enter, Modifiers::default())],
+    );
     assert_eq!(app.fixacao.as_ref().unwrap().pdf.pagina_atual, 19);
     let textos = executar_app(&mut app, &ctx, Vec::new());
-    assert!(textos.contains("5 / 10"), "contador da Fixação deveria usar número impresso: {textos}");
+    assert!(
+        textos.contains("5 / 10"),
+        "contador da Fixação deveria usar número impresso: {textos}"
+    );
 
     let geo = app.fixacao.as_ref().unwrap().geometria();
     clicar_app(
@@ -2517,7 +2770,11 @@ fn fixacao_abre_na_pergunta_ativa_setas_respeitam_foco_e_capitulo_pendente_nao_a
         geo.perguntas[0].textarea.expect("textarea").center(),
     );
     executar_app(&mut app, &ctx, vec![Event::Text("resposta".to_string())]);
-    executar_app(&mut app, &ctx, vec![tecla(Key::ArrowRight, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::ArrowRight, Modifiers::default())],
+    );
     assert_eq!(
         app.fixacao.as_ref().unwrap().pdf.pagina_atual,
         19,
@@ -2526,10 +2783,7 @@ fn fixacao_abre_na_pergunta_ativa_setas_respeitam_foco_e_capitulo_pendente_nao_a
 
     assert!(!app.abrir_fixacao("livro-paginas", Some(3), None));
     assert_eq!(app.tela_atual, TelaAtual::Fixacao);
-    assert_eq!(
-        app.fixacao.as_ref().unwrap().capitulo_selecionado,
-        Some(1)
-    );
+    assert_eq!(app.fixacao.as_ref().unwrap().capitulo_selecionado, Some(1));
 
     assert!(app.abrir_fixacao("livro-paginas", Some(2), None));
     let fixacao = app.fixacao.as_ref().unwrap();
@@ -2733,7 +2987,14 @@ fn trocar_pagina_e_capitulo_volta_rolagem_ao_topo() {
         egui::vec2(0.0, -1200.0),
         &mut tempo,
     );
-    let folha_rolada = app.estudio.as_ref().unwrap().geometria().folha.unwrap().top();
+    let folha_rolada = app
+        .estudio
+        .as_ref()
+        .unwrap()
+        .geometria()
+        .folha
+        .unwrap()
+        .top();
     assert!(
         folha_rolada < folha_topo_inicial - 30.0,
         "PDF ampliado deveria rolar ({folha_topo_inicial} -> {folha_rolada})"
@@ -2742,7 +3003,14 @@ fn trocar_pagina_e_capitulo_volta_rolagem_ao_topo() {
     clicar_app(&mut app, &ctx, geo.proxima.center());
     assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 16);
     aquecer_app(&mut app, &ctx);
-    let folha_nova = app.estudio.as_ref().unwrap().geometria().folha.unwrap().top();
+    let folha_nova = app
+        .estudio
+        .as_ref()
+        .unwrap()
+        .geometria()
+        .folha
+        .unwrap()
+        .top();
     assert!(
         (folha_nova - folha_topo_inicial).abs() < 2.0,
         "trocar de página deveria voltar a rolagem do PDF ao topo ({folha_topo_inicial} -> {folha_nova})"
@@ -2764,7 +3032,10 @@ fn controle_de_modo_ocupa_mesmo_retangulo_e_alterna_visibilidade_nas_duas_telas(
         aquecer_app_em(&mut app, &ctx, screen);
         let geo = app.estudio.as_ref().unwrap().geometria();
         let esperado = leitura::rect_controle(screen, tema::ALTURA_CHROME, largura < 1200.0);
-        assert_eq!(geo.controle_modo, esperado, "controle do Estúdio em {largura}x{altura}");
+        assert_eq!(
+            geo.controle_modo, esperado,
+            "controle do Estúdio em {largura}x{altura}"
+        );
         assert!(screen.contains_rect(geo.controle_modo));
         assert!(geo.relatorio.is_some());
         assert!(geo.folha.is_some());
@@ -2907,8 +3178,14 @@ fn zoom_largura_teto_100_por_cento_e_mais_proximo_multiplo_dez() {
         "largura em Largura deveria ser limitada a 1100px: {}",
         folha.width()
     );
-    assert!((folha.width() - 1100.0).abs() <= 0.5, "em 1918px deveria atingir o teto");
-    assert_eq!(app.estudio.as_ref().unwrap().preferencias.zoom, Zoom::Largura);
+    assert!(
+        (folha.width() - 1100.0).abs() <= 0.5,
+        "em 1918px deveria atingir o teto"
+    );
+    assert_eq!(
+        app.estudio.as_ref().unwrap().preferencias.zoom,
+        Zoom::Largura
+    );
     let esperado_exibido = app.estudio.as_ref().unwrap().percentual_zoom_exibido();
     let textos = textos_da_saida(&executar_app_em_tempo(
         &mut app,
@@ -2966,7 +3243,10 @@ fn zoom_largura_teto_100_por_cento_e_mais_proximo_multiplo_dez() {
         geo.botao_ajuste_largura.center(),
         &mut tempo,
     );
-    assert_eq!(app.estudio.as_ref().unwrap().preferencias.zoom, Zoom::Largura);
+    assert_eq!(
+        app.estudio.as_ref().unwrap().preferencias.zoom,
+        Zoom::Largura
+    );
     avancar_um_quadro(&mut app, &ctx, screen, &mut tempo);
     let geo = app.estudio.as_ref().unwrap().geometria();
     // Sem PDFium a página tem 595 pt e 140% fica a só 11 px do teto: compara com o teto.
@@ -3084,7 +3364,9 @@ fn citacao_no_modo_texto_volta_para_hibrido_e_texto_digitado_sobrevive() {
     let (textarea, chip_pergunta) = {
         let geo = app.fixacao.as_ref().unwrap().geometria();
         (
-            geo.perguntas[0].textarea.expect("textarea da pergunta ativa"),
+            geo.perguntas[0]
+                .textarea
+                .expect("textarea da pergunta ativa"),
             geo.perguntas[0].chip_pagina.expect("chip da pergunta"),
         )
     };
@@ -3097,17 +3379,26 @@ fn citacao_no_modo_texto_volta_para_hibrido_e_texto_digitado_sobrevive() {
         vec![Event::Text("minha anotação".to_string())],
     );
     let digitado = app.fixacao.as_ref().unwrap().perguntas[0].resposta.clone();
-    assert!(digitado.contains("minha anotação"), "resposta digitada: {digitado}");
+    assert!(
+        digitado.contains("minha anotação"),
+        "resposta digitada: {digitado}"
+    );
 
     let alvo_pdf = app.fixacao.as_ref().unwrap().geometria().segmentos_modo[2].center();
     clicar_com_quadros(&mut app, &ctx, screen, alvo_pdf, &mut tempo);
     assert_eq!(app.preferencias_leitura.modo, ModoLeitura::Pdf);
-    assert_eq!(app.fixacao.as_ref().unwrap().perguntas[0].resposta, digitado);
+    assert_eq!(
+        app.fixacao.as_ref().unwrap().perguntas[0].resposta,
+        digitado
+    );
     avancar_um_quadro(&mut app, &ctx, screen, &mut tempo);
     let alvo_hibrido = app.fixacao.as_ref().unwrap().geometria().segmentos_modo[1].center();
     clicar_com_quadros(&mut app, &ctx, screen, alvo_hibrido, &mut tempo);
     assert_eq!(app.preferencias_leitura.modo, ModoLeitura::Hibrido);
-    assert_eq!(app.fixacao.as_ref().unwrap().perguntas[0].resposta, digitado);
+    assert_eq!(
+        app.fixacao.as_ref().unwrap().perguntas[0].resposta,
+        digitado
+    );
     avancar_um_quadro(&mut app, &ctx, screen, &mut tempo);
 
     // Chip de página no modo Texto da Fixação também volta ao Híbrido.
@@ -3182,11 +3473,18 @@ fn motor_pdf_e_reutilizado_enquanto_identidade_do_arquivo_nao_muda() {
     fs::remove_file(&caminho).expect("remover PDF");
     let _ = ctx;
     // Remove também pela API pública sem depender do motor antigo.
-    assert!(!app.abrir_estudio("livro-paginas", Some(1), Some(20)) || app.estudio.as_ref().unwrap().erro_pdf.is_some());
+    assert!(
+        !app.abrir_estudio("livro-paginas", Some(1), Some(20))
+            || app.estudio.as_ref().unwrap().erro_pdf.is_some()
+    );
     criar_pdf(&caminho, 120);
     assert!(app.abrir_estudio("livro-paginas", Some(1), Some(20)));
     assert!(
-        app.estudio.as_ref().unwrap().motor_compartilhado().is_some(),
+        app.estudio
+            .as_ref()
+            .unwrap()
+            .motor_compartilhado()
+            .is_some(),
         "erro não cacheado deveria permitir abrir depois que o arquivo volta"
     );
 }
@@ -3218,26 +3516,41 @@ fn controle_de_modo_nao_fica_coberto_por_nenhum_painel() {
             let (primeiro, segmentos) = if fixacao {
                 assert!(app.abrir_fixacao("livro-paginas", Some(1), Some(20)));
                 aquecer_app_em(&mut app, &ctx, screen);
-                ("Perguntas", app.fixacao.as_ref().unwrap().geometria().segmentos_modo)
+                (
+                    "Perguntas",
+                    app.fixacao.as_ref().unwrap().geometria().segmentos_modo,
+                )
             } else {
                 assert!(app.abrir_estudio("livro-paginas", Some(1), Some(20)));
                 aquecer_app_em(&mut app, &ctx, screen);
-                ("Relatório", app.estudio.as_ref().unwrap().geometria().segmentos_modo)
+                (
+                    "Relatório",
+                    app.estudio.as_ref().unwrap().geometria().segmentos_modo,
+                )
             };
             let formas = formas_planas(&executar_app_em_tempo(
-                &mut app, &ctx, screen, 1.0, Vec::new(),
+                &mut app,
+                &ctx,
+                screen,
+                1.0,
+                Vec::new(),
             ));
             for (rotulo, segmento) in [primeiro, "Híbrido", "PDF"].into_iter().zip(segmentos) {
                 let posicao = formas
                     .iter()
-                    .rposition(|forma| matches!(forma, egui::Shape::Text(texto)
-                        if texto.galley.text() == rotulo && segmento.contains(texto.pos)))
+                    .rposition(|forma| {
+                        matches!(forma, egui::Shape::Text(texto)
+                        if texto.galley.text() == rotulo && segmento.contains(texto.pos))
+                    })
                     .unwrap_or_else(|| panic!("{rotulo} não foi desenhado ({modo:?})"));
                 let coberto = formas[posicao + 1..].iter().any(|forma| {
                     matches!(forma, egui::Shape::Rect(rect)
                         if rect.fill.a() == 255 && rect.rect.contains(segmento.center()))
                 });
-                assert!(!coberto, "{rotulo} coberto em {modo:?} (fixação: {fixacao})");
+                assert!(
+                    !coberto,
+                    "{rotulo} coberto em {modo:?} (fixação: {fixacao})"
+                );
             }
         }
     }
@@ -3262,7 +3575,10 @@ fn titulo_do_relatorio_cabe_na_coluna_em_janela_estreita() {
             let rect = texto.galley.rect.translate(texto.pos.to_vec2());
             if coluna.contains(texto.pos) && rect.height() > 26.0 {
                 linhas += 1;
-                assert!(rect.right() <= coluna.right() - 30.0, "título cortado: {rect:?}");
+                assert!(
+                    rect.right() <= coluna.right() - 30.0,
+                    "título cortado: {rect:?}"
+                );
             }
         }
     }
@@ -3282,11 +3598,23 @@ fn pergunta_longa_aparece_inteira_e_nao_passa_sob_o_controle_de_modo() {
         app.fixacao.as_mut().unwrap().perguntas[0].enunciado =
             format!("{}ultimapalavra", "palavras da pergunta ".repeat(30));
         aquecer_app_em(&mut app, &ctx, screen);
-        let textos = textos_da_saida(&executar_app_em_tempo(&mut app, &ctx, screen, 1.0, Vec::new()));
-        assert!(textos.contains("ultimapalavra"), "pergunta cortada em {modo:?}");
+        let textos = textos_da_saida(&executar_app_em_tempo(
+            &mut app,
+            &ctx,
+            screen,
+            1.0,
+            Vec::new(),
+        ));
+        assert!(
+            textos.contains("ultimapalavra"),
+            "pergunta cortada em {modo:?}"
+        );
         let geo = app.fixacao.as_ref().unwrap().geometria();
         if modo == ModoLeitura::Texto {
-            assert!(!geo.central.intersects(geo.controle_modo), "texto passa sob o controle");
+            assert!(
+                !geo.central.intersects(geo.controle_modo),
+                "texto passa sob o controle"
+            );
         }
     }
 }
@@ -3412,7 +3740,10 @@ A citação impressa aparece na página 39 (p. 39).
     aquecer_app(&mut app, &ctx);
     assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 41);
     let textos = executar_app(&mut app, &ctx, Vec::new());
-    assert!(textos.contains("17 / 36"), "contador deveria usar o offset derivado: {textos}");
+    assert!(
+        textos.contains("17 / 36"),
+        "contador deveria usar o offset derivado: {textos}"
+    );
     let (indice, navegavel, pdf_inicio, chip) = {
         let estudio = app.estudio.as_ref().unwrap();
         let indice = estudio
@@ -3517,7 +3848,11 @@ fn cabecalho_tem_prioridade_sobre_mapa_no_offset_e_na_navegacao() {
     let geo = app.estudio.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
     executar_app(&mut app, &ctx, vec![Event::Text("39".to_string())]);
-    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::Enter, Modifiers::default())],
+    );
     assert_eq!(
         app.estudio.as_ref().unwrap().pagina_atual,
         63,
@@ -3587,12 +3922,7 @@ fn fixacao_sem_pagina_so_usa_pergunta_ativa_dentro_da_faixa_e_chip_vai_para_fora
     );
 
     aquecer_app(&mut app, &ctx);
-    let chip = app
-        .fixacao
-        .as_ref()
-        .unwrap()
-        .geometria()
-        .perguntas[0]
+    let chip = app.fixacao.as_ref().unwrap().geometria().perguntas[0]
         .chip_pagina
         .expect("chip da pergunta ativa");
     clicar_app(&mut app, &ctx, chip.center());
@@ -3772,7 +4102,11 @@ fn sem_faixa_contador_mostra_impresso_e_digitar_39_abre_63_nas_duas_telas() {
     let geo = app.estudio.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
     executar_app(&mut app, &ctx, vec![Event::Text("39".to_string())]);
-    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::Enter, Modifiers::default())],
+    );
     assert_eq!(app.estudio.as_ref().unwrap().pagina_atual, 63);
 
     assert!(app.abrir_fixacao("livro-citacoes", Some(1), Some(43)));
@@ -3795,7 +4129,11 @@ fn sem_faixa_contador_mostra_impresso_e_digitar_39_abre_63_nas_duas_telas() {
     let geo = app.fixacao.as_ref().unwrap().geometria();
     clicar_app(&mut app, &ctx, geo.rotulo_pagina.center());
     executar_app(&mut app, &ctx, vec![Event::Text("39".to_string())]);
-    executar_app(&mut app, &ctx, vec![tecla(Key::Enter, Modifiers::default())]);
+    executar_app(
+        &mut app,
+        &ctx,
+        vec![tecla(Key::Enter, Modifiers::default())],
+    );
     assert_eq!(app.fixacao.as_ref().unwrap().pdf.pagina_atual, 63);
 }
 
@@ -3865,4 +4203,3 @@ fn motor_pdf_reabre_quando_txt_auxiliar_aparece_muda_ou_some() {
         .expect("motor estável");
     assert!(Arc::ptr_eq(&motor_sem_txt, &motor_estavel));
 }
-

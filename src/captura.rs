@@ -42,10 +42,7 @@ fn converter_imagem(imagem: &egui::ImageData) -> (usize, usize, Vec<u8>) {
     }
 }
 
-fn aplicar_delta(
-    texturas: &mut HashMap<TextureId, Textura>,
-    delta: &egui::TexturesDelta,
-) {
+fn aplicar_delta(texturas: &mut HashMap<TextureId, Textura>, delta: &egui::TexturesDelta) {
     for (id, imagem_delta) in &delta.set {
         let (largura, altura, pixels) = converter_imagem(&imagem_delta.image);
         if let Some([offset_x, offset_y]) = imagem_delta.pos {
@@ -62,8 +59,7 @@ fn aplicar_delta(
                                 break;
                             }
                             let origem = (y * largura + x) * 4;
-                            let destino =
-                                (destino_y * textura.largura + destino_x) * 4;
+                            let destino = (destino_y * textura.largura + destino_x) * 4;
                             textura.pixels[destino..destino + 4]
                                 .copy_from_slice(&pixels[origem..origem + 4]);
                         }
@@ -112,10 +108,8 @@ fn amostrar_textura(textura: &Textura, u: f32, v: f32) -> [f32; 4] {
     let u = u.clamp(0.0, 1.0);
     let v = v.clamp(0.0, 1.0);
     if filtro_nearest(textura.options) {
-        let ix = ((u * textura.largura as f32).floor() as usize)
-            .min(textura.largura - 1);
-        let iy = ((v * textura.altura as f32).floor() as usize)
-            .min(textura.altura - 1);
+        let ix = ((u * textura.largura as f32).floor() as usize).min(textura.largura - 1);
+        let iy = ((v * textura.altura as f32).floor() as usize).min(textura.altura - 1);
         return texel(textura, ix, iy);
     }
     let largura = textura.largura as f32;
@@ -177,7 +171,7 @@ fn renderizar_mesh(
 
     let textura = texturas.get(&mesh.texture_id);
 
-    for triangulo in mesh.indices.chunks_exact(3) {
+    for triangulo in mesh.indices.as_chunks::<3>().0 {
         let (Some(v0), Some(v1), Some(v2)) = (
             mesh.vertices.get(triangulo[0] as usize),
             mesh.vertices.get(triangulo[1] as usize),
@@ -190,8 +184,7 @@ fn renderizar_mesh(
         let mut p1 = [v1.pos.x * escala, v1.pos.y * escala];
         let mut p2 = [v2.pos.x * escala, v2.pos.y * escala];
 
-        let mut area = (p1[0] - p0[0]) * (p2[1] - p0[1])
-            - (p2[0] - p0[0]) * (p1[1] - p0[1]);
+        let mut area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
         if area.abs() < 1e-6 {
             continue;
         }
@@ -235,12 +228,9 @@ fn renderizar_mesh(
                     continue;
                 }
 
-                let e0 = (p2[0] - p1[0]) * (py - p1[1])
-                    - (p2[1] - p1[1]) * (px - p1[0]);
-                let e1 = (p0[0] - p2[0]) * (py - p2[1])
-                    - (p0[1] - p2[1]) * (px - p2[0]);
-                let e2 = (p1[0] - p0[0]) * (py - p0[1])
-                    - (p1[1] - p0[1]) * (px - p0[0]);
+                let e0 = (p2[0] - p1[0]) * (py - p1[1]) - (p2[1] - p1[1]) * (px - p1[0]);
+                let e1 = (p0[0] - p2[0]) * (py - p2[1]) - (p0[1] - p2[1]) * (px - p2[0]);
+                let e2 = (p1[0] - p0[0]) * (py - p0[1]) - (p1[1] - p0[1]) * (px - p0[0]);
                 let top_left = |a: [f32; 2], b: [f32; 2]| -> bool {
                     b[1] < a[1] || (b[1] == a[1] && b[0] > a[0])
                 };
@@ -253,8 +243,7 @@ fn renderizar_mesh(
                         top_left(a, b)
                     }
                 };
-                if !cobre(e0, p1, p2) || !cobre(e1, p2, p0) || !cobre(e2, p0, p1)
-                {
+                if !cobre(e0, p1, p2) || !cobre(e1, p2, p0) || !cobre(e2, p0, p1) {
                     continue;
                 }
 
@@ -271,10 +260,8 @@ fn renderizar_mesh(
 
                 let mut origem = [0.0f32; 4];
                 for canal in 0..4 {
-                    let cor_vertice =
-                        c0[canal] * w0 + c1[canal] * w1 + c2[canal] * w2;
-                    origem[canal] =
-                        (cor_vertice * cor_textura[canal]).clamp(0.0, 1.0);
+                    let cor_vertice = c0[canal] * w0 + c1[canal] * w1 + c2[canal] * w2;
+                    origem[canal] = (cor_vertice * cor_textura[canal]).clamp(0.0, 1.0);
                 }
                 if origem[3] <= 0.0 && origem[0] <= 0.0 && origem[1] <= 0.0 && origem[2] <= 0.0 {
                     continue;
@@ -284,8 +271,7 @@ fn renderizar_mesh(
                 let inv_alpha = 1.0 - origem[3];
                 for canal in 0..4 {
                     let destino = pixels[indice + canal] as f32 / 255.0;
-                    let resultado =
-                        (origem[canal] + destino * inv_alpha).clamp(0.0, 1.0);
+                    let resultado = (origem[canal] + destino * inv_alpha).clamp(0.0, 1.0);
                     pixels[indice + canal] = (resultado * 255.0).round() as u8;
                 }
             }
@@ -334,9 +320,9 @@ fn salvar_png(
 
     let imagem = image::RgbaImage::from_raw(largura, altura, rgba)
         .ok_or_else(|| "tamanho de buffer inválido para a imagem".to_string())?;
-    imagem.save(caminho).map_err(|erro| {
-        format!("não consegui salvar {}: {erro}", caminho.display())
-    })?;
+    imagem
+        .save(caminho)
+        .map_err(|erro| format!("não consegui salvar {}: {erro}", caminho.display()))?;
     Ok(())
 }
 

@@ -56,13 +56,7 @@ where
     }
 }
 
-fn criar_pdf(
-    caminho: &Path,
-    largura: i64,
-    altura: i64,
-    paginas: u32,
-    prefixo: &str,
-) {
+fn criar_pdf(caminho: &Path, largura: i64, altura: i64, paginas: u32, prefixo: &str) {
     if let Some(pai) = caminho.parent() {
         fs::create_dir_all(pai).expect("criar pasta do PDF de teste");
     }
@@ -159,17 +153,41 @@ fn dois_documentos_abertos_ao_mesmo_tempo_renderizam_alternadamente() {
                 (400, 600),
                 "rodada {rodada}: Beta deveria ter as dimensões da página"
             );
-            assert!(a1.texto_pagina.as_deref().unwrap_or_default().contains("Alfa"));
-            assert!(b1.texto_pagina.as_deref().unwrap_or_default().contains("Beta"));
+            assert!(a1
+                .texto_pagina
+                .as_deref()
+                .unwrap_or_default()
+                .contains("Alfa"));
+            assert!(b1
+                .texto_pagina
+                .as_deref()
+                .unwrap_or_default()
+                .contains("Beta"));
 
             let a2 = motor_a.renderizar_pagina(2, 1.0, None).unwrap();
             let b2 = motor_b.renderizar_pagina(2, 1.0, None).unwrap();
             assert_eq!((a2.largura, a2.altura), (612, 792));
             assert_eq!((b2.largura, b2.altura), (400, 600));
-            assert!(a2.texto_pagina.as_deref().unwrap_or_default().contains("Alfa"));
-            assert!(a2.texto_pagina.as_deref().unwrap_or_default().contains("pagina 2"));
-            assert!(b2.texto_pagina.as_deref().unwrap_or_default().contains("Beta"));
-            assert!(b2.texto_pagina.as_deref().unwrap_or_default().contains("pagina 2"));
+            assert!(a2
+                .texto_pagina
+                .as_deref()
+                .unwrap_or_default()
+                .contains("Alfa"));
+            assert!(a2
+                .texto_pagina
+                .as_deref()
+                .unwrap_or_default()
+                .contains("pagina 2"));
+            assert!(b2
+                .texto_pagina
+                .as_deref()
+                .unwrap_or_default()
+                .contains("Beta"));
+            assert!(b2
+                .texto_pagina
+                .as_deref()
+                .unwrap_or_default()
+                .contains("pagina 2"));
         }
     });
 }
@@ -199,8 +217,16 @@ fn fechar_o_primeiro_nao_afeta_o_segundo_e_abrir_de_novo_funciona() {
             .renderizar_pagina(2, 1.0, None)
             .expect("Beta deveria continuar renderizando depois de fechar Alfa");
         assert_eq!((depois.largura, depois.altura), (400, 600));
-        assert!(depois.texto_pagina.as_deref().unwrap_or_default().contains("Beta"));
-        assert!(depois.texto_pagina.as_deref().unwrap_or_default().contains("pagina 2"));
+        assert!(depois
+            .texto_pagina
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Beta"));
+        assert!(depois
+            .texto_pagina
+            .as_deref()
+            .unwrap_or_default()
+            .contains("pagina 2"));
         assert_eq!(motor_b.total_paginas(), 3);
 
         let motor_a2 = abrir_pdf_com_candidatos(&pdf_a, None, std::slice::from_ref(&dll))
@@ -209,8 +235,16 @@ fn fechar_o_primeiro_nao_afeta_o_segundo_e_abrir_de_novo_funciona() {
         assert_eq!(motor_a2.total_paginas(), 2);
         let reaberta = motor_a2.renderizar_pagina(2, 1.0, None).unwrap();
         assert_eq!((reaberta.largura, reaberta.altura), (612, 792));
-        assert!(reaberta.texto_pagina.as_deref().unwrap_or_default().contains("Alfa"));
-        assert!(reaberta.texto_pagina.as_deref().unwrap_or_default().contains("pagina 2"));
+        assert!(reaberta
+            .texto_pagina
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Alfa"));
+        assert!(reaberta
+            .texto_pagina
+            .as_deref()
+            .unwrap_or_default()
+            .contains("pagina 2"));
     });
 }
 
@@ -223,7 +257,13 @@ fn aberturas_simultaneas_em_quatro_threads_terminam() {
         let mut handles = Vec::new();
         for indice in 0..4 {
             let pdf = dir.path().join(format!("livro-{indice}.pdf"));
-            criar_pdf(&pdf, 420 + indice as i64 * 10, 600, 2, &format!("Livro{indice}"));
+            criar_pdf(
+                &pdf,
+                420 + indice as i64 * 10,
+                600,
+                2,
+                &format!("Livro{indice}"),
+            );
             let dll = dll.clone();
             let barreira = Arc::clone(&barreira);
             handles.push(std::thread::spawn(move || {
@@ -282,7 +322,10 @@ fn candidatos_inexistentes_devolvem_fallback_depois_de_carregar_biblioteca() {
 
         let vazio = abrir_pdf_com_candidatos(&pdf, None, &[])
             .expect("candidatos vazios deveriam cair no fallback");
-        assert!(vazio.modo_fallback(), "candidatos vazios deveriam usar fallback");
+        assert!(
+            vazio.modo_fallback(),
+            "candidatos vazios deveriam usar fallback"
+        );
         assert_eq!(vazio.total_paginas(), 2);
 
         let render = fallback.renderizar_pagina(1, 1.0, None).unwrap();
@@ -298,12 +341,11 @@ fn pdf_invalido_nao_derruba_worker_e_pdf_valido_abre_depois() {
         fs::write(&invalido, b"isto nao e um PDF valido").unwrap();
         let dll = biblioteca_pdfium();
 
-        match abrir_pdf_com_candidatos(&invalido, None, std::slice::from_ref(&dll)) {
-            Ok(motor) => assert!(
+        if let Ok(motor) = abrir_pdf_com_candidatos(&invalido, None, std::slice::from_ref(&dll)) {
+            assert!(
                 motor.modo_fallback(),
                 "PDF inválido só pode abrir em fallback"
-            ),
-            Err(_) => {}
+            )
         }
 
         let valido = dir.path().join("valido.pdf");
@@ -389,7 +431,11 @@ fn app_leitor_alterna_dois_livros_estudio_e_fixacao_sem_fallback() {
 
         assert!(app.abrir_estudio("alfa", Some(1), Some(15)));
         let estudio_a = app.estudio.as_ref().expect("estúdio de Alfa");
-        assert!(estudio_a.erro_pdf.is_none(), "erro ao abrir Alfa: {:?}", estudio_a.erro_pdf);
+        assert!(
+            estudio_a.erro_pdf.is_none(),
+            "erro ao abrir Alfa: {:?}",
+            estudio_a.erro_pdf
+        );
         assert!(
             !estudio_a.modo_fallback,
             "estúdio de Alfa deveria usar PDFium"
@@ -397,7 +443,11 @@ fn app_leitor_alterna_dois_livros_estudio_e_fixacao_sem_fallback() {
 
         assert!(app.abrir_estudio("beta", Some(1), Some(15)));
         let estudio_b = app.estudio.as_ref().expect("estúdio de Beta");
-        assert!(estudio_b.erro_pdf.is_none(), "erro ao abrir Beta: {:?}", estudio_b.erro_pdf);
+        assert!(
+            estudio_b.erro_pdf.is_none(),
+            "erro ao abrir Beta: {:?}",
+            estudio_b.erro_pdf
+        );
         assert!(
             !estudio_b.modo_fallback,
             "estúdio de Beta deveria usar PDFium"

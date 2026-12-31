@@ -7,8 +7,7 @@ use crate::biblioteca::ResumoLivro;
 use crate::modelos::{CapituloMapa, MapaLivro, Prioridade};
 pub use crate::paginas::DestinoConceito;
 use crate::paginas::{
-    capitulos_do_mapa, converter_pagina, destinos_do_conceito, rotulo_intervalo,
-    PaginasDisponiveis,
+    capitulos_do_mapa, converter_pagina, destinos_do_conceito, rotulo_intervalo, PaginasDisponiveis,
 };
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
@@ -262,7 +261,9 @@ fn capitulo_tem_relatorio(arquivo: Option<&str>, status: Option<&str>) -> bool {
         .unwrap_or(false);
     let status_pronto = status
         .map(str::to_lowercase)
-        .map(|valor| valor.contains("pronto") || valor.contains("concluído") || valor.contains("concluido"))
+        .map(|valor| {
+            valor.contains("pronto") || valor.contains("concluído") || valor.contains("concluido")
+        })
         .unwrap_or(false);
     arquivo_valido || status_pronto
 }
@@ -288,7 +289,7 @@ fn numero_capitulo_do_arquivo(nome: &str) -> Option<u32> {
     let separador_valido = resto
         .chars()
         .next()
-        .map_or(true, |c| !c.is_ascii_alphanumeric());
+        .is_none_or(|c| !c.is_ascii_alphanumeric());
     if separador_valido {
         digitos.parse().ok()
     } else {
@@ -325,9 +326,9 @@ fn capitulo_tem_relatorio_existente(
             return true;
         }
     }
-    existentes.iter().any(|nome| {
-        nome.ends_with(".md") && numero_capitulo_do_arquivo(nome) == Some(numero)
-    })
+    existentes
+        .iter()
+        .any(|nome| nome.ends_with(".md") && numero_capitulo_do_arquivo(nome) == Some(numero))
 }
 
 fn pagina_pdf_do_capitulo(capitulo: &CapituloMapa, offset: Option<i32>) -> Option<u32> {
@@ -651,8 +652,10 @@ impl TelaMapa {
                 item.destinos = destinos_do_conceito(conceito, self.offset_pdf, &capitulos);
             }
         }
-        let paginas: Vec<PaginasDisponiveis> =
-            disponiveis.iter().map(|(_, paginas)| paginas.clone()).collect();
+        let paginas: Vec<PaginasDisponiveis> = disponiveis
+            .iter()
+            .map(|(_, paginas)| paginas.clone())
+            .collect();
         self.aplicar_paginas_disponiveis(&paginas);
     }
 
@@ -767,8 +770,7 @@ impl TelaMapa {
             self.capitulos.len() as f32 * ALTURA_LINHA_TABELA
                 + (self.capitulos.len() - 1) as f32 * ESPACO_ENTRE_LINHAS_TABELA
         };
-        let max_scroll_capitulos =
-            (altura_linhas - tabela_viewport.height().max(0.0)).max(0.0);
+        let max_scroll_capitulos = (altura_linhas - tabela_viewport.height().max(0.0)).max(0.0);
         let scroll_capitulos = self.scroll_capitulos.clamp(0.0, max_scroll_capitulos);
         let mut linhas = Vec::with_capacity(self.capitulos.len());
         for indice in 0..self.capitulos.len() {
@@ -785,8 +787,7 @@ impl TelaMapa {
         } else {
             ALTURA_CABECALHO_TABELA
                 + ESPACO_ENTRE_LINHAS_TABELA
-                + self.capitulos.len() as f32
-                    * (ALTURA_LINHA_TABELA + ESPACO_ENTRE_LINHAS_TABELA)
+                + self.capitulos.len() as f32 * (ALTURA_LINHA_TABELA + ESPACO_ENTRE_LINHAS_TABELA)
                 - ESPACO_ENTRE_LINHAS_TABELA
         };
         let tabela = Rect::from_min_size(
@@ -795,8 +796,14 @@ impl TelaMapa {
         );
 
         let painel_conteudo = Rect::from_min_max(
-            Pos2::new(painel_x + 1.0 + PADDING_CONTEUDO_Y, area.top() + PADDING_CONTEUDO_Y),
-            Pos2::new(area.right() - PADDING_CONTEUDO_Y, area.bottom() - PADDING_CONTEUDO_Y),
+            Pos2::new(
+                painel_x + 1.0 + PADDING_CONTEUDO_Y,
+                area.top() + PADDING_CONTEUDO_Y,
+            ),
+            Pos2::new(
+                area.right() - PADDING_CONTEUDO_Y,
+                area.bottom() - PADDING_CONTEUDO_Y,
+            ),
         );
         let busca_top = painel_conteudo.top() + 24.0 + 8.0;
         let busca_conceito = Rect::from_min_size(
@@ -836,16 +843,14 @@ impl TelaMapa {
                     .collect();
                 let total = larguras.iter().sum::<f32>()
                     + GAP_CHIP_DESTINO * (larguras.len().saturating_sub(1)) as f32;
-                let largura_max_com_nome =
-                    (largura_conceito - LARGURA_MIN_NOME_CONCEITO).max(0.0);
+                let largura_max_com_nome = (largura_conceito - LARGURA_MIN_NOME_CONCEITO).max(0.0);
                 if total <= largura_max_com_nome {
                     let mut x = linha_right - total;
                     for largura in larguras {
                         chips.push(Rect::from_min_size(
                             Pos2::new(
                                 x,
-                                topo_conceito
-                                    + (ALTURA_ITEM_CONCEITO - ALTURA_CHIP_DESTINO) / 2.0,
+                                topo_conceito + (ALTURA_ITEM_CONCEITO - ALTURA_CHIP_DESTINO) / 2.0,
                             ),
                             Vec2::new(largura, ALTURA_CHIP_DESTINO),
                         ));
@@ -933,20 +938,18 @@ impl TelaMapa {
         } else {
             Rect::ZERO
         };
-        let (lista_livros, itens_livros) = if sidebar_visivel
-            && self.seletor_livro_aberto
-            && self.livros.len() > 1
-        {
-            let layout = chrome::layout_lista_livros(
-                seletor_livro,
-                tela,
-                self.livros.len(),
-                self.scroll_lista_livros,
-            );
-            (Some(layout.lista), layout.itens)
-        } else {
-            (None, Vec::new())
-        };
+        let (lista_livros, itens_livros) =
+            if sidebar_visivel && self.seletor_livro_aberto && self.livros.len() > 1 {
+                let layout = chrome::layout_lista_livros(
+                    seletor_livro,
+                    tela,
+                    self.livros.len(),
+                    self.scroll_lista_livros,
+                );
+                (Some(layout.lista), layout.itens)
+            } else {
+                (None, Vec::new())
+            };
 
         GeometriaMapa {
             tela,
@@ -1074,7 +1077,7 @@ impl TelaMapa {
         let (clique_busca, clique_fora, eventos) = ctx.input(|entrada| {
             let clicou = entrada.pointer.button_clicked(PointerButton::Primary);
             let posicao = entrada.pointer.interact_pos();
-            let dentro = posicao.map_or(false, |pos| rect_busca.contains(pos));
+            let dentro = posicao.is_some_and(|pos| rect_busca.contains(pos));
             (clicou && dentro, clicou && !dentro, entrada.events.clone())
         });
 
@@ -1140,11 +1143,9 @@ impl TelaMapa {
                     key: Key::Enter,
                     pressed: true,
                     ..
-                } => {
-                    if self.busca_conceito_focada {
-                        self.busca_conceito_focada = false;
-                        ctx.memory_mut(|memoria| memoria.surrender_focus(id_busca));
-                    }
+                } if self.busca_conceito_focada => {
+                    self.busca_conceito_focada = false;
+                    ctx.memory_mut(|memoria| memoria.surrender_focus(id_busca));
                 }
                 _ => {}
             }
@@ -1181,7 +1182,11 @@ impl TelaMapa {
         }
 
         let nav_top = area.top() + 50.0 + 24.0;
-        let itens = ["Mapa do livro", "Estúdio de leitura", "Perguntas de fixação"];
+        let itens = [
+            "Mapa do livro",
+            "Estúdio de leitura",
+            "Perguntas de fixação",
+        ];
         for (indice, rotulo) in itens.iter().enumerate() {
             let rect = Rect::from_min_size(
                 Pos2::new(area.left(), nav_top + indice as f32 * 36.0),
@@ -1261,10 +1266,7 @@ impl TelaMapa {
                 cor,
             );
             painter.text(
-                Pos2::new(
-                    x_meta + DIAMETRO_PONTO_PRIORIDADE + 8.0,
-                    centro_y,
-                ),
+                Pos2::new(x_meta + DIAMETRO_PONTO_PRIORIDADE + 8.0, centro_y),
                 Align2::LEFT_CENTER,
                 format!("{} {}", resumo.quantidade, resumo.rotulo),
                 tema::fonte_ui(13.0),
@@ -1336,8 +1338,7 @@ impl TelaMapa {
         self.linhas_tese = linhas_tese.len().max(1);
 
         let fonte_botao = tema::fonte_ui(13.0);
-        let largura_texto_botao =
-            largura_texto(&painter, &self.acao_primaria, fonte_botao.clone());
+        let largura_texto_botao = largura_texto(&painter, &self.acao_primaria, fonte_botao.clone());
         self.largura_botao_abrir = largura_texto_botao + 32.0;
 
         let fonte_chip = tema::fonte_mono(12.0);
@@ -1368,11 +1369,9 @@ impl TelaMapa {
                             .clamp(0.0, geo.max_scroll_capitulos);
                         geo = self.calcular_layout(area);
                     }
-                } else if geo.painel_conceitos.contains(posicao)
-                    && geo.max_scroll_conceitos > 0.0
-                {
-                    self.scroll_conceitos = (self.scroll_conceitos - delta_roda)
-                        .clamp(0.0, geo.max_scroll_conceitos);
+                } else if geo.painel_conceitos.contains(posicao) && geo.max_scroll_conceitos > 0.0 {
+                    self.scroll_conceitos =
+                        (self.scroll_conceitos - delta_roda).clamp(0.0, geo.max_scroll_conceitos);
                     geo = self.calcular_layout(area);
                 }
             }
@@ -1405,7 +1404,13 @@ impl TelaMapa {
                 &fonte_tese,
                 &mut nova_acao,
             );
-            self.desenhar_tabela(&mut *ui, &painter, &geo, &mut nova_acao, &mut novo_selecionado);
+            self.desenhar_tabela(
+                &mut *ui,
+                &painter,
+                &geo,
+                &mut nova_acao,
+                &mut novo_selecionado,
+            );
         }
 
         self.desenhar_painel_conceitos(&mut *ui, &ctx, &painter, &geo, &mut nova_acao);
@@ -1429,9 +1434,7 @@ impl TelaMapa {
         let centro_x = geo.conteudo.center().x;
         let titulo_y = geo.conteudo.top() + 150.0;
         let mut painter_titulo = painter.clone();
-        painter_titulo.set_clip_rect(
-            painter_titulo.clip_rect().intersect(geo.conteudo),
-        );
+        painter_titulo.set_clip_rect(painter_titulo.clip_rect().intersect(geo.conteudo));
         painter_titulo.text(
             Pos2::new(centro_x, titulo_y),
             Align2::CENTER_CENTER,
@@ -1531,7 +1534,11 @@ impl TelaMapa {
             TEXTO_DISCRETO,
         );
 
-        let resp = ui.interact(geo.botao_abrir, Id::new("mapa_abrir_leitor"), Sense::click());
+        let resp = ui.interact(
+            geo.botao_abrir,
+            Id::new("mapa_abrir_leitor"),
+            Sense::click(),
+        );
         if resp.clicked() {
             *acao = Some(AcaoMapa::AbrirLeitor(self.slug.clone()));
         }
@@ -1591,8 +1598,7 @@ impl TelaMapa {
         );
 
         let viewport = geo.tabela_viewport;
-        let painter_tabela =
-            painter.with_clip_rect(painter.clip_rect().intersect(viewport));
+        let painter_tabela = painter.with_clip_rect(painter.clip_rect().intersect(viewport));
         let capitulos = self.capitulos.clone();
         for (indice, capitulo) in capitulos.iter().enumerate() {
             let Some(&linha) = geo.linhas.get(indice) else {
@@ -1607,7 +1613,11 @@ impl TelaMapa {
             let resp = ui.interact(
                 visivel,
                 Id::new(("mapa_capitulo", indice)),
-                if pronto { Sense::click() } else { Sense::hover() },
+                if pronto {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
             );
             let teclado = pronto
                 && resp.has_focus()
@@ -1662,8 +1672,8 @@ impl TelaMapa {
                 Pos2::new(linha.left() + padding_esq, linha.top()),
                 Pos2::new(prioridade_x - 16.0, linha.bottom()),
             );
-            let painter_titulo = painter_tabela
-                .with_clip_rect(painter_tabela.clip_rect().intersect(titulo_rect));
+            let painter_titulo =
+                painter_tabela.with_clip_rect(painter_tabela.clip_rect().intersect(titulo_rect));
             let fonte_cap = tema::fonte_ui(14.0);
             let linhas_titulo = quebrar_texto(
                 &painter_titulo,
@@ -1690,10 +1700,7 @@ impl TelaMapa {
                 cor_ponto,
             );
             painter_tabela.text(
-                Pos2::new(
-                    prioridade_x + DIAMETRO_PONTO_PRIORIDADE + 8.0,
-                    centro_y,
-                ),
+                Pos2::new(prioridade_x + DIAMETRO_PONTO_PRIORIDADE + 8.0, centro_y),
                 Align2::LEFT_CENTER,
                 &capitulo.prioridade_rotulo,
                 tema::fonte_ui(13.0),
@@ -1723,8 +1730,8 @@ impl TelaMapa {
                 Pos2::new(paginas_x + 100.0, linha.top()),
                 Pos2::new(estado_x, linha.bottom()),
             );
-            let painter_estado = painter_tabela
-                .with_clip_rect(painter_tabela.clip_rect().intersect(estado_rect));
+            let painter_estado =
+                painter_tabela.with_clip_rect(painter_tabela.clip_rect().intersect(estado_rect));
             painter_estado.text(
                 Pos2::new(estado_x, centro_y),
                 Align2::RIGHT_CENTER,
@@ -1793,8 +1800,8 @@ impl TelaMapa {
             Pos2::new(busca.left() + 32.0, busca.top()),
             Pos2::new(busca.right() - 8.0, busca.bottom()),
         );
-        let painter_busca = painter_painel
-            .with_clip_rect(painter_painel.clip_rect().intersect(busca_texto_rect));
+        let painter_busca =
+            painter_painel.with_clip_rect(painter_painel.clip_rect().intersect(busca_texto_rect));
         painter_busca.text(
             Pos2::new(busca_texto_rect.left(), centro_busca),
             Align2::LEFT_CENTER,
@@ -1811,11 +1818,7 @@ impl TelaMapa {
             );
         }
         let busca_interativa = busca.intersect(clip_painel);
-        let resp_busca = ui.interact(
-            busca_interativa,
-            Id::new(ID_BUSCA_CONCEITO),
-            Sense::click(),
-        );
+        let resp_busca = ui.interact(busca_interativa, Id::new(ID_BUSCA_CONCEITO), Sense::click());
         if resp_busca.clicked() {
             ctx.memory_mut(|memoria| memoria.request_focus(Id::new(ID_BUSCA_CONCEITO)));
             self.busca_conceito_focada = true;
@@ -1855,11 +1858,15 @@ impl TelaMapa {
                 let habilitado = conceito
                     .destinos
                     .first()
-                    .map_or(false, |destino| destino.disponivel);
+                    .is_some_and(|destino| destino.disponivel);
                 let resp = ui.interact(
                     visivel,
                     Id::new(("mapa_conceito", *indice_original)),
-                    if habilitado { Sense::click() } else { Sense::hover() },
+                    if habilitado {
+                        Sense::click()
+                    } else {
+                        Sense::hover()
+                    },
                 );
                 let teclado = habilitado
                     && resp.has_focus()
@@ -1885,7 +1892,11 @@ impl TelaMapa {
                 if habilitado && resp.has_focus() {
                     desenhar_anel_foco(&painter_lista, linha);
                 }
-                let cor_nome = if habilitado { TEXTO_PRIMARIO } else { TEXTO_DISCRETO };
+                let cor_nome = if habilitado {
+                    TEXTO_PRIMARIO
+                } else {
+                    TEXTO_DISCRETO
+                };
                 let cor_destino = if habilitado {
                     TEXTO_SECUNDARIO
                 } else {
@@ -1905,8 +1916,8 @@ impl TelaMapa {
                     Pos2::new(linha.left(), linha.top()),
                     Pos2::new(limite_nome, linha.bottom()),
                 );
-                let painter_nome = painter_lista
-                    .with_clip_rect(painter_lista.clip_rect().intersect(nome_rect));
+                let painter_nome =
+                    painter_lista.with_clip_rect(painter_lista.clip_rect().intersect(nome_rect));
                 let fonte_conceito = tema::fonte_ui(14.0);
                 let linhas_nome = quebrar_texto(
                     &painter_nome,
@@ -1940,14 +1951,10 @@ impl TelaMapa {
                             Pos2::new(linha.left(), linha.top() + PADDING_CIMA_CHIPS),
                             Pos2::new(
                                 linha.right(),
-                                linha.top()
-                                    + PADDING_CIMA_CHIPS
-                                    + ALTURA_NOME_CONCEITO_EMPILHADO,
+                                linha.top() + PADDING_CIMA_CHIPS + ALTURA_NOME_CONCEITO_EMPILHADO,
                             ),
                         ),
-                        linha.top()
-                            + PADDING_CIMA_CHIPS
-                            + ALTURA_NOME_CONCEITO_EMPILHADO / 2.0,
+                        linha.top() + PADDING_CIMA_CHIPS + ALTURA_NOME_CONCEITO_EMPILHADO / 2.0,
                     )
                 } else {
                     let limite_nome = chips
@@ -1963,8 +1970,8 @@ impl TelaMapa {
                         linha.center().y,
                     )
                 };
-                let painter_nome = painter_lista
-                    .with_clip_rect(painter_lista.clip_rect().intersect(nome_rect));
+                let painter_nome =
+                    painter_lista.with_clip_rect(painter_lista.clip_rect().intersect(nome_rect));
                 let fonte_conceito = tema::fonte_ui(14.0);
                 let linhas_nome = quebrar_texto(
                     &painter_nome,
@@ -1999,7 +2006,11 @@ impl TelaMapa {
                     let resp = ui.interact(
                         chip_visivel,
                         Id::new(("mapa_destino", *indice_original, indice_destino)),
-                        if habilitado { Sense::click() } else { Sense::hover() },
+                        if habilitado {
+                            Sense::click()
+                        } else {
+                            Sense::hover()
+                        },
                     );
                     let teclado = habilitado
                         && resp.has_focus()
@@ -2118,19 +2129,10 @@ fn desenhar_anel_foco(painter: &Painter, rect: Rect) {
 }
 
 fn ponto_icone(origem: Pos2, tamanho: f32, x: f32, y: f32) -> Pos2 {
-    Pos2::new(
-        origem.x + x * tamanho / 24.0,
-        origem.y + y * tamanho / 24.0,
-    )
+    Pos2::new(origem.x + x * tamanho / 24.0, origem.y + y * tamanho / 24.0)
 }
 
-fn linha_icone(
-    painter: &Painter,
-    origem: Pos2,
-    tamanho: f32,
-    pontos: &[(f32, f32)],
-    cor: Color32,
-) {
+fn linha_icone(painter: &Painter, origem: Pos2, tamanho: f32, pontos: &[(f32, f32)], cor: Color32) {
     let pontos: Vec<Pos2> = pontos
         .iter()
         .map(|&(x, y)| ponto_icone(origem, tamanho, x, y))
@@ -2259,14 +2261,26 @@ fn desenhar_icone_voltar(painter: &Painter, rect: Rect, cor: Color32) {
     let o = rect.left_top();
     let t = rect.width();
     linha_icone(painter, o, t, &[(20.0, 12.0), (4.0, 12.0)], cor);
-    linha_icone(painter, o, t, &[(10.0, 6.0), (4.0, 12.0), (10.0, 18.0)], cor);
+    linha_icone(
+        painter,
+        o,
+        t,
+        &[(10.0, 6.0), (4.0, 12.0), (10.0, 18.0)],
+        cor,
+    );
 }
 
 fn desenhar_icone_arrow_forward(painter: &Painter, rect: Rect, cor: Color32) {
     let o = rect.left_top();
     let t = rect.width();
     linha_icone(painter, o, t, &[(4.0, 12.0), (20.0, 12.0)], cor);
-    linha_icone(painter, o, t, &[(14.0, 6.0), (20.0, 12.0), (14.0, 18.0)], cor);
+    linha_icone(
+        painter,
+        o,
+        t,
+        &[(14.0, 6.0), (20.0, 12.0), (14.0, 18.0)],
+        cor,
+    );
 }
 
 fn desenhar_icone_busca(painter: &Painter, rect: Rect, cor: Color32) {

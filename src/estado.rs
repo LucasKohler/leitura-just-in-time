@@ -39,10 +39,7 @@ pub struct EstadoLocal {
 }
 
 fn chave_resposta(livro_slug: &str, capitulo_id: &str, enunciado: &str) -> String {
-    format!(
-        "{livro_slug}::{capitulo_id}::{}",
-        hash_enunciado(enunciado)
-    )
+    format!("{livro_slug}::{capitulo_id}::{}", hash_enunciado(enunciado))
 }
 
 pub fn carregar_estado(raiz: &Path) -> EstadoLocal {

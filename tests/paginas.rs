@@ -14,13 +14,7 @@ fn cabecalho_com_impressa_e_pdf_define_faixa_e_inclui_citacoes() {
 Texto dentro da faixa (p. 20) e uma citação fora da faixa (p. 341).
 "#;
     let relatorio = parse_relatorio(md, Some(24));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        2,
-        422,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 2, 422, FormatoLivro::Pdf);
     assert_eq!(paginas.faixa(), Some((41, 60)));
     assert_eq!(paginas.offset_pdf(), Some(24));
     assert!(!paginas.ilimitada());
@@ -50,13 +44,7 @@ fn cabecalho_so_com_pdf_sem_numeracao_impressa() {
 Texto com citação (PDF 30) fora da faixa.
 "#;
     let relatorio = parse_relatorio(md, None);
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        1,
-        100,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 1, 100, FormatoLivro::Pdf);
     assert_eq!(paginas.faixa(), Some((10, 25)));
     assert_eq!(paginas.offset_pdf(), None);
     assert!(paginas.contem(10));
@@ -88,13 +76,8 @@ fn sem_faixa_no_cabecalho_usa_faixa_do_mapa() {
 Texto (p. 40) e uma citação além do capítulo (p. 99).
 "#;
     let relatorio = parse_relatorio(md, Some(24));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        Some(&mapa),
-        3,
-        300,
-        FormatoLivro::Pdf,
-    );
+    let paginas =
+        PaginasDisponiveis::calcular(Some(&relatorio), Some(&mapa), 3, 300, FormatoLivro::Pdf);
     assert_eq!(paginas.faixa(), Some((61, 78)));
     assert!(paginas.contem(61));
     assert!(paginas.contem(78));
@@ -116,13 +99,7 @@ fn faixa_invertida_e_paginas_alem_do_total_sao_descartadas() {
 Citações (p. 20–10) e (p. 120).
 "#;
     let relatorio = parse_relatorio(md, Some(14));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        4,
-        80,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 4, 80, FormatoLivro::Pdf);
     // Sem faixa válida no cabeçalho nem mapa, permanece sem limite.
     assert!(paginas.ilimitada());
     assert_eq!(paginas.faixa(), None);
@@ -140,15 +117,13 @@ Citações (p. 20–10) e (p. 120).
 "#;
     let mapa = parse_mapa(mapa_md);
     let relatorio = parse_relatorio(md, Some(14));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        Some(&mapa),
-        4,
-        80,
-        FormatoLivro::Pdf,
-    );
+    let paginas =
+        PaginasDisponiveis::calcular(Some(&relatorio), Some(&mapa), 4, 80, FormatoLivro::Pdf);
     assert_eq!(paginas.faixa(), Some((30, 40)));
-    assert!(paginas.paginas().iter().all(|pagina| *pagina >= 1 && *pagina <= 80));
+    assert!(paginas
+        .paginas()
+        .iter()
+        .all(|pagina| *pagina >= 1 && *pagina <= 80));
     assert!(paginas.contem(30));
     assert!(paginas.contem(40));
     assert!(!paginas.contem(120));
@@ -166,13 +141,7 @@ fn setas_navegam_pela_lista_e_pedido_fora_cai_no_inicio() {
 Citações (p. 20) e (p. 365).
 "#;
     let relatorio = parse_relatorio(md, Some(24));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        2,
-        422,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 2, 422, FormatoLivro::Pdf);
     assert_eq!(paginas.anterior(41), None);
     assert_eq!(paginas.proxima(60), Some(389));
     assert_eq!(paginas.anterior(389), Some(60));
@@ -194,13 +163,7 @@ fn epub_fica_sem_limite_mesmo_com_faixa() {
 Texto (p. 3).
 "#;
     let relatorio = parse_relatorio(md, Some(4));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        1,
-        100,
-        FormatoLivro::Epub,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 1, 100, FormatoLivro::Epub);
     assert!(paginas.ilimitada());
     assert_eq!(paginas.faixa(), None);
     assert!(paginas.contem(1));
@@ -230,13 +193,8 @@ fn cabecalho_com_faixa_alem_do_total_usa_faixa_do_mapa() {
 Texto (p. 15).
 "#;
     let relatorio = parse_relatorio(md, Some(14));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        Some(&mapa),
-        2,
-        80,
-        FormatoLivro::Pdf,
-    );
+    let paginas =
+        PaginasDisponiveis::calcular(Some(&relatorio), Some(&mapa), 2, 80, FormatoLivro::Pdf);
     assert_eq!(
         paginas.faixa(),
         Some((25, 34)),
@@ -270,13 +228,7 @@ Texto com citações (p. 20), (p. 5) e uma referência explícita (PDF 50).
    - resposta: aplicando.
 "#;
     let relatorio = parse_relatorio(md, Some(14));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        5,
-        100,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 5, 100, FormatoLivro::Pdf);
     assert!(!paginas.ilimitada());
     assert_eq!(paginas.faixa(), None);
     assert_eq!(paginas.paginas(), &[19, 34, 44, 50]);
@@ -304,13 +256,7 @@ Texto com citações (p. 20), (p. 5) e uma referência explícita (PDF 50).
 Nenhuma referência de página aqui.
 "#;
     let relatorio = parse_relatorio(sem_citacoes, Some(14));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        6,
-        100,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 6, 100, FormatoLivro::Pdf);
     assert!(paginas.ilimitada());
     assert_eq!(paginas.faixa(), None);
     assert!(paginas.contem(1));
@@ -341,13 +287,8 @@ fn offset_do_cabecalho_tem_prioridade_sobre_o_do_mapa() {
 Texto fora da faixa (p. 39).
 "#;
     let relatorio = parse_relatorio(md, Some(20));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        Some(&mapa),
-        2,
-        422,
-        FormatoLivro::Pdf,
-    );
+    let paginas =
+        PaginasDisponiveis::calcular(Some(&relatorio), Some(&mapa), 2, 422, FormatoLivro::Pdf);
     assert_eq!(paginas.offset_pdf(), Some(24));
     assert_eq!(paginas.faixa(), Some((41, 60)));
     assert_eq!(paginas.rotulo_contador(41, 422), "17 / 36");
@@ -381,13 +322,8 @@ fn sem_as_duas_faixas_no_cabecalho_offset_do_mapa_vale() {
 Texto (p. 39).
 "#;
     let relatorio = parse_relatorio(md, Some(20));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        Some(&mapa),
-        2,
-        422,
-        FormatoLivro::Pdf,
-    );
+    let paginas =
+        PaginasDisponiveis::calcular(Some(&relatorio), Some(&mapa), 2, 422, FormatoLivro::Pdf);
     assert_eq!(paginas.offset_pdf(), Some(20));
     assert_eq!(paginas.faixa(), Some((37, 56)));
     assert_eq!(paginas.rotulo_contador(37, 422), "17 / 36");
@@ -405,13 +341,7 @@ fn blockquote_do_corpo_nao_define_offset_nem_faixa() {
 Texto (p. 20).
 "#;
     let relatorio = parse_relatorio(md, None);
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        1,
-        100,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 1, 100, FormatoLivro::Pdf);
     assert_eq!(paginas.offset_pdf(), None);
     assert_eq!(paginas.faixa(), None);
     assert_eq!(
@@ -432,13 +362,7 @@ fn offset_do_cabecalho_invalido_para_o_total_nao_vale() {
 Texto (p. 15).
 "#;
     let relatorio = parse_relatorio(md, None);
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        2,
-        75,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 2, 75, FormatoLivro::Pdf);
     assert_eq!(
         paginas.offset_pdf(),
         None,
@@ -461,13 +385,7 @@ fn sem_faixa_com_citacoes_usa_impresso_no_contador_quando_ha_offset() {
 Texto (p. 19) e (p. 39).
 "#;
     let relatorio = parse_relatorio(md, Some(24));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        5,
-        100,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 5, 100, FormatoLivro::Pdf);
     assert_eq!(paginas.faixa(), None);
     assert_eq!(paginas.offset_pdf(), Some(24));
     assert_eq!(paginas.rotulo_contador(43, 100), "p. 19");
@@ -481,13 +399,7 @@ Texto (p. 19) e (p. 39).
 Texto (PDF 19).
 "#;
     let sem_offset = parse_relatorio(sem_offset_md, None);
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&sem_offset),
-        None,
-        5,
-        100,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&sem_offset), None, 5, 100, FormatoLivro::Pdf);
     assert_eq!(paginas.faixa(), None);
     assert_eq!(paginas.offset_pdf(), None);
     assert_eq!(paginas.rotulo_contador(19, 100), "19 / 100");
@@ -505,13 +417,7 @@ fn offset_derivado_do_cabecalho_quando_mapa_nao_tem_offset() {
 Texto dentro da faixa e citação impressa fora dela (p. 39).
 "#;
     let relatorio = parse_relatorio(md, None);
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        2,
-        422,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 2, 422, FormatoLivro::Pdf);
     assert_eq!(paginas.offset_pdf(), Some(24));
     assert_eq!(paginas.faixa(), Some((41, 60)));
     assert!(!paginas.ilimitada());
@@ -534,13 +440,7 @@ fn relatorio_com_h2_e_citacao_no_topo_nao_define_offset_nem_faixa() {
 Texto da ideia central.
 "#;
     let relatorio = parse_relatorio(md, None);
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        1,
-        100,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 1, 100, FormatoLivro::Pdf);
     assert_eq!(paginas.offset_pdf(), None);
     assert_eq!(paginas.faixa(), None);
     assert_eq!(paginas.rotulo_contador(41, 100), "41 / 100");
@@ -557,23 +457,16 @@ fn offset_do_cabecalho_exige_que_a_faixa_pdf_do_par_caiba_no_livro() {
 Texto.
 "#;
     let relatorio = parse_relatorio(md, None);
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 2, 75, FormatoLivro::Pdf);
+    assert_eq!(
+        paginas.offset_pdf(),
         None,
-        2,
-        75,
-        FormatoLivro::Pdf,
+        "PDF 71–80 não cabe em 75 folhas"
     );
-    assert_eq!(paginas.offset_pdf(), None, "PDF 71–80 não cabe em 75 folhas");
     assert_eq!(paginas.faixa(), None);
 
-    let paginas_validas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        2,
-        100,
-        FormatoLivro::Pdf,
-    );
+    let paginas_validas =
+        PaginasDisponiveis::calcular(Some(&relatorio), None, 2, 100, FormatoLivro::Pdf);
     assert_eq!(paginas_validas.offset_pdf(), Some(60));
     assert_eq!(
         paginas_validas.faixa(),
@@ -591,13 +484,7 @@ fn folha_anterior_a_numeracao_impressa_mostra_pdf() {
 Texto (PDF 5) e (p. 1).
 "#;
     let relatorio = parse_relatorio(md, Some(24));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        None,
-        1,
-        100,
-        FormatoLivro::Pdf,
-    );
+    let paginas = PaginasDisponiveis::calcular(Some(&relatorio), None, 1, 100, FormatoLivro::Pdf);
     assert_eq!(paginas.faixa(), None);
     assert_eq!(paginas.offset_pdf(), Some(24));
     assert_eq!(paginas.rotulo_contador(5, 100), "PDF 5");
@@ -628,13 +515,8 @@ A página do PDF é a página impressa + 20.
 Texto (p. 20).
 "#;
     let relatorio = parse_relatorio(md, Some(20));
-    let paginas = PaginasDisponiveis::calcular(
-        Some(&relatorio),
-        Some(&mapa),
-        2,
-        100,
-        FormatoLivro::Pdf,
-    );
+    let paginas =
+        PaginasDisponiveis::calcular(Some(&relatorio), Some(&mapa), 2, 100, FormatoLivro::Pdf);
     assert_eq!(
         paginas.offset_pdf(),
         Some(20),

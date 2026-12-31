@@ -1,9 +1,9 @@
 use egui::{Align2, Color32, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind};
 
 use crate::ui::tema::{
-    ACENTO_FUNDO_SUAVE, ACENTO_PRIMARIO, ACENTO_TEXTO_ATIVO, ALTURA_CHROME, DIVISORIA,
-    FUNDO_CHROME, FUNDO_FOLHA, FUNDO_PRINCIPAL, FUNDO_VIEWPORT_PDF, LARGURA_SIDEBAR_ESTUDIO,
-    RAIO_BOTAO, TEXTO_DISCRETO, TEXTO_PRIMARIO, TEXTO_SECUNDARIO, fonte_mono, fonte_ui,
+    fonte_mono, fonte_ui, ACENTO_FUNDO_SUAVE, ACENTO_PRIMARIO, ACENTO_TEXTO_ATIVO, ALTURA_CHROME,
+    DIVISORIA, FUNDO_CHROME, FUNDO_FOLHA, FUNDO_PRINCIPAL, FUNDO_VIEWPORT_PDF,
+    LARGURA_SIDEBAR_ESTUDIO, RAIO_BOTAO, TEXTO_DISCRETO, TEXTO_PRIMARIO, TEXTO_SECUNDARIO,
 };
 
 pub struct ConfigChrome<'a> {
@@ -48,12 +48,7 @@ fn largura_texto(painter: &egui::Painter, texto: &str, fonte: egui::FontId) -> f
 
 fn desenhar_icone_sidebar(painter: &egui::Painter, centro: Pos2, cor: Color32) {
     let icone = Rect::from_center_size(centro, egui::vec2(16.0, 16.0));
-    painter.rect_stroke(
-        icone,
-        2.0,
-        Stroke::new(1.5_f32, cor),
-        StrokeKind::Inside,
-    );
+    painter.rect_stroke(icone, 2.0, Stroke::new(1.5_f32, cor), StrokeKind::Inside);
     painter.line_segment(
         [
             Pos2::new(icone.left() + 5.0, icone.top() + 1.0),
@@ -128,11 +123,7 @@ fn desenhar_campo_busca(
     };
 
     let fonte_atalho = fonte_mono(12.0);
-    let galeria_atalho = painter.layout_no_wrap(
-        "Ctrl+K".to_owned(),
-        fonte_atalho,
-        TEXTO_DISCRETO,
-    );
+    let galeria_atalho = painter.layout_no_wrap("Ctrl+K".to_owned(), fonte_atalho, TEXTO_DISCRETO);
     let largura_kbd = galeria_atalho.size().x + 12.0;
     let altura_kbd = galeria_atalho.size().y + 4.0;
     let kbd = if rect.width() >= 28.0 + 24.0 + largura_kbd + 8.0 {
@@ -143,7 +134,15 @@ fn desenhar_campo_busca(
             ),
             egui::vec2(largura_kbd, altura_kbd),
         );
-        painter.rect_filled(kbd, 4.0, if desabilitado { FUNDO_CHROME } else { FUNDO_FOLHA });
+        painter.rect_filled(
+            kbd,
+            4.0,
+            if desabilitado {
+                FUNDO_CHROME
+            } else {
+                FUNDO_FOLHA
+            },
+        );
         painter.rect_stroke(
             kbd,
             4.0,
@@ -165,8 +164,7 @@ fn desenhar_campo_busca(
         Pos2::new(limite_texto.max(rect.left() + 28.0), rect.bottom()),
     );
     if rect_texto.width() > 0.0 {
-        let painter_texto =
-            painter.with_clip_rect(painter.clip_rect().intersect(rect_texto));
+        let painter_texto = painter.with_clip_rect(painter.clip_rect().intersect(rect_texto));
         painter_texto.text(
             Pos2::new(rect.left() + 28.0, centro_y),
             Align2::LEFT_CENTER,
@@ -207,10 +205,7 @@ fn truncar_texto(
     melhor
 }
 
-pub fn desenhar_barra_superior(
-    ctx: &egui::Context,
-    cfg: &ConfigChrome<'_>,
-) -> RespostaTopo {
+pub fn desenhar_barra_superior(ctx: &egui::Context, cfg: &ConfigChrome<'_>) -> RespostaTopo {
     desenhar_barra_superior_com_lateral(ctx, cfg, true)
 }
 
@@ -322,13 +317,9 @@ pub fn desenhar_barra_superior_com_lateral_e_busca(
 
             if let Some(rotulo_acao) = cfg.acao_direita {
                 let fonte_acao = fonte_ui(13.0);
-                let largura_acao =
-                    largura_texto(&painter, rotulo_acao, fonte_acao.clone()) + 32.0;
+                let largura_acao = largura_texto(&painter, rotulo_acao, fonte_acao.clone()) + 32.0;
                 let rect_acao = Rect::from_min_size(
-                    Pos2::new(
-                        limite_direito_controles - largura_acao,
-                        centro_y - 16.0,
-                    ),
+                    Pos2::new(limite_direito_controles - largura_acao, centro_y - 16.0),
                     egui::vec2(largura_acao, 32.0),
                 );
                 painter.rect_filled(rect_acao, RAIO_BOTAO, ACENTO_PRIMARIO);
@@ -367,18 +358,12 @@ pub fn desenhar_barra_superior_com_lateral_e_busca(
                     + (total - 1) as f32 * largura_reticencias.max(4.0)
             };
             let largura_busca_desejada = cfg.largura_busca.unwrap_or(320.0).max(0.0);
-            let espaco_busca = (limite_direito_controles
-                - x_breadcrumb
-                - reserva_minima
-                - 8.0)
-                .max(0.0);
+            let espaco_busca =
+                (limite_direito_controles - x_breadcrumb - reserva_minima - 8.0).max(0.0);
             let largura_busca = largura_busca_desejada.min(espaco_busca);
             let rect_busca = if cfg.mostrar_busca && largura_busca > 0.5 {
                 let rect = Rect::from_min_size(
-                    Pos2::new(
-                        limite_direito_controles - largura_busca,
-                        centro_y - 14.0,
-                    ),
+                    Pos2::new(limite_direito_controles - largura_busca, centro_y - 14.0),
                     egui::vec2(largura_busca, 28.0),
                 );
                 let resposta = ui.interact(
@@ -416,10 +401,8 @@ pub fn desenhar_barra_superior_com_lateral_e_busca(
                     );
                     let tamanho = galeria.size() + egui::vec2(16.0, 8.0);
                     let x = (rect.right() - tamanho.x).max(base_x + 8.0);
-                    let rect_tooltip = Rect::from_min_size(
-                        Pos2::new(x, rect.bottom() + 6.0),
-                        tamanho,
-                    );
+                    let rect_tooltip =
+                        Rect::from_min_size(Pos2::new(x, rect.bottom() + 6.0), tamanho);
                     painter_tooltip.rect_filled(rect_tooltip, 4.0, FUNDO_FOLHA);
                     painter_tooltip.rect_stroke(
                         rect_tooltip,
@@ -445,13 +428,12 @@ pub fn desenhar_barra_superior_com_lateral_e_busca(
                 .map(|item| (*item).to_owned())
                 .collect();
             let mut larguras_breadcrumb = larguras_desejadas.clone();
-            let largura_total_desejada: f32 =
-                larguras_desejadas.iter().sum::<f32>() + separadores;
+            let largura_total_desejada: f32 = larguras_desejadas.iter().sum::<f32>() + separadores;
             if total > 0 && largura_total_desejada > disponivel_breadcrumb {
                 if total == 1 {
                     let (texto, largura) = truncar_texto(
                         &painter,
-                        &cfg.breadcrumb[0],
+                        cfg.breadcrumb[0],
                         fonte_nav.clone(),
                         disponivel_breadcrumb,
                     );
@@ -460,10 +442,8 @@ pub fn desenhar_barra_superior_com_lateral_e_busca(
                 } else {
                     let min_reticencias = largura_reticencias.max(4.0);
                     let quantidade_meio = total - 2;
-                    let sobra_para_fim = (disponivel_breadcrumb
-                        - larguras_breadcrumb[0]
-                        - separadores)
-                        .max(0.0);
+                    let sobra_para_fim =
+                        (disponivel_breadcrumb - larguras_breadcrumb[0] - separadores).max(0.0);
                     let total_meio_desejado: f32 = if quantidade_meio > 0 {
                         larguras_breadcrumb[1..total - 1].iter().sum()
                     } else {
@@ -487,13 +467,12 @@ pub fn desenhar_barra_superior_com_lateral_e_busca(
                     } else {
                         ultimo_desejado.min(sobra_para_fim)
                     };
-                    let ultimo_largura = ultimo_largura.max(
-                        min_reticencias.min(larguras_breadcrumb[total - 1]),
-                    );
+                    let ultimo_largura =
+                        ultimo_largura.max(min_reticencias.min(larguras_breadcrumb[total - 1]));
                     if larguras_breadcrumb[total - 1] > ultimo_largura {
                         let (texto, largura) = truncar_texto(
                             &painter,
-                            &cfg.breadcrumb[total - 1],
+                            cfg.breadcrumb[total - 1],
                             fonte_nav.clone(),
                             ultimo_largura,
                         );
@@ -506,8 +485,7 @@ pub fn desenhar_barra_superior_com_lateral_e_busca(
                         if total_meio_desejado > orcamento_meio {
                             let min_total = quantidade_meio as f32 * min_reticencias;
                             let base = min_reticencias.min(orcamento_meio / quantidade_meio as f32);
-                            let extra = (orcamento_meio - base * quantidade_meio as f32)
-                                .max(0.0);
+                            let extra = (orcamento_meio - base * quantidade_meio as f32).max(0.0);
                             for indice in 1..total - 1 {
                                 let desejada = larguras_breadcrumb[indice];
                                 let alocada = if total_meio_desejado > 0.0 {
@@ -522,7 +500,7 @@ pub fn desenhar_barra_superior_com_lateral_e_busca(
                                 };
                                 let (texto, largura) = truncar_texto(
                                     &painter,
-                                    &cfg.breadcrumb[indice],
+                                    cfg.breadcrumb[indice],
                                     fonte_nav.clone(),
                                     alocada.max(0.0),
                                 );
@@ -561,8 +539,7 @@ pub fn desenhar_barra_superior_com_lateral_e_busca(
                     }
                     let teclado = resposta.has_focus()
                         && ui.input(|entrada| {
-                            entrada.key_pressed(Key::Enter)
-                                || entrada.key_pressed(Key::Space)
+                            entrada.key_pressed(Key::Enter) || entrada.key_pressed(Key::Space)
                         });
                     if resposta.clicked() || teclado {
                         resposta.request_focus();
@@ -630,9 +607,7 @@ pub fn desenhar_barra_superior_com_lateral_e_busca(
 pub fn tratar_escape_seletor(ctx: &egui::Context, aberto: &mut bool) -> bool {
     if *aberto
         && !crate::ui::busca::entrada_bloqueada(ctx)
-        && ctx.input_mut(|entrada| {
-            entrada.consume_key(Modifiers::NONE, Key::Escape)
-        })
+        && ctx.input_mut(|entrada| entrada.consume_key(Modifiers::NONE, Key::Escape))
     {
         *aberto = false;
         true
@@ -779,17 +754,12 @@ pub fn botao_seletor_livro(
     }
     let teclado = pode_abrir
         && response.has_focus()
-        && ui.input(|entrada| {
-            entrada.key_pressed(Key::Enter) || entrada.key_pressed(Key::Space)
-        });
+        && ui.input(|entrada| entrada.key_pressed(Key::Enter) || entrada.key_pressed(Key::Space));
     let alternar = pode_abrir && (response.clicked() || teclado);
     if alternar {
         response.request_focus();
     }
-    RetornoSeletor {
-        alternar,
-        response,
-    }
+    RetornoSeletor { alternar, response }
 }
 
 #[derive(Clone, Debug)]
@@ -843,6 +813,7 @@ pub fn layout_lista_livros(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn mostrar_lista_livros(
     ctx: &egui::Context,
     tela: Rect,
@@ -861,8 +832,7 @@ pub fn mostrar_lista_livros(
         if layout_inicial.lista.contains(ponteiro) {
             let delta = ctx.input(|entrada| entrada.raw_scroll_delta.y);
             if delta != 0.0 {
-                *scroll = (*scroll - delta)
-                    .clamp(0.0, layout_inicial.scroll_max);
+                *scroll = (*scroll - delta).clamp(0.0, layout_inicial.scroll_max);
             }
         }
     }
@@ -892,11 +862,7 @@ pub fn mostrar_lista_livros(
                     continue;
                 }
                 let selecionado = slug == atual;
-                let resposta = ui.interact(
-                    visivel,
-                    id_area.with(("item", indice)),
-                    Sense::click(),
-                );
+                let resposta = ui.interact(visivel, id_area.with(("item", indice)), Sense::click());
                 if resposta.hovered() {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
@@ -944,8 +910,7 @@ pub fn mostrar_lista_livros(
                     .min(altura_trilho);
                 let topo_thumb = layout.lista.top()
                     + 4.0
-                    + (altura_trilho - altura_thumb)
-                        * (*scroll / layout.scroll_max);
+                    + (altura_trilho - altura_thumb) * (*scroll / layout.scroll_max);
                 let thumb = Rect::from_min_size(
                     Pos2::new(layout.lista.right() - 6.0, topo_thumb),
                     egui::vec2(3.0, altura_thumb),

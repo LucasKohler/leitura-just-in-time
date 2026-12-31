@@ -81,8 +81,7 @@ pub const LIVROS_BIBLIOTECA: [LivroBiblioteca; 4] = [
     LivroBiblioteca {
         titulo: "Designing Data-Intensive Applications",
         autores: "Martin Kleppmann",
-        objetivo:
-            "Aprofundar replicação, particionamento e consistência em sistemas distribuídos",
+        objetivo: "Aprofundar replicação, particionamento e consistência em sistemas distribuídos",
         formato: "PDF",
         progresso_pct: 22,
         prioridades: PrioridadesLivro {
@@ -190,10 +189,7 @@ pub struct MapaFixture {
     pub voltar_biblioteca: &'static str,
 }
 
-const BREADCRUMB_MAPA: &[&str] = &[
-    "Biblioteca",
-    "Fundamentals of Software Architecture",
-];
+const BREADCRUMB_MAPA: &[&str] = &["Biblioteca", "Fundamentals of Software Architecture"];
 
 const CAPITULOS_MAPA: [CapituloMapaFixture; 8] = [
     CapituloMapaFixture {

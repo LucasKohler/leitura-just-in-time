@@ -9,7 +9,7 @@ use egui::{
 
 use crate::app::{contexto_busca_do_livro, total_paginas_do_livro, ContextoBuscaLivro};
 use crate::biblioteca::{
-    buscar_rapido, filtrar_livros, FiltroBiblioteca, ResumoLivro, ResultadoBuscaRapida, StatusLivro,
+    buscar_rapido, filtrar_livros, FiltroBiblioteca, ResultadoBuscaRapida, ResumoLivro, StatusLivro,
 };
 use crate::estado::{EstadoLocal, UltimaLeitura};
 use crate::modelos::{FormatoLivro, Prioridade};
@@ -93,7 +93,7 @@ impl ItemBiblioteca {
     pub fn da_fixture(livro: &LivroBiblioteca, indice: usize) -> Self {
         let (_, _, icone) = PALETA_CAPAS[indice % PALETA_CAPAS.len()];
         Self {
-            slug: slug_de(&livro.titulo),
+            slug: slug_de(livro.titulo),
             titulo: livro.titulo.to_string(),
             autores: livro.autores.to_string(),
             objetivo: livro.objetivo.to_string(),
@@ -287,13 +287,7 @@ pub fn calcular_geometria(
     com_erro: bool,
     quantidade_cards: usize,
 ) -> GeometriaBiblioteca {
-    calcular_geometria_com_conceitos(
-        principal,
-        com_retomar,
-        com_erro,
-        quantidade_cards,
-        0,
-    )
+    calcular_geometria_com_conceitos(principal, com_retomar, com_erro, quantidade_cards, 0)
 }
 
 fn calcular_geometria_com_conceitos(
@@ -307,7 +301,10 @@ fn calcular_geometria_com_conceitos(
         Pos2::new(0.0, 0.0),
         Pos2::new(principal.right(), principal.bottom()),
     );
-    let chrome = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(tela.right(), principal.top()));
+    let chrome = Rect::from_min_max(
+        Pos2::new(0.0, 0.0),
+        Pos2::new(tela.right(), principal.top()),
+    );
     let sidebar = Rect::from_min_max(
         Pos2::new(0.0, principal.top()),
         Pos2::new(principal.left(), principal.bottom()),
@@ -370,8 +367,7 @@ fn calcular_geometria_com_conceitos(
     };
 
     let grade_top = y;
-    let colunas = (((content_width + GAP_GRADE) / (LARGURA_CARD_MIN + GAP_GRADE)).floor()
-        as usize)
+    let colunas = (((content_width + GAP_GRADE) / (LARGURA_CARD_MIN + GAP_GRADE)).floor() as usize)
         .clamp(1, COLUNAS_GRADE);
     let largura_card =
         ((content_width - GAP_GRADE * (colunas - 1) as f32) / colunas as f32).max(0.0);
@@ -567,8 +563,8 @@ impl TelaBiblioteca {
             .take(3)
             .map(|(indice, _)| indice)
             .collect();
-        let retomar = ultima_leitura
-            .and_then(|ultima| ResumoRetomar::da_ultima_leitura(ultima, &resumos));
+        let retomar =
+            ultima_leitura.and_then(|ultima| ResumoRetomar::da_ultima_leitura(ultima, &resumos));
         let total_livros_locais = match resumos.len() {
             1 => "1 livro local".to_string(),
             quantidade => format!("{quantidade} livros locais"),
@@ -658,15 +654,13 @@ impl TelaBiblioteca {
                     Some(slugs) => slugs.iter().any(|slug| slug == &livro.slug),
                     None => match self.filtro {
                         FiltroBiblioteca::Todos => true,
-                        FiltroBiblioteca::EmLeitura => {
-                            (1..=99).contains(&livro.progresso_pct)
-                        }
+                        FiltroBiblioteca::EmLeitura => (1..=99).contains(&livro.progresso_pct),
                         FiltroBiblioteca::Concluidos => livro.progresso_pct == 100,
                     },
                 };
                 let passa_busca = encontrados
                     .as_ref()
-                    .map_or(true, |slugs| slugs.iter().any(|slug| slug == &livro.slug));
+                    .is_none_or(|slugs| slugs.iter().any(|slug| slug == &livro.slug));
                 passa_filtro && passa_busca
             })
             .collect()
@@ -700,7 +694,10 @@ impl TelaBiblioteca {
                     paginas,
                     ..
                 } => {
-                    let resumo = self.resumos.iter().find(|resumo| resumo.slug == slug_livro)?;
+                    let resumo = self
+                        .resumos
+                        .iter()
+                        .find(|resumo| resumo.slug == slug_livro)?;
                     let mapa = resumo.mapa.as_ref()?;
                     let conceito_ref = mapa
                         .conceitos
@@ -834,7 +831,7 @@ impl TelaBiblioteca {
             let ctrl_k = ctrl_k_estado || ctrl_k_evento;
             let clicou = entrada.pointer.button_clicked(PointerButton::Primary);
             let posicao = entrada.pointer.interact_pos();
-            let dentro = posicao.map_or(false, |pos| rect_busca.contains(pos));
+            let dentro = posicao.is_some_and(|pos| rect_busca.contains(pos));
             let clique_busca = clicou && dentro;
             let clique_fora = clicou && !dentro;
             (ctrl_k, clique_busca, clique_fora, entrada.events.clone())
@@ -877,10 +874,8 @@ impl TelaBiblioteca {
                     key: Key::Enter,
                     pressed: true,
                     ..
-                } => {
-                    if self.busca_focada {
-                        self.busca_focada = false;
-                    }
+                } if self.busca_focada => {
+                    self.busca_focada = false;
                 }
                 _ => {}
             }
@@ -923,9 +918,11 @@ impl TelaBiblioteca {
             }
             let ativo = self.filtro == *filtro;
             if ativo {
-                ui.painter().rect_filled(rect, RAIO_BOTAO, ACENTO_FUNDO_SUAVE);
+                ui.painter()
+                    .rect_filled(rect, RAIO_BOTAO, ACENTO_FUNDO_SUAVE);
             } else if resp.hovered() {
-                ui.painter().rect_filled(rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
+                ui.painter()
+                    .rect_filled(rect, RAIO_BOTAO, FUNDO_VIEWPORT_PDF);
             }
             let cor = if ativo {
                 ACENTO_TEXTO_ATIVO
@@ -1125,10 +1122,7 @@ impl TelaBiblioteca {
                     .id_salt("biblioteca_livros_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let tamanho = Vec2::new(
-                            scroll_rect.width().max(0.0),
-                            altura_conteudo,
-                        );
+                        let tamanho = Vec2::new(scroll_rect.width().max(0.0), altura_conteudo);
                         ui.set_min_size(tamanho);
                         let (_, conteudo_rect) = ui.allocate_space(tamanho);
                         let delta = conteudo_rect.min - base_scroll;
@@ -1145,9 +1139,7 @@ impl TelaBiblioteca {
                             );
                         }
 
-                        if let (Some(rect), Some(mensagem)) =
-                            (geo.faixa_erro, erro.as_deref())
-                        {
+                        if let (Some(rect), Some(mensagem)) = (geo.faixa_erro, erro.as_deref()) {
                             desenhar_faixa_erro(ui, deslocar(rect), mensagem);
                         }
 
@@ -1226,10 +1218,7 @@ fn pagina_pdf_do_conceito(pagina_pdf: Option<u32>, paginas: &str) -> Option<u32>
             break;
         }
     }
-    digitos
-        .parse::<u32>()
-        .ok()
-        .filter(|pagina| *pagina > 0)
+    digitos.parse::<u32>().ok().filter(|pagina| *pagina > 0)
 }
 
 fn desenhar_resultado_conceito(
@@ -1334,10 +1323,7 @@ fn mensagem_filtro_vazio(filtro: FiltroBiblioteca, busca: &str) -> (String, Stri
                 "Nenhum livro concluído".to_string(),
                 "Termine uma leitura para vê-la nesta lista.".to_string(),
             ),
-            FiltroBiblioteca::Todos => (
-                "Nenhum livro encontrado".to_string(),
-                String::new(),
-            ),
+            FiltroBiblioteca::Todos => ("Nenhum livro encontrado".to_string(), String::new()),
         }
     }
 }
@@ -1432,7 +1418,10 @@ fn desenhar_cabecalho(
     let rotulo = "Adicionar livro";
     let largura = 16.0 + 16.0 + 4.0 + largura_texto(&painter, rotulo, fonte.clone()) + 16.0;
     let rect = Rect::from_min_size(
-        Pos2::new(geo.cabecalho.right() - largura, geo.cabecalho.center().y - 16.0),
+        Pos2::new(
+            geo.cabecalho.right() - largura,
+            geo.cabecalho.center().y - 16.0,
+        ),
         Vec2::new(largura, 32.0),
     );
     let resp = ui.interact(rect, Id::new("bib_adicionar_livro"), Sense::click());
@@ -1527,10 +1516,7 @@ fn desenhar_retomar(
     let largura_botao =
         16.0 + 16.0 + 4.0 + largura_texto(&painter, &retomar.acao, fonte_botao.clone()) + 16.0;
     let botao = Rect::from_min_size(
-        Pos2::new(
-            rect.right() - 24.0 - largura_botao,
-            rect.center().y - 16.0,
-        ),
+        Pos2::new(rect.right() - 24.0 - largura_botao, rect.center().y - 16.0),
         Vec2::new(largura_botao, 32.0),
     );
     let resp = ui.interact(botao, Id::new("bib_retomar_abrir"), Sense::click());
@@ -1610,13 +1596,7 @@ fn desenhar_skeleton(ui: &mut Ui, card: Rect) {
     painter.rect_filled(barra2, 3.0, FUNDO_VIEWPORT_PDF);
 }
 
-fn desenhar_estado_vazio(
-    painter: &Painter,
-    x: f32,
-    y: f32,
-    titulo: &str,
-    subtitulo: &str,
-) {
+fn desenhar_estado_vazio(painter: &Painter, x: f32, y: f32, titulo: &str, subtitulo: &str) {
     painter.text(
         Pos2::new(x, y + 11.0),
         Align2::LEFT_CENTER,
@@ -1662,7 +1642,8 @@ fn desenhar_card(
             [(6.0_f32, 6.0_f32, 4_u8), (3.0, 4.0, 6), (1.0, 2.0, 8)]
         {
             painter.rect_filled(
-                rect.translate(Vec2::new(0.0, deslocamento)).expand(expansao),
+                rect.translate(Vec2::new(0.0, deslocamento))
+                    .expand(expansao),
                 RAIO_CARD + expansao,
                 Color32::from_rgba_unmultiplied(28, 25, 23, alpha),
             );
@@ -1670,7 +1651,11 @@ fn desenhar_card(
     }
 
     painter.rect_filled(rect, RAIO_CARD, FUNDO_FOLHA);
-    let cor_borda = if destacado { ACENTO_PRIMARIO } else { DIVISORIA };
+    let cor_borda = if destacado {
+        ACENTO_PRIMARIO
+    } else {
+        DIVISORIA
+    };
     painter.rect_stroke(
         rect,
         RAIO_CARD,
@@ -1875,9 +1860,8 @@ fn desenhar_prioridades(
     let x2 = x + largura - larguras[2];
     let x1 = (x0 + larguras[0] + x2) / 2.0 - larguras[1] / 2.0;
     let centro_y = topo + 8.0;
-    for ((prioridade, texto), (xi, _)) in grupos
-        .iter()
-        .zip([x0, x1, x2].iter().zip(larguras.iter()))
+    for ((prioridade, texto), (xi, _)) in
+        grupos.iter().zip([x0, x1, x2].iter().zip(larguras.iter()))
     {
         let cor = componentes::cor_prioridade(prioridade);
         painter.circle_filled(Pos2::new(xi + 4.0, centro_y), 4.0, cor);
@@ -1891,6 +1875,7 @@ fn desenhar_prioridades(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn desenhar_acoes_card(
     ui: &mut Ui,
     painter: &Painter,
@@ -1912,7 +1897,11 @@ fn desenhar_acoes_card(
         Pos2::new(px - 2.0, centro_y_base - 14.0),
         Vec2::new(largura_abrir + 8.0, 24.0),
     );
-    let resp_abrir = ui.interact(area_abrir, Id::new(("bib_acao_abrir", indice)), Sense::click());
+    let resp_abrir = ui.interact(
+        area_abrir,
+        Id::new(("bib_acao_abrir", indice)),
+        Sense::click(),
+    );
     if resp_abrir.contains_pointer() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -1944,7 +1933,11 @@ fn desenhar_acoes_card(
         Pos2::new(mapa_x - 4.0, centro_y_base - 14.0),
         Vec2::new(largura_mapa + 8.0, 24.0),
     );
-    let resp_mapa = ui.interact(area_mapa, Id::new(("bib_acao_mapa", indice)), Sense::click());
+    let resp_mapa = ui.interact(
+        area_mapa,
+        Id::new(("bib_acao_mapa", indice)),
+        Sense::click(),
+    );
     if resp_mapa.contains_pointer() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -1975,19 +1968,10 @@ fn desenhar_acoes_card(
 }
 
 fn ponto_icone(origem: Pos2, tamanho: f32, x: f32, y: f32) -> Pos2 {
-    Pos2::new(
-        origem.x + x * tamanho / 24.0,
-        origem.y + y * tamanho / 24.0,
-    )
+    Pos2::new(origem.x + x * tamanho / 24.0, origem.y + y * tamanho / 24.0)
 }
 
-fn linha_icone(
-    painter: &Painter,
-    origem: Pos2,
-    tamanho: f32,
-    pontos: &[(f32, f32)],
-    cor: Color32,
-) {
+fn linha_icone(painter: &Painter, origem: Pos2, tamanho: f32, pontos: &[(f32, f32)], cor: Color32) {
     let pontos: Vec<Pos2> = pontos
         .iter()
         .map(|&(x, y)| ponto_icone(origem, tamanho, x, y))
@@ -2028,6 +2012,7 @@ fn circulo_icone(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn retangulo_icone(
     painter: &Painter,
     origem: Pos2,
@@ -2041,20 +2026,13 @@ fn retangulo_icone(
     let min = ponto_icone(origem, tamanho, x, y);
     let rect = Rect::from_min_size(
         min,
-        Vec2::new(
-            largura * tamanho / 24.0,
-            altura * tamanho / 24.0,
-        ),
+        Vec2::new(largura * tamanho / 24.0, altura * tamanho / 24.0),
     );
     let espessura = (1.5_f32 * tamanho / 24.0).max(1.0);
-    painter.rect_stroke(
-        rect,
-        1.5,
-        Stroke::new(espessura, cor),
-        StrokeKind::Inside,
-    );
+    painter.rect_stroke(rect, 1.5, Stroke::new(espessura, cor), StrokeKind::Inside);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn elipse_icone(
     painter: &Painter,
     origem: Pos2,
@@ -2191,13 +2169,7 @@ fn desenhar_icone_pdf(painter: &Painter, rect: Rect, cor: Color32) {
         ],
         cor,
     );
-    linha_icone(
-        painter,
-        o,
-        t,
-        &[(14.0, 2.0), (14.0, 8.0), (20.0, 8.0)],
-        cor,
-    );
+    linha_icone(painter, o, t, &[(14.0, 2.0), (14.0, 8.0), (20.0, 8.0)], cor);
 }
 
 fn desenhar_icone_marcador(painter: &Painter, rect: Rect, cor: Color32) {
@@ -2237,12 +2209,7 @@ fn desenhar_icone_capa(painter: &Painter, icone: IconeCapa, rect: Rect, cor: Col
                 painter,
                 o,
                 t,
-                &[
-                    (16.24, 7.76),
-                    (14.12, 14.12),
-                    (7.76, 16.24),
-                    (9.88, 9.88),
-                ],
+                &[(16.24, 7.76), (14.12, 14.12), (7.76, 16.24), (9.88, 9.88)],
                 cor,
             );
         }

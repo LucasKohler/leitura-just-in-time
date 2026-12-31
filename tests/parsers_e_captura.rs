@@ -82,7 +82,10 @@ algo novo.
     assert_eq!(objetivo.autores, vec!["Ana Silva", "Bruno Costa"]);
     assert_eq!(objetivo.editora.as_deref(), Some("Editora Exemplo"));
     assert_eq!(objetivo.ano, Some(2024));
-    assert_eq!(objetivo.arquivo_pdf.as_deref(), Some("livros/sintetico.pdf"));
+    assert_eq!(
+        objetivo.arquivo_pdf.as_deref(),
+        Some("livros/sintetico.pdf")
+    );
     assert_eq!(
         objetivo.tipo.as_deref(),
         Some("Produto (compressão alvo ~75–85%)")
@@ -404,7 +407,9 @@ fn relatorio_real_blocos_e_citacoes() {
     let paragrafo_frozen = achar_bloco(&relatorio, |b| match b {
         BlocoRelatorio::Paragrafo { texto, citacoes } => {
             texto.contains("Frozen Caveman")
-                && citacoes.iter().any(|c| c.pagina_impressa_inicio == Some(24))
+                && citacoes
+                    .iter()
+                    .any(|c| c.pagina_impressa_inicio == Some(24))
         }
         _ => false,
     });
@@ -432,7 +437,10 @@ fn relatorio_real_blocos_e_citacoes() {
             linhas,
             citacoes,
         } => {
-            assert_eq!(cabecalho, &vec!["Páginas", "O que ler com atenção", "Ritmo"]);
+            assert_eq!(
+                cabecalho,
+                &vec!["Páginas", "O que ler com atenção", "Ritmo"]
+            );
             assert_eq!(linhas.len(), 6);
             assert!(linhas[0][1].contains("três critérios"));
             assert_eq!(citacoes.len(), 6);
@@ -540,9 +548,7 @@ fn relatorio_real_offset_none_e_negativo() {
         BlocoRelatorio::Tabela { citacoes, .. } => {
             assert_eq!(citacoes.len(), 6);
             assert!(citacoes.iter().all(|c| c.pagina_pdf_inicio.is_none()));
-            assert!(citacoes
-                .iter()
-                .all(|c| c.pagina_impressa_inicio.is_some()));
+            assert!(citacoes.iter().all(|c| c.pagina_impressa_inicio.is_some()));
         }
         _ => unreachable!(),
     }
@@ -694,9 +700,7 @@ let x = 1;
     }
 
     let heading_p47 = achar_bloco(&com_offset, |b| match b {
-        BlocoRelatorio::Heading { nivel, texto, .. } => {
-            *nivel == 2 && texto == "Seção com p. 47"
-        }
+        BlocoRelatorio::Heading { nivel, texto, .. } => *nivel == 2 && texto == "Seção com p. 47",
         _ => false,
     });
     match heading_p47 {
@@ -751,9 +755,7 @@ let x = 1;
     }
 
     let lista = achar_bloco(&com_offset, |b| match b {
-        BlocoRelatorio::Lista { itens, .. } => {
-            itens.iter().any(|i| i.contains("item com ênfase"))
-        }
+        BlocoRelatorio::Lista { itens, .. } => itens.iter().any(|i| i.contains("item com ênfase")),
         _ => false,
     });
     match lista {
@@ -775,7 +777,10 @@ let x = 1;
 
     let codigo = achar_bloco(&com_offset, |b| matches!(b, BlocoRelatorio::Codigo { .. }));
     match codigo {
-        BlocoRelatorio::Codigo { linguagem, conteudo } => {
+        BlocoRelatorio::Codigo {
+            linguagem,
+            conteudo,
+        } => {
             assert_eq!(linguagem.as_deref(), Some("rust"));
             assert_eq!(conteudo.trim(), "let x = 1;");
         }
@@ -807,11 +812,11 @@ let x = 1;
     assert!(q3.citacao.is_none());
 
     let sem_offset = parse_relatorio(md, None);
-    let citacao_sem = match achar_bloco(&sem_offset, |b| matches!(b, BlocoRelatorio::Citacao { .. }))
-    {
-        BlocoRelatorio::Citacao { citacoes, .. } => citacoes,
-        _ => unreachable!(),
-    };
+    let citacao_sem =
+        match achar_bloco(&sem_offset, |b| matches!(b, BlocoRelatorio::Citacao { .. })) {
+            BlocoRelatorio::Citacao { citacoes, .. } => citacoes,
+            _ => unreachable!(),
+        };
     let impressa_sem = citacao_sem.iter().find(|c| !c.explicita_pdf).unwrap();
     assert_eq!(impressa_sem.pagina_impressa_inicio, Some(30));
     assert_eq!(impressa_sem.pagina_pdf_inicio, None);
@@ -828,7 +833,8 @@ let x = 1;
     assert_eq!(cit2_sem.pagina_pdf_fim, Some(57));
 
     let negativo = parse_relatorio(md, Some(-100));
-    let citacao_neg = match achar_bloco(&negativo, |b| matches!(b, BlocoRelatorio::Citacao { .. })) {
+    let citacao_neg = match achar_bloco(&negativo, |b| matches!(b, BlocoRelatorio::Citacao { .. }))
+    {
         BlocoRelatorio::Citacao { citacoes, .. } => citacoes,
         _ => unreachable!(),
     };
@@ -840,8 +846,14 @@ let x = 1;
 #[test]
 fn normalizacao_e_hash_do_enunciado() {
     assert_eq!(normalizar_enunciado("  Olá   MUNDO?! "), "olá mundo");
-    assert_eq!(hash_enunciado("  Olá   MUNDO?! "), hash_enunciado("olá mundo"));
-    assert_ne!(hash_enunciado("olá mundo"), hash_enunciado("olá outro mundo"));
+    assert_eq!(
+        hash_enunciado("  Olá   MUNDO?! "),
+        hash_enunciado("olá mundo")
+    );
+    assert_ne!(
+        hash_enunciado("olá mundo"),
+        hash_enunciado("olá outro mundo")
+    );
     assert_eq!(hash_enunciado("olá mundo").len(), 16);
     assert!(hash_enunciado("olá mundo")
         .chars()
@@ -851,7 +863,11 @@ fn normalizacao_e_hash_do_enunciado() {
 #[test]
 fn captura_png_1440x900() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let png = dir.path().join("subpasta").join("fundo").join("captura.png");
+    let png = dir
+        .path()
+        .join("subpasta")
+        .join("fundo")
+        .join("captura.png");
 
     let fundo = egui::Color32::from_rgb(0xF4, 0xF1, 0xEA);
     let destaque = egui::Color32::from_rgb(0xB8, 0x4A, 0x27);
@@ -899,7 +915,7 @@ fn captura_png_1440x900() {
         if r == 0xB8 && g == 0x4A && b == 0x27 {
             pixels_destaque += 1;
         }
-        if y >= 415 && y <= 480 && r < 100 && g < 100 && b < 100 {
+        if (415..=480).contains(&y) && r < 100 && g < 100 && b < 100 {
             pixels_texto += 1;
         }
     }
@@ -936,7 +952,11 @@ fn citacoes_pdf_explicitas_zero_nao_sao_navegaveis() {
     assert_eq!(com_inicio_zero[0].pagina_pdf_inicio, None);
     assert_eq!(com_inicio_zero[0].pagina_pdf_fim, Some(5));
 
-    for citacao in zero.iter().chain(intervalo.iter()).chain(com_inicio_zero.iter()) {
+    for citacao in zero
+        .iter()
+        .chain(intervalo.iter())
+        .chain(com_inicio_zero.iter())
+    {
         assert_ne!(citacao.pagina_pdf_inicio, Some(0));
         assert_ne!(citacao.pagina_pdf_fim, Some(0));
     }
@@ -1022,10 +1042,7 @@ fn relatorio_blockquote_com_lista_nao_quebra_item_externo() {
         _ => None,
     });
     assert!(
-        citacao
-            .map(String::as_str)
-            .unwrap_or("")
-            .contains("Citado"),
+        citacao.map(String::as_str).unwrap_or("").contains("Citado"),
         "blockquote deveria preservar o texto citado"
     );
 }
@@ -1087,7 +1104,10 @@ fn relatorio_encontra_perguntas_reais_depois_de_bloco_codigo() {
     let relatorio = parse_relatorio(md, Some(14));
     assert_eq!(relatorio.perguntas.len(), 1);
     assert_eq!(relatorio.perguntas[0].enunciado, "Pergunta verdadeira?");
-    assert_eq!(relatorio.perguntas[0].pontos_gabarito, vec!["Ponto verdadeiro"]);
+    assert_eq!(
+        relatorio.perguntas[0].pontos_gabarito,
+        vec!["Ponto verdadeiro"]
+    );
 }
 
 #[test]
@@ -1162,8 +1182,10 @@ fn captura_regra_top_left_nao_duplica_alfa_na_diagonal() {
 
     captura::capturar_para_png(&png, 32, 32, |ctx| {
         let painter = ctx.layer_painter(egui::LayerId::background());
-        let mut mesh = egui::Mesh::default();
-        mesh.texture_id = egui::TextureId::User(42);
+        let mut mesh = egui::Mesh {
+            texture_id: egui::TextureId::User(42),
+            ..Default::default()
+        };
         let uv = egui::pos2(0.0, 0.0);
         for pos in [
             egui::pos2(10.0, 10.0),
@@ -1171,7 +1193,11 @@ fn captura_regra_top_left_nao_duplica_alfa_na_diagonal() {
             egui::pos2(10.0, 14.0),
             egui::pos2(14.0, 14.0),
         ] {
-            mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: cor });
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos,
+                uv,
+                color: cor,
+            });
         }
         mesh.indices.extend_from_slice(&[0, 1, 2, 2, 1, 3]);
         painter.add(egui::Shape::mesh(mesh));
