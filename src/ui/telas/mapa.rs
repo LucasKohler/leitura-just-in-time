@@ -9,6 +9,8 @@ pub use crate::paginas::DestinoConceito;
 use crate::paginas::{
     capitulos_do_mapa, converter_pagina, destinos_do_conceito, rotulo_intervalo, PaginasDisponiveis,
 };
+use crate::parsers::mapa::separar_lista_numerada;
+use crate::parsers::sanitizar_markdown;
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
 use crate::ui::fixtures;
@@ -30,6 +32,8 @@ pub const PROPORCAO_PAINEL_CONCEITOS: f32 = 0.68;
 
 const LARGURA_TESE_MAX: f32 = 560.0;
 const ESPACO_LINHA_TEXTO: f32 = 22.0;
+const TESE_MAX_LINHAS: usize = 6;
+const ALTURA_TOGGLE_TESE: f32 = 22.0;
 const ESPACO_ENTRE_LINHAS_TABELA: f32 = 1.0;
 const ALTURA_CHIP_DESTINO: f32 = 20.0;
 const GAP_CHIP_DESTINO: f32 = 6.0;
@@ -155,6 +159,9 @@ pub struct TelaMapa {
     pub ultimo_topo: chrome::RespostaTopo,
     pub ultima_tela: Rect,
     linhas_tese: usize,
+    tese_expandida: bool,
+    tese_tem_mais: bool,
+    linhas_titulo: usize,
     largura_botao_abrir: f32,
     larguras_destinos: Vec<Vec<f32>>,
 }
@@ -193,6 +200,9 @@ impl Clone for TelaMapa {
             ultimo_topo: self.ultimo_topo.clone(),
             ultima_tela: self.ultima_tela,
             linhas_tese: self.linhas_tese,
+            tese_expandida: self.tese_expandida,
+            tese_tem_mais: self.tese_tem_mais,
+            linhas_titulo: self.linhas_titulo,
             largura_botao_abrir: self.largura_botao_abrir,
             larguras_destinos: self.larguras_destinos.clone(),
         }
@@ -446,6 +456,9 @@ impl TelaMapa {
             ultimo_topo: chrome::RespostaTopo::default(),
             ultima_tela: Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0)),
             linhas_tese,
+            tese_expandida: false,
+            tese_tem_mais: false,
+            linhas_titulo: 1,
             largura_botao_abrir: 104.0,
             larguras_destinos: Vec::new(),
         }
@@ -625,6 +638,9 @@ impl TelaMapa {
             ultimo_topo: chrome::RespostaTopo::default(),
             ultima_tela: Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0)),
             linhas_tese,
+            tese_expandida: false,
+            tese_tem_mais: false,
+            linhas_titulo: 1,
             largura_botao_abrir: 104.0,
             larguras_destinos: Vec::new(),
         }
@@ -751,9 +767,16 @@ impl TelaMapa {
             )
         };
 
+        let deslocamento_titulo = (self.linhas_titulo.max(1) as f32 - 1.0) * 34.0;
         let linhas_tese = self.linhas_tese.max(1) as f32;
         let deslocamento_tese = (linhas_tese - 3.0) * ESPACO_LINHA_TEXTO;
-        let cabecalho_tabela_top = conteudo_top + 206.0 + deslocamento_tese;
+        let deslocamento_toggle = if self.tese_tem_mais {
+            ALTURA_TOGGLE_TESE
+        } else {
+            0.0
+        };
+        let cabecalho_tabela_top =
+            conteudo_top + 206.0 + deslocamento_titulo + deslocamento_tese + deslocamento_toggle;
         let cabecalho_tabela = Rect::from_min_size(
             Pos2::new(conteudo_left, cabecalho_tabela_top),
             Vec2::new(largura_conteudo, ALTURA_CABECALHO_TABELA),
@@ -983,6 +1006,39 @@ impl TelaMapa {
 
     pub fn mostrar(&mut self, ctx: &Context) {
         tema::aplicar_tema(ctx);
+        self.titulo = limpar_texto_mapa(&self.titulo);
+        self.livro = limpar_texto_mapa(&self.livro);
+        self.edicao = limpar_texto_mapa(&self.edicao);
+        self.autores = limpar_texto_mapa(&self.autores);
+        self.tese_central = limpar_tese_mapa(&self.tese_central);
+        self.arquivo_mapa = limpar_texto_mapa(&self.arquivo_mapa);
+        self.acao_primaria = limpar_texto_mapa(&self.acao_primaria);
+        self.voltar_biblioteca = limpar_texto_mapa(&self.voltar_biblioteca);
+        self.estado_vazio_titulo = limpar_texto_mapa(&self.estado_vazio_titulo);
+        self.estado_vazio_subtitulo = limpar_texto_mapa(&self.estado_vazio_subtitulo);
+        for item in &mut self.breadcrumb {
+            *item = limpar_texto_mapa(item);
+        }
+        for livro in &mut self.livros {
+            livro.0 = limpar_texto_mapa(&livro.0);
+            livro.1 = limpar_texto_mapa(&livro.1);
+        }
+        for capitulo in &mut self.capitulos {
+            capitulo.rotulo = limpar_texto_mapa(&capitulo.rotulo);
+            capitulo.titulo = limpar_texto_mapa(&capitulo.titulo);
+            capitulo.prioridade_rotulo = limpar_texto_mapa(&capitulo.prioridade_rotulo);
+            capitulo.paginas_label = limpar_texto_mapa(&capitulo.paginas_label);
+            capitulo.estado = limpar_texto_mapa(&capitulo.estado);
+        }
+        for conceito in &mut self.conceitos {
+            conceito.conceito = limpar_texto_mapa(&conceito.conceito);
+            for destino in &mut conceito.destinos {
+                destino.rotulo = limpar_texto_mapa(&destino.rotulo);
+            }
+        }
+        for resumo in &mut self.resumo_prioridades {
+            resumo.rotulo = limpar_texto_mapa(&resumo.rotulo);
+        }
         let tela_rect = ctx.screen_rect();
         self.ultima_tela = tela_rect;
         chrome::tratar_escape_seletor(ctx, &mut self.seletor_livro_aberto);
@@ -1326,17 +1382,6 @@ impl TelaMapa {
         painter.rect_filled(area, 0.0, FUNDO_PRINCIPAL);
 
         // Medidas dependentes das fontes carregadas.
-        let fonte_tese = tema::fonte_ui(14.0);
-        let linhas_tese = quebrar_texto(
-            &painter,
-            &self.tese_central,
-            &fonte_tese,
-            LARGURA_TESE_MAX,
-            6,
-            true,
-        );
-        self.linhas_tese = linhas_tese.len().max(1);
-
         let fonte_botao = tema::fonte_ui(13.0);
         let largura_texto_botao = largura_texto(&painter, &self.acao_primaria, fonte_botao.clone());
         self.largura_botao_abrir = largura_texto_botao + 32.0;
@@ -1355,6 +1400,32 @@ impl TelaMapa {
                     .collect()
             })
             .collect();
+
+        let geo_base = self.calcular_layout(area);
+        let fonte_titulo = tema::fonte_editorial_para(&ctx, 28.0);
+        let largura_titulo =
+            ((geo_base.botao_abrir.left() - 24.0) - geo_base.conteudo.left()).max(1.0);
+        let linhas_titulo = quebrar_texto(
+            &painter,
+            &self.titulo,
+            &fonte_titulo,
+            largura_titulo,
+            usize::MAX,
+            false,
+        );
+        self.linhas_titulo = linhas_titulo.len().max(1);
+
+        let fonte_tese = tema::fonte_ui(14.0);
+        let largura_tese = LARGURA_TESE_MAX.min(geo_base.conteudo.width().max(1.0));
+        let linhas_completas =
+            linhas_da_tese(&painter, &self.tese_central, &fonte_tese, largura_tese);
+        self.tese_tem_mais = linhas_completas.len() > TESE_MAX_LINHAS;
+        let linhas_tese = if self.tese_tem_mais && !self.tese_expandida {
+            linhas_da_tese_cortada(&painter, &linhas_completas, &fonte_tese, largura_tese)
+        } else {
+            linhas_completas
+        };
+        self.linhas_tese = linhas_tese.len().max(1);
 
         let mut geo = self.calcular_layout(area);
         let delta_roda = ctx.input(|entrada| entrada.raw_scroll_delta.y);
@@ -1376,8 +1447,15 @@ impl TelaMapa {
                 }
             }
         }
+        let capitulos_antes = self.scroll_capitulos;
+        let conceitos_antes = self.scroll_conceitos;
         self.scroll_capitulos = self.scroll_capitulos.clamp(0.0, geo.max_scroll_capitulos);
         self.scroll_conceitos = self.scroll_conceitos.clamp(0.0, geo.max_scroll_conceitos);
+        if (self.scroll_capitulos - capitulos_antes).abs() > f32::EPSILON
+            || (self.scroll_conceitos - conceitos_antes).abs() > f32::EPSILON
+        {
+            geo = self.calcular_layout(area);
+        }
         let mut nova_acao: Option<AcaoMapa> = None;
         let mut novo_selecionado: Option<u32> = None;
 
@@ -1400,6 +1478,7 @@ impl TelaMapa {
                 &painter,
                 &ctx,
                 &geo,
+                &linhas_titulo,
                 &linhas_tese,
                 &fonte_tese,
                 &mut nova_acao,
@@ -1479,36 +1558,44 @@ impl TelaMapa {
         painter: &Painter,
         ctx: &Context,
         geo: &GeometriaMapa,
+        linhas_titulo: &[String],
         linhas_tese: &[String],
         fonte_tese: &FontId,
         acao: &mut Option<AcaoMapa>,
     ) {
         let conteudo = geo.conteudo;
+        let deslocamento_titulo = (linhas_titulo.len().max(1) as f32 - 1.0) * 34.0;
         let titulo_rect = Rect::from_min_max(
             Pos2::new(conteudo.left(), conteudo.top()),
             Pos2::new(
                 (geo.botao_abrir.left() - 24.0).max(conteudo.left()),
-                conteudo.top() + 34.0,
+                conteudo.top() + 34.0 * linhas_titulo.len().max(1) as f32,
             ),
         );
         let painter_titulo = painter.with_clip_rect(painter.clip_rect().intersect(titulo_rect));
-        painter_titulo.text(
-            Pos2::new(conteudo.left(), conteudo.top() + 17.0),
-            Align2::LEFT_CENTER,
-            &self.titulo,
-            tema::fonte_editorial_para(ctx, 28.0),
-            TEXTO_PRIMARIO,
-        );
+        let fonte_titulo = tema::fonte_editorial_para(ctx, 28.0);
+        for (indice, linha) in linhas_titulo.iter().enumerate() {
+            painter_titulo.text(
+                Pos2::new(
+                    conteudo.left(),
+                    conteudo.top() + 17.0 + indice as f32 * 34.0,
+                ),
+                Align2::LEFT_CENTER,
+                linha,
+                fonte_titulo.clone(),
+                TEXTO_PRIMARIO,
+            );
+        }
 
         painter.text(
-            Pos2::new(conteudo.left(), conteudo.top() + 49.0),
+            Pos2::new(conteudo.left(), conteudo.top() + 49.0 + deslocamento_titulo),
             Align2::LEFT_CENTER,
             &self.autores,
             tema::fonte_ui(14.0),
             TEXTO_SECUNDARIO,
         );
 
-        let tese_top = conteudo.top() + 72.0;
+        let tese_top = conteudo.top() + 72.0 + deslocamento_titulo;
         let mut painter_tese = painter.clone();
         painter_tese.set_clip_rect(painter_tese.clip_rect().intersect(conteudo));
         for (indice, linha) in linhas_tese.iter().enumerate() {
@@ -1524,8 +1611,47 @@ impl TelaMapa {
             );
         }
 
-        let deslocamento_tese = (self.linhas_tese.max(1) as f32 - 3.0) * ESPACO_LINHA_TEXTO;
-        let offset_top = conteudo.top() + 156.0 + deslocamento_tese;
+        let deslocamento_tese = (linhas_tese.len().max(1) as f32 - 3.0) * ESPACO_LINHA_TEXTO;
+        let deslocamento_toggle = if self.tese_tem_mais {
+            ALTURA_TOGGLE_TESE
+        } else {
+            0.0
+        };
+        if self.tese_tem_mais {
+            let botao_rect = Rect::from_min_size(
+                Pos2::new(
+                    conteudo.left(),
+                    tese_top + linhas_tese.len().max(1) as f32 * ESPACO_LINHA_TEXTO + 2.0,
+                ),
+                Vec2::new(100.0, 18.0),
+            );
+            let resp = ui.interact(botao_rect, Id::new("mapa_toggle_tese"), Sense::click());
+            let rotulo = if self.tese_expandida {
+                "Mostrar menos"
+            } else {
+                "Mostrar mais"
+            };
+            let cor = if resp.hovered() {
+                ACENTO_HOVER
+            } else {
+                ACENTO_TEXTO_ATIVO
+            };
+            painter.text(
+                Pos2::new(botao_rect.left(), botao_rect.center().y),
+                Align2::LEFT_CENTER,
+                rotulo,
+                tema::fonte_ui(13.0),
+                cor,
+            );
+            if resp.has_focus() {
+                desenhar_anel_foco(painter, botao_rect);
+            }
+            if resp.clicked() {
+                self.tese_expandida = !self.tese_expandida;
+            }
+        }
+        let offset_top =
+            conteudo.top() + 156.0 + deslocamento_titulo + deslocamento_tese + deslocamento_toggle;
         painter.text(
             Pos2::new(conteudo.left(), offset_top + 8.0),
             Align2::LEFT_CENTER,
@@ -1560,6 +1686,35 @@ impl TelaMapa {
         }
     }
 
+    fn tabela_completa(&self, painter: &Painter, conteudo: Rect) -> bool {
+        let largura = conteudo.width();
+        let fonte_prioridade = tema::fonte_ui(13.0);
+        let maior_prioridade = self
+            .capitulos
+            .iter()
+            .map(|capitulo| {
+                largura_texto(
+                    painter,
+                    &capitulo.prioridade_rotulo,
+                    fonte_prioridade.clone(),
+                )
+            })
+            .fold(0.0_f32, f32::max);
+        let folga_prioridade =
+            largura * 0.17 - (DIAMETRO_PONTO_PRIORIDADE + 8.0 + maior_prioridade) - 12.0;
+        if folga_prioridade < 0.0 {
+            return false;
+        }
+        let fonte_estado = tema::fonte_ui(13.0);
+        let maior_estado = self
+            .capitulos
+            .iter()
+            .map(|capitulo| largura_texto(painter, &capitulo.estado, fonte_estado.clone()))
+            .fold(0.0_f32, f32::max);
+        let disponivel_estado = largura - (largura * 0.68 + 100.0) - 24.0;
+        disponivel_estado >= maior_estado + 8.0
+    }
+
     fn desenhar_tabela(
         &self,
         ui: &mut Ui,
@@ -1571,15 +1726,19 @@ impl TelaMapa {
         let conteudo = geo.conteudo;
         let prioridade_x = conteudo.left() + conteudo.width() * 0.51;
         let paginas_x = conteudo.left() + conteudo.width() * 0.68;
+        let completa = self.tabela_completa(painter, conteudo);
         let cabecalho = geo.cabecalho_tabela;
         let centro_cabecalho = cabecalho.center().y;
         let fonte_cabecalho = tema::fonte_ui(12.0);
-        for (texto, x, align) in [
+        let mut cabecalhos = vec![
             ("Capítulo", conteudo.left(), Align2::LEFT_CENTER),
             ("Prioridade", prioridade_x, Align2::LEFT_CENTER),
-            ("Páginas", paginas_x, Align2::LEFT_CENTER),
-            ("Estado", conteudo.right(), Align2::RIGHT_CENTER),
-        ] {
+        ];
+        if completa {
+            cabecalhos.push(("Páginas", paginas_x, Align2::LEFT_CENTER));
+        }
+        cabecalhos.push(("Estado", conteudo.right(), Align2::RIGHT_CENTER));
+        for (texto, x, align) in cabecalhos {
             painter.text(
                 Pos2::new(x, centro_cabecalho),
                 align,
@@ -1632,6 +1791,11 @@ impl TelaMapa {
                 });
                 *novo_selecionado = Some(capitulo.numero);
             }
+            let resp = if completa {
+                resp
+            } else {
+                resp.on_hover_text(capitulo.prioridade_rotulo.clone())
+            };
 
             if ativo {
                 painter_tabela.rect_filled(linha, 4.0, ACENTO_FUNDO_SUAVE);
@@ -1699,21 +1863,23 @@ impl TelaMapa {
                 DIAMETRO_PONTO_PRIORIDADE / 2.0,
                 cor_ponto,
             );
-            painter_tabela.text(
-                Pos2::new(prioridade_x + DIAMETRO_PONTO_PRIORIDADE + 8.0, centro_y),
-                Align2::LEFT_CENTER,
-                &capitulo.prioridade_rotulo,
-                tema::fonte_ui(13.0),
-                cor_meta,
-            );
+            if completa {
+                painter_tabela.text(
+                    Pos2::new(prioridade_x + DIAMETRO_PONTO_PRIORIDADE + 8.0, centro_y),
+                    Align2::LEFT_CENTER,
+                    &capitulo.prioridade_rotulo,
+                    tema::fonte_ui(13.0),
+                    cor_meta,
+                );
 
-            painter_tabela.text(
-                Pos2::new(paginas_x, centro_y),
-                Align2::LEFT_CENTER,
-                &capitulo.paginas_label,
-                tema::fonte_mono(12.0),
-                cor_meta,
-            );
+                painter_tabela.text(
+                    Pos2::new(paginas_x, centro_y),
+                    Align2::LEFT_CENTER,
+                    &capitulo.paginas_label,
+                    tema::fonte_mono(12.0),
+                    cor_meta,
+                );
+            }
 
             let direita = linha.right() - padding_dir;
             let estado_x = if capitulo.relatorio_pronto {
@@ -1726,8 +1892,13 @@ impl TelaMapa {
             } else {
                 direita
             };
+            let estado_esquerda = if completa {
+                paginas_x + 100.0
+            } else {
+                prioridade_x + DIAMETRO_PONTO_PRIORIDADE + 24.0
+            };
             let estado_rect = Rect::from_min_max(
-                Pos2::new(paginas_x + 100.0, linha.top()),
+                Pos2::new(estado_esquerda.min(estado_x), linha.top()),
                 Pos2::new(estado_x, linha.bottom()),
             );
             let painter_estado =
@@ -2056,6 +2227,82 @@ impl TelaMapa {
                     DIVISORIA,
                 );
             }
+        }
+    }
+}
+
+fn limpar_texto_mapa(texto: &str) -> String {
+    sanitizar_markdown(texto)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn limpar_tese_mapa(texto: &str) -> String {
+    let base = sanitizar_markdown(texto);
+    separar_lista_numerada(&base)
+        .lines()
+        .map(str::trim)
+        .filter(|linha| !linha.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn linhas_da_tese(painter: &Painter, tese: &str, fonte: &FontId, largura_max: f32) -> Vec<String> {
+    if tese.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut linhas = Vec::new();
+    for bloco in tese.lines() {
+        let bloco = bloco.trim();
+        if bloco.is_empty() {
+            continue;
+        }
+        let mut quebradas = quebrar_texto(painter, bloco, fonte, largura_max, usize::MAX, false);
+        linhas.append(&mut quebradas);
+    }
+    linhas
+}
+
+fn linhas_da_tese_cortada(
+    painter: &Painter,
+    linhas: &[String],
+    fonte: &FontId,
+    largura_max: f32,
+) -> Vec<String> {
+    let mut cortadas = linhas
+        .iter()
+        .take(TESE_MAX_LINHAS)
+        .cloned()
+        .collect::<Vec<_>>();
+    if let Some(ultima) = cortadas.last_mut() {
+        *ultima = truncar_linha_com_reticencia(painter, ultima, fonte, largura_max);
+    }
+    cortadas
+}
+
+fn truncar_linha_com_reticencia(
+    painter: &Painter,
+    linha: &str,
+    fonte: &FontId,
+    largura_max: f32,
+) -> String {
+    let mut base = linha
+        .trim_end_matches(|c: char| c == '.' || c == '…' || c.is_whitespace())
+        .to_string();
+    if base.is_empty() {
+        return "…".to_string();
+    }
+    loop {
+        let candidato = format!("{base}…");
+        if largura_texto(painter, &candidato, fonte.clone()) <= largura_max
+            || base.chars().count() <= 1
+        {
+            return candidato;
+        }
+        base.pop();
+        while base.ends_with(['.', '…', ' ']) {
+            base.pop();
         }
     }
 }

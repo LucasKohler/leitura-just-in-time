@@ -4,6 +4,7 @@ use regex::Regex;
 
 use crate::modelos::{CapituloMapa, ConceitoIndice, MapaLivro, Prioridade};
 use crate::parsers::citacoes::{eh_coluna_paginas, extrair_citacoes_tabela};
+use crate::parsers::sanitizar_markdown;
 
 struct TabelaMd {
     inicio: usize,
@@ -104,11 +105,45 @@ fn extrair_tabelas(md: &str) -> Vec<TabelaMd> {
 }
 
 fn limpar_inline(texto: &str) -> String {
-    texto
-        .replace("**", "")
-        .replace(['*', '`'], "")
-        .trim()
-        .to_string()
+    sanitizar_markdown(texto)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn separar_lista_numerada(texto: &str) -> String {
+    static RE_ITEM: OnceLock<Regex> = OnceLock::new();
+    let re =
+        RE_ITEM.get_or_init(|| Regex::new(r"(^|\s)((\d{1,3})\.\s)").expect("regex lista numerada"));
+    let mut saida = String::new();
+    let mut cursor = 0usize;
+    let mut proximo = 1u32;
+    for capturas in re.captures_iter(texto) {
+        let Some(marcador) = capturas.get(2) else {
+            continue;
+        };
+        // Só a sequência 1, 2, 3… é lista; um número no fim da frase não é.
+        if capturas[3].parse() != Ok(proximo) {
+            continue;
+        }
+        proximo += 1;
+        let prefixo = texto[cursor..marcador.start()].trim();
+        if !prefixo.is_empty() {
+            if !saida.is_empty() {
+                saida.push('\n');
+            }
+            saida.push_str(prefixo);
+        }
+        cursor = marcador.start();
+    }
+    let resto = texto[cursor..].trim();
+    if !resto.is_empty() {
+        if !saida.is_empty() && !saida.ends_with('\n') {
+            saida.push('\n');
+        }
+        saida.push_str(resto);
+    }
+    saida
 }
 
 fn chave_cabecalho(texto: &str) -> String {
@@ -421,18 +456,20 @@ pub fn parse_mapa(md: &str) -> MapaLivro {
     let mut titulo = String::new();
     for linha in &linhas {
         if let Some(resto) = linha.trim().strip_prefix("# ") {
-            titulo = resto.trim().to_string();
+            titulo = limpar_inline(resto);
             break;
         }
     }
 
     let offset = parse_offset_pdf(md);
     let tese_central = extrair_secao(md, |titulo| titulo.to_lowercase().contains("tese central"))
+        .map(|texto| separar_lista_numerada(&sanitizar_markdown(&texto)))
         .unwrap_or_default();
     let proximo_passo = extrair_secao(md, |titulo| {
         let minusculo = titulo.to_lowercase();
         minusculo.contains("próximo passo") || minusculo.contains("proximo passo")
-    });
+    })
+    .map(|texto| sanitizar_markdown(&texto));
 
     let mut capitulos = Vec::new();
     let mut conceitos = Vec::new();

@@ -2,8 +2,16 @@ use egui::{
     Align2, Color32, FontId, Id, Key, Modifiers, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
 
+use crate::parsers::sanitizar_markdown;
 use crate::pdf::remover_acento;
 use crate::ui::tema;
+
+fn limpar_texto_busca(texto: &str) -> String {
+    sanitizar_markdown(texto)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 const ID_OVERLAY: &str = "busca_global_overlay";
 const ID_CAMPO: &str = "busca_global_campo_edit";
@@ -649,7 +657,7 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
         }
         match linha.tipo {
             TipoLinha::Cabecalho => {
-                let titulo = busca.grupos[linha.grupo].titulo;
+                let titulo = limpar_texto_busca(busca.grupos[linha.grupo].titulo);
                 painter_lista.text(
                     Pos2::new(linha.rect.left() + 8.0, linha.rect.center().y),
                     Align2::LEFT_CENTER,
@@ -707,7 +715,8 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                 let esquerda_largura = (largura_linha - 24.0 - direita_largura - 8.0).max(0.0);
                 match item {
                     ResultadoBusca::Livro { titulo, .. } => {
-                        let texto = truncar(&painter_lista, titulo, fonte, esquerda_largura);
+                        let titulo_limpo = limpar_texto_busca(titulo);
+                        let texto = truncar(&painter_lista, &titulo_limpo, fonte, esquerda_largura);
                         painter_lista.text(
                             Pos2::new(linha.rect.left() + 12.0, linha.rect.center().y),
                             Align2::LEFT_CENTER,
@@ -717,7 +726,8 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                         );
                     }
                     ResultadoBusca::Capitulo { rotulo, .. } => {
-                        let texto = truncar(&painter_lista, rotulo, fonte, esquerda_largura);
+                        let rotulo_limpo = limpar_texto_busca(rotulo);
+                        let texto = truncar(&painter_lista, &rotulo_limpo, fonte, esquerda_largura);
                         painter_lista.text(
                             Pos2::new(linha.rect.left() + 12.0, linha.rect.center().y),
                             Align2::LEFT_CENTER,
@@ -732,7 +742,9 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                         pagina_rotulo,
                         ..
                     } => {
-                        let texto = truncar(&painter_lista, nome, fonte.clone(), esquerda_largura);
+                        let nome_limpo = limpar_texto_busca(nome);
+                        let texto =
+                            truncar(&painter_lista, &nome_limpo, fonte.clone(), esquerda_largura);
                         painter_lista.text(
                             Pos2::new(linha.rect.left() + 12.0, linha.rect.center().y),
                             Align2::LEFT_CENTER,
@@ -741,9 +753,10 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                             cor,
                         );
                         let direita = if let Some(livro) = livro_titulo {
-                            truncar(&painter_lista, livro, fonte, direita_largura - 8.0)
+                            let livro_limpo = limpar_texto_busca(livro);
+                            truncar(&painter_lista, &livro_limpo, fonte, direita_largura - 8.0)
                         } else {
-                            pagina_rotulo.clone()
+                            limpar_texto_busca(pagina_rotulo)
                         };
                         painter_lista.text(
                             Pos2::new(linha.rect.right() - 12.0, linha.rect.center().y),
@@ -759,6 +772,9 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                         pagina_rotulo,
                         ..
                     } => {
+                        let texto_limpo = limpar_texto_busca(texto);
+                        let termo_limpo = limpar_texto_busca(termo);
+                        let pagina_limpa = limpar_texto_busca(pagina_rotulo);
                         let rect_texto = Rect::from_min_max(
                             Pos2::new(linha.rect.left() + 12.0, linha.rect.top() + 2.0),
                             Pos2::new(
@@ -766,11 +782,17 @@ pub fn mostrar_lista(ctx: &egui::Context, busca: &mut BuscaGlobal, tela: Rect) {
                                 linha.rect.bottom() - 2.0,
                             ),
                         );
-                        desenhar_trecho(&painter_lista, rect_texto, texto, termo, cor);
+                        desenhar_trecho(
+                            &painter_lista,
+                            rect_texto,
+                            &texto_limpo,
+                            &termo_limpo,
+                            cor,
+                        );
                         painter_lista.text(
                             Pos2::new(linha.rect.right() - 12.0, linha.rect.top() + 14.0),
                             Align2::RIGHT_CENTER,
-                            pagina_rotulo,
+                            &pagina_limpa,
                             tema::fonte_ui(12.0),
                             tema::TEXTO_DISCRETO,
                         );

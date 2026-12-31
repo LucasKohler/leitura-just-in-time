@@ -9,6 +9,7 @@ use egui::{
 
 use crate::modelos::{BlocoRelatorio, CitacaoPagina, Prioridade, RelatorioCapitulo};
 use crate::paginas::PaginasDisponiveis;
+use crate::parsers::{sanitizar_markdown, sanitizar_markdown_com_negritos};
 use crate::pdf::{self, MotorPdf, OcorrenciaBusca, PaginaRenderizada, RetanguloNormalizado};
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
@@ -108,12 +109,32 @@ pub struct CitacaoEstudio {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CelulaTabela {
+    pub texto: String,
+    pub citacoes: Vec<usize>,
+    pub posicoes_citacoes: Vec<usize>,
+    pub negritos: Vec<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabelaRelatorio {
+    pub cabecalho: Vec<String>,
+    pub linhas: Vec<Vec<CelulaTabela>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ItemRelatorio {
     pub texto: String,
     pub marcador: bool,
     pub citacoes: Vec<usize>,
+    pub posicoes_citacoes: Vec<usize>,
     pub enfase_inicial: bool,
     pub mono_inicial: bool,
+    pub tabela: Option<TabelaRelatorio>,
+    pub tabela_inicio: bool,
+    pub segmentos_cabecalho: Vec<String>,
+    pub rotulo_marcador: Option<String>,
+    pub recuo: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -415,36 +436,291 @@ fn citacao_de_modelo(citacao: &CitacaoPagina, offset: Option<i32>) -> CitacaoEst
     }
 }
 
-fn limpar_rotulos_citacoes(texto: &str, rotulos: &[String]) -> String {
-    let mut limpo = texto.to_string();
-    for rotulo in rotulos {
-        let rotulo = rotulo.trim();
-        if !rotulo.is_empty() {
-            limpo = limpo.replace(rotulo, "");
+fn limpar_inline_relatorio(texto: &str) -> String {
+    sanitizar_markdown(texto)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+const MARCA_CITACAO_INLINE: char = '\u{FFFC}';
+
+#[derive(Clone, Default)]
+struct TextoInline {
+    texto: String,
+    posicoes: Vec<(usize, usize)>,
+    negritos: Vec<(usize, usize)>,
+}
+
+fn candidatas_das_citacoes(citacoes: &[CitacaoEstudio], indices: &[usize]) -> Vec<(String, usize)> {
+    indices
+        .iter()
+        .filter_map(|&indice| {
+            citacoes
+                .get(indice)
+                .map(|citacao| (citacao.rotulo.clone(), indice))
+        })
+        .collect()
+}
+
+fn inserir_marcadores_citacoes(
+    texto: &str,
+    candidatas: &[(String, usize)],
+    consumidas: &mut [bool],
+) -> (String, Vec<usize>) {
+    struct Achada {
+        inicio: usize,
+        fim: usize,
+        candidata: usize,
+    }
+
+    // Rótulos longos primeiro, e "p. 3" não vale dentro de "p. 30".
+    let mut ordem: Vec<usize> = (0..candidatas.len()).collect();
+    ordem.sort_by_key(|&indice| std::cmp::Reverse(candidatas[indice].0.trim().len()));
+    let mut achadas: Vec<Achada> = Vec::new();
+    for indice in ordem {
+        let rotulo = candidatas[indice].0.trim();
+        if rotulo.is_empty() || consumidas.get(indice).copied().unwrap_or(true) {
+            continue;
+        }
+        let livre = texto
+            .match_indices(rotulo)
+            .map(|(inicio, _)| (inicio, inicio + rotulo.len()))
+            .find(|&(inicio, fim)| {
+                !texto[fim..].starts_with(|c: char| c.is_ascii_digit())
+                    && achadas
+                        .iter()
+                        .all(|achada| fim <= achada.inicio || inicio >= achada.fim)
+            });
+        if let Some((inicio, fim)) = livre {
+            achadas.push(Achada {
+                inicio,
+                fim,
+                candidata: indice,
+            });
         }
     }
-    loop {
-        let proximo = limpo
-            .replace("()", "")
-            .replace("( )", "")
-            .replace("(  )", "")
-            .replace("[]", "");
-        if proximo == limpo {
-            break;
+    achadas.sort_by_key(|achada| achada.inicio);
+
+    let bytes = texto.as_bytes();
+    let mut bruto = String::with_capacity(texto.len());
+    let mut marcadores = Vec::new();
+    let mut cursor = 0usize;
+    for achada in achadas {
+        if achada.inicio < cursor || consumidas.get(achada.candidata).copied().unwrap_or(true) {
+            continue;
         }
-        limpo = proximo;
+        let mut esquerda = achada.inicio;
+        while esquerda > 0 && bytes[esquerda - 1].is_ascii_whitespace() {
+            esquerda -= 1;
+        }
+        let mut direita = achada.fim;
+        while direita < bytes.len() && bytes[direita].is_ascii_whitespace() {
+            direita += 1;
+        }
+        let entre_parenteses = esquerda > 0
+            && bytes[esquerda - 1] == b'('
+            && direita < bytes.len()
+            && bytes[direita] == b')';
+        let corte_inicio = if entre_parenteses {
+            esquerda - 1
+        } else {
+            achada.inicio
+        };
+        let corte_fim = if entre_parenteses {
+            direita + 1
+        } else {
+            achada.fim
+        };
+        if corte_inicio < cursor {
+            continue;
+        }
+        bruto.push_str(&texto[cursor..corte_inicio]);
+        bruto.push(MARCA_CITACAO_INLINE);
+        marcadores.push(candidatas[achada.candidata].1);
+        consumidas[achada.candidata] = true;
+        cursor = corte_fim;
     }
-    for (de, para) in [
-        (" .", "."),
-        (" ,", ","),
-        (" ;", ";"),
-        (" :", ":"),
-        (" ?", "?"),
-        (" !", "!"),
-    ] {
-        limpo = limpo.replace(de, para);
+    bruto.push_str(&texto[cursor..]);
+    (bruto, marcadores)
+}
+
+fn eh_pontuacao_fechamento(caractere: char) -> bool {
+    matches!(
+        caractere,
+        ',' | '.' | ';' | ':' | '?' | '!' | ')' | ']' | '}' | '…'
+    )
+}
+
+fn finalizar_texto_inline(
+    bruto: &str,
+    negritos_bruto: &[(usize, usize)],
+    marcadores: &[usize],
+) -> TextoInline {
+    let mut mapa = vec![0usize; bruto.len() + 1];
+    let mut texto = String::with_capacity(bruto.len());
+    let mut posicoes = Vec::new();
+    let mut pendente_espaco = false;
+    let mut indice_marcador = 0usize;
+    for (indice_byte, caractere) in bruto.char_indices() {
+        mapa[indice_byte] = texto.len();
+        if caractere == MARCA_CITACAO_INLINE {
+            if let Some(&indice_citacao) = marcadores.get(indice_marcador) {
+                posicoes.push((texto.len(), indice_citacao));
+            }
+            indice_marcador += 1;
+            pendente_espaco = false;
+            continue;
+        }
+        if caractere.is_whitespace() {
+            pendente_espaco = !texto.is_empty();
+            continue;
+        }
+        if pendente_espaco && !texto.is_empty() && !eh_pontuacao_fechamento(caractere) {
+            texto.push(' ');
+        }
+        pendente_espaco = false;
+        texto.push(caractere);
     }
-    limpo.split_whitespace().collect::<Vec<_>>().join(" ")
+    mapa[bruto.len()] = texto.len();
+
+    let mut negritos = Vec::new();
+    for &(inicio, fim) in negritos_bruto {
+        let inicio = inicio.min(bruto.len());
+        let fim = fim.min(bruto.len());
+        let inicio_final = *mapa.get(inicio).unwrap_or(&texto.len());
+        let fim_final = *mapa.get(fim).unwrap_or(&texto.len());
+        if fim_final > inicio_final {
+            negritos.push((inicio_final, fim_final));
+        }
+    }
+    TextoInline {
+        texto,
+        posicoes,
+        negritos,
+    }
+}
+
+fn montar_texto_inline(
+    texto_original: &str,
+    candidatas: &[(String, usize)],
+    consumidas: &mut [bool],
+) -> TextoInline {
+    let (bruto, marcadores) = inserir_marcadores_citacoes(texto_original, candidatas, consumidas);
+    let (sanitizado, negritos_bruto) = sanitizar_markdown_com_negritos(&bruto);
+    finalizar_texto_inline(&sanitizado, &negritos_bruto, &marcadores)
+}
+
+fn ajustar_celula_inline(mut inline: TextoInline) -> TextoInline {
+    let texto = inline.texto.as_str();
+    let inicio = texto
+        .char_indices()
+        .find(|(_, c)| !matches!(c, ',' | ';' | ':' | '-' | '–' | '—'))
+        .map(|(i, _)| i)
+        .unwrap_or(texto.len());
+    let fim = texto
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !matches!(c, ',' | ';' | ':' | '-' | '–' | '—'))
+        .map(|(i, c)| i + c.len_utf8())
+        .unwrap_or(inicio)
+        .max(inicio);
+    if inicio == 0 && fim == texto.len() {
+        return inline;
+    }
+    let novo_texto = texto[inicio..fim].to_string();
+    let comprimento = novo_texto.len();
+    let ajustar = |posicao: usize| posicao.saturating_sub(inicio).min(comprimento);
+    inline.posicoes = inline
+        .posicoes
+        .into_iter()
+        .map(|(posicao, indice)| (ajustar(posicao), indice))
+        .collect();
+    inline.negritos = inline
+        .negritos
+        .into_iter()
+        .filter_map(|(a, b)| {
+            let a = ajustar(a);
+            let b = ajustar(b);
+            (b > a).then_some((a, b))
+        })
+        .collect();
+    inline.texto = novo_texto;
+    inline
+}
+
+fn capitalizar_primeira(texto: &str) -> String {
+    let mut caracteres = texto.chars();
+    match caracteres.next() {
+        Some(primeiro) => {
+            let mut saida = primeiro.to_uppercase().collect::<String>();
+            saida.push_str(caracteres.as_str());
+            saida
+        }
+        None => String::new(),
+    }
+}
+
+fn separar_cabecalho_relatorio(texto: &str) -> (Vec<String>, Option<String>) {
+    let posicao_como = texto.find("Como usar").or_else(|| texto.find("como usar"));
+    let (meta_bruta, como_usar) = match posicao_como {
+        Some(posicao) => (&texto[..posicao], Some(texto[posicao..].trim().to_string())),
+        None => (texto, None),
+    };
+
+    let mut itens = Vec::new();
+    for segmento in meta_bruta.split('·') {
+        let segmento = segmento.trim();
+        if segmento.is_empty() {
+            continue;
+        }
+        let minusculo = segmento.to_lowercase();
+        if segmento.contains('🔴')
+            || segmento.contains('🟡')
+            || segmento.contains('⚪')
+            || segmento.contains('✅')
+            || segmento.contains('❌')
+        {
+            continue;
+        }
+        if minusculo.starts_with("essencial")
+            || minusculo.starts_with("só relatório")
+            || minusculo.starts_with("so relatorio")
+            || minusculo.starts_with("somente relatório")
+            || minusculo.starts_with("referência")
+            || minusculo.starts_with("referencia")
+            || minusculo.starts_with("ler no original")
+            || minusculo == "relatório"
+            || minusculo == "relatorio"
+        {
+            continue;
+        }
+        if minusculo.contains("página")
+            || minusculo.contains("pagina")
+            || minusculo.contains("pdf")
+            || minusculo.starts_with("p.")
+            || minusculo.starts_with("pp.")
+            || minusculo.starts_with("pág")
+            || minusculo.starts_with("pag")
+        {
+            continue;
+        }
+        let normalizado = if let Some(dois_pontos) = segmento.find(':') {
+            let rotulo = minusculo[..dois_pontos].trim();
+            let valor = segmento[dois_pontos..].trim();
+            if rotulo.contains("leitura do original") {
+                format!("Leitura do original{valor}")
+            } else if rotulo.contains("relatório") || rotulo.contains("relatorio") {
+                format!("Relatório{valor}")
+            } else {
+                capitalizar_primeira(segmento)
+            }
+        } else {
+            capitalizar_primeira(segmento)
+        };
+        itens.push(normalizado);
+    }
+    (itens, como_usar)
 }
 
 fn geometria_base(
@@ -703,9 +979,15 @@ impl TelaEstudio {
                         ItemRelatorio {
                             texto: texto.to_string(),
                             marcador: indice_secao > 0,
+                            posicoes_citacoes: vec![usize::MAX; citacoes_item.len()],
                             citacoes: citacoes_item,
                             enfase_inicial: indice_secao == 1 && indice_item < 2,
                             mono_inicial: indice_secao == 2,
+                            tabela: None,
+                            tabela_inicio: false,
+                            segmentos_cabecalho: Vec::new(),
+                            rotulo_marcador: None,
+                            recuo: 0.0,
                         }
                     })
                     .collect();
@@ -819,11 +1101,17 @@ impl TelaEstudio {
     }
 
     pub fn de_relatorio(livro: impl Into<String>, relatorio: &RelatorioCapitulo) -> Self {
-        let livro = livro.into();
+        let livro = sanitizar_markdown(&livro.into())
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let titulo = if relatorio.titulo.trim().is_empty() {
             "Capítulo sem título".to_string()
         } else {
-            relatorio.titulo.trim().to_string()
+            sanitizar_markdown(relatorio.titulo.trim())
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
         };
         let prioridade = relatorio
             .prioridade
@@ -849,6 +1137,7 @@ impl TelaEstudio {
             rotulos
         }
 
+        let mut primeiro_bloco = true;
         for bloco in &relatorio.blocos {
             match bloco {
                 BlocoRelatorio::Heading {
@@ -859,17 +1148,20 @@ impl TelaEstudio {
                     if *nivel <= 1 {
                         continue;
                     }
+                    primeiro_bloco = false;
                     if let Some(secao) = secao_atual.take() {
                         if !secao.titulo.is_empty() || !secao.itens.is_empty() {
                             secoes.push(secao);
                         }
                     }
                     let inicio = citacoes.len();
-                    let rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
+                    let _rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
                     let indices: Vec<usize> = (inicio..citacoes.len()).collect();
-                    let titulo_secao = limpar_rotulos_citacoes(texto, &rotulos);
+                    let candidatas = candidatas_das_citacoes(&citacoes, &indices);
+                    let mut consumidas = vec![false; candidatas.len()];
+                    let inline = montar_texto_inline(texto, &candidatas, &mut consumidas);
                     secao_atual = Some(SecaoRelatorio {
-                        titulo: titulo_secao,
+                        titulo: inline.texto,
                         itens: Vec::new(),
                         citacoes_titulo: indices,
                         gap_titulo: 8.0,
@@ -879,10 +1171,26 @@ impl TelaEstudio {
                     texto,
                     citacoes: cits,
                 } => {
+                    primeiro_bloco = false;
                     let inicio = citacoes.len();
-                    let rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
+                    let _rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
                     let indices: Vec<usize> = (inicio..citacoes.len()).collect();
-                    let limpo = limpar_rotulos_citacoes(texto, &rotulos);
+                    let candidatas = candidatas_das_citacoes(&citacoes, &indices);
+                    let mut consumidas = vec![false; candidatas.len()];
+                    let inline = montar_texto_inline(texto, &candidatas, &mut consumidas);
+                    let mut citacoes_item: Vec<usize> =
+                        inline.posicoes.iter().map(|(_, indice)| *indice).collect();
+                    let mut posicoes_item: Vec<usize> = inline
+                        .posicoes
+                        .iter()
+                        .map(|(posicao, _)| *posicao)
+                        .collect();
+                    for indice in indices {
+                        if !citacoes_item.contains(&indice) {
+                            citacoes_item.push(indice);
+                            posicoes_item.push(usize::MAX);
+                        }
+                    }
                     let secao = secao_atual.get_or_insert_with(|| SecaoRelatorio {
                         titulo: String::new(),
                         itens: Vec::new(),
@@ -890,70 +1198,223 @@ impl TelaEstudio {
                         gap_titulo: 8.0,
                     });
                     secao.itens.push(ItemRelatorio {
-                        texto: limpo,
+                        texto: inline.texto,
                         marcador: false,
-                        citacoes: indices,
+                        citacoes: citacoes_item,
+                        posicoes_citacoes: posicoes_item,
                         enfase_inicial: false,
                         mono_inicial: false,
+                        tabela: None,
+                        tabela_inicio: false,
+                        segmentos_cabecalho: Vec::new(),
+                        rotulo_marcador: None,
+                        recuo: 0.0,
                     });
                 }
                 BlocoRelatorio::Lista {
+                    ordenada,
                     itens,
                     citacoes: cits,
-                    ..
                 } => {
+                    primeiro_bloco = false;
                     let inicio = citacoes.len();
-                    let rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
+                    let _rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
                     let indices: Vec<usize> = (inicio..citacoes.len()).collect();
+                    let candidatas = candidatas_das_citacoes(&citacoes, &indices);
+                    let mut consumidas = vec![false; candidatas.len()];
                     let secao = secao_atual.get_or_insert_with(|| SecaoRelatorio {
                         titulo: String::new(),
                         itens: Vec::new(),
                         citacoes_titulo: Vec::new(),
                         gap_titulo: 8.0,
                     });
-                    let quantidade = itens.len();
-                    for (indice, item) in itens.iter().enumerate() {
-                        let limpo = limpar_rotulos_citacoes(item, &rotulos);
-                        secao.itens.push(ItemRelatorio {
-                            texto: limpo,
-                            marcador: true,
-                            citacoes: if indice + 1 == quantidade {
-                                indices.clone()
+                    let inicio_itens = secao.itens.len();
+                    let mut numero_item = 1usize;
+                    for item in itens {
+                        let mut partes: Vec<(String, bool)> = Vec::new();
+                        let mut principal = String::new();
+                        for linha in item.lines() {
+                            let limpa = linha.trim_start();
+                            if let Some(resto) = limpa
+                                .strip_prefix("- ")
+                                .or_else(|| limpa.strip_prefix("• "))
+                            {
+                                if !principal.trim().is_empty() {
+                                    partes.push((std::mem::take(&mut principal), false));
+                                }
+                                partes.push((resto.trim().to_string(), true));
+                            } else if principal.trim().is_empty() {
+                                principal.push_str(linha.trim());
                             } else {
-                                Vec::new()
-                            },
-                            enfase_inicial: false,
-                            mono_inicial: false,
-                        });
+                                principal.push(' ');
+                                principal.push_str(linha.trim());
+                            }
+                        }
+                        if !principal.trim().is_empty() {
+                            partes.push((principal, false));
+                        }
+                        if partes.is_empty() {
+                            partes.push((String::new(), false));
+                        }
+                        for (texto_parte, subitem) in partes {
+                            let inline =
+                                montar_texto_inline(&texto_parte, &candidatas, &mut consumidas);
+                            if inline.texto.trim().is_empty() && inline.posicoes.is_empty() {
+                                continue;
+                            }
+                            let rotulo_marcador = if *ordenada && !subitem {
+                                let rotulo = format!("{numero_item}.");
+                                numero_item += 1;
+                                Some(rotulo)
+                            } else {
+                                None
+                            };
+                            let citacoes_item: Vec<usize> =
+                                inline.posicoes.iter().map(|(_, indice)| *indice).collect();
+                            let posicoes_item: Vec<usize> = inline
+                                .posicoes
+                                .iter()
+                                .map(|(posicao, _)| *posicao)
+                                .collect();
+                            secao.itens.push(ItemRelatorio {
+                                texto: inline.texto,
+                                marcador: true,
+                                citacoes: citacoes_item,
+                                posicoes_citacoes: posicoes_item,
+                                enfase_inicial: false,
+                                mono_inicial: false,
+                                tabela: None,
+                                tabela_inicio: false,
+                                segmentos_cabecalho: Vec::new(),
+                                rotulo_marcador,
+                                recuo: if subitem { 16.0 } else { 0.0 },
+                            });
+                        }
+                    }
+                    if secao.itens.len() > inicio_itens {
+                        let ultimo = secao.itens.last_mut().expect("item de lista");
+                        for (indice_candidata, (_, indice_global)) in candidatas.iter().enumerate()
+                        {
+                            if !consumidas[indice_candidata]
+                                && !ultimo.citacoes.contains(indice_global)
+                            {
+                                ultimo.citacoes.push(*indice_global);
+                                ultimo.posicoes_citacoes.push(usize::MAX);
+                            }
+                        }
                     }
                 }
                 BlocoRelatorio::Citacao {
                     texto,
                     citacoes: cits,
                 } => {
+                    let era_primeiro = primeiro_bloco;
+                    primeiro_bloco = false;
                     let inicio = citacoes.len();
-                    let rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
+                    let _rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
                     let indices: Vec<usize> = (inicio..citacoes.len()).collect();
-                    let limpo = limpar_rotulos_citacoes(texto, &rotulos);
-                    let secao = secao_atual.get_or_insert_with(|| SecaoRelatorio {
-                        titulo: String::new(),
-                        itens: Vec::new(),
-                        citacoes_titulo: Vec::new(),
-                        gap_titulo: 8.0,
-                    });
-                    secao.itens.push(ItemRelatorio {
-                        texto: format!("“{limpo}”"),
-                        marcador: false,
-                        citacoes: indices,
-                        enfase_inicial: false,
-                        mono_inicial: false,
-                    });
+                    if era_primeiro && secao_atual.is_none() {
+                        let sanitizado = sanitizar_markdown(texto);
+                        let (segmentos, como_usar) = separar_cabecalho_relatorio(&sanitizado);
+                        let segmentos_limpos: Vec<String> = segmentos
+                            .into_iter()
+                            .map(|segmento| {
+                                sanitizar_markdown(&segmento)
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            })
+                            .filter(|segmento| !segmento.is_empty())
+                            .collect();
+                        let meta = segmentos_limpos.join(" ");
+                        let mut itens = Vec::new();
+                        if !meta.is_empty() || !indices.is_empty() {
+                            itens.push(ItemRelatorio {
+                                texto: meta,
+                                marcador: false,
+                                citacoes: indices.clone(),
+                                posicoes_citacoes: vec![usize::MAX; indices.len()],
+                                enfase_inicial: false,
+                                mono_inicial: false,
+                                tabela: None,
+                                tabela_inicio: false,
+                                segmentos_cabecalho: segmentos_limpos,
+                                rotulo_marcador: None,
+                                recuo: 0.0,
+                            });
+                        }
+                        if let Some(como) = como_usar {
+                            let candidatas = candidatas_das_citacoes(&citacoes, &indices);
+                            let mut consumidas = vec![false; candidatas.len()];
+                            let inline = montar_texto_inline(&como, &candidatas, &mut consumidas);
+                            if !inline.texto.is_empty() {
+                                itens.push(ItemRelatorio {
+                                    texto: inline.texto,
+                                    marcador: false,
+                                    citacoes: Vec::new(),
+                                    posicoes_citacoes: Vec::new(),
+                                    enfase_inicial: true,
+                                    mono_inicial: false,
+                                    tabela: None,
+                                    tabela_inicio: false,
+                                    segmentos_cabecalho: Vec::new(),
+                                    rotulo_marcador: None,
+                                    recuo: 0.0,
+                                });
+                            }
+                        }
+                        secao_atual = Some(SecaoRelatorio {
+                            titulo: String::new(),
+                            itens,
+                            citacoes_titulo: Vec::new(),
+                            gap_titulo: 0.0,
+                        });
+                    } else {
+                        let candidatas = candidatas_das_citacoes(&citacoes, &indices);
+                        let mut consumidas = vec![false; candidatas.len()];
+                        let texto_citacao = format!("“{texto}”");
+                        let inline =
+                            montar_texto_inline(&texto_citacao, &candidatas, &mut consumidas);
+                        let mut citacoes_item: Vec<usize> =
+                            inline.posicoes.iter().map(|(_, indice)| *indice).collect();
+                        let mut posicoes_item: Vec<usize> = inline
+                            .posicoes
+                            .iter()
+                            .map(|(posicao, _)| *posicao)
+                            .collect();
+                        for indice in indices {
+                            if !citacoes_item.contains(&indice) {
+                                citacoes_item.push(indice);
+                                posicoes_item.push(usize::MAX);
+                            }
+                        }
+                        let secao = secao_atual.get_or_insert_with(|| SecaoRelatorio {
+                            titulo: String::new(),
+                            itens: Vec::new(),
+                            citacoes_titulo: Vec::new(),
+                            gap_titulo: 8.0,
+                        });
+                        secao.itens.push(ItemRelatorio {
+                            texto: inline.texto,
+                            marcador: false,
+                            citacoes: citacoes_item,
+                            posicoes_citacoes: posicoes_item,
+                            enfase_inicial: false,
+                            mono_inicial: false,
+                            tabela: None,
+                            tabela_inicio: false,
+                            segmentos_cabecalho: Vec::new(),
+                            rotulo_marcador: None,
+                            recuo: 0.0,
+                        });
+                    }
                 }
                 BlocoRelatorio::Tabela {
+                    cabecalho,
                     linhas,
                     citacoes: cits,
-                    ..
                 } => {
+                    primeiro_bloco = false;
                     let inicio = citacoes.len();
                     let _rotulos = converter_citacoes(cits, offset_pdf, &mut citacoes);
                     let indices: Vec<usize> = (inicio..citacoes.len()).collect();
@@ -963,76 +1424,89 @@ impl TelaEstudio {
                         citacoes_titulo: Vec::new(),
                         gap_titulo: 8.0,
                     });
-                    let quantidade = linhas.len();
-                    let mut consumidas = vec![false; cits.len()];
-                    for (indice, linha) in linhas.iter().enumerate() {
-                        let texto = linha.join(" — ");
-                        let mut citacoes_linha = Vec::new();
-                        let mut cotas: std::collections::HashMap<&str, usize> =
-                            std::collections::HashMap::new();
-                        for citacao in cits {
-                            let rotulo = citacao.texto_original.trim();
-                            if rotulo.is_empty() {
-                                continue;
-                            }
-                            let ocorrencias: usize = linha
+                    let cabecalho_limpo: Vec<String> = cabecalho
+                        .iter()
+                        .map(|celula| limpar_inline_relatorio(celula))
+                        .collect();
+                    let candidatas = candidatas_das_citacoes(&citacoes, &indices);
+                    let mut consumidas = vec![false; candidatas.len()];
+                    let mut linhas_celulas: Vec<Vec<CelulaTabela>> =
+                        Vec::with_capacity(linhas.len());
+                    for linha in linhas {
+                        let mut celulas = Vec::with_capacity(linha.len());
+                        for celula in linha {
+                            let inline = ajustar_celula_inline(montar_texto_inline(
+                                celula,
+                                &candidatas,
+                                &mut consumidas,
+                            ));
+                            let citacoes_celula: Vec<usize> =
+                                inline.posicoes.iter().map(|(_, indice)| *indice).collect();
+                            let posicoes_celula: Vec<usize> = inline
+                                .posicoes
                                 .iter()
-                                .map(|celula| celula.match_indices(rotulo).count())
-                                .sum();
-                            if ocorrencias > 0 {
-                                *cotas.entry(rotulo).or_insert(0) += ocorrencias;
-                            }
+                                .map(|(posicao, _)| *posicao)
+                                .collect();
+                            celulas.push(CelulaTabela {
+                                texto: inline.texto,
+                                citacoes: citacoes_celula,
+                                posicoes_citacoes: posicoes_celula,
+                                negritos: inline.negritos,
+                            });
                         }
-                        let mut usadas: std::collections::HashMap<&str, usize> =
-                            std::collections::HashMap::new();
-                        for (posicao, citacao) in cits.iter().enumerate() {
-                            if consumidas[posicao] {
-                                continue;
-                            }
-                            let rotulo = citacao.texto_original.trim();
-                            let Some(&cota) = cotas.get(rotulo) else {
-                                continue;
-                            };
-                            let entrada = usadas.entry(rotulo).or_insert(0);
-                            if *entrada >= cota {
-                                continue;
-                            }
-                            *entrada += 1;
-                            consumidas[posicao] = true;
-                            if let Some(&indice_citacao) = indices.get(posicao) {
-                                citacoes_linha.push(indice_citacao);
-                            }
-                        }
-                        // Fallback para eventuais diferenças de normalização do
-                        // rótulo: usa o rótulo convertido e restringe à linha.
-                        if citacoes_linha.is_empty() {
-                            for (posicao, &indice_citacao) in indices.iter().enumerate() {
-                                if consumidas[posicao] {
-                                    continue;
-                                }
-                                if let Some(citacao_convertida) = citacoes.get(indice_citacao) {
-                                    if linha
-                                        .iter()
-                                        .any(|celula| celula.contains(&citacao_convertida.rotulo))
-                                    {
-                                        consumidas[posicao] = true;
-                                        citacoes_linha.push(indice_citacao);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
+                        linhas_celulas.push(celulas);
+                    }
+                    let tabela = TabelaRelatorio {
+                        cabecalho: cabecalho_limpo,
+                        linhas: linhas_celulas,
+                    };
+                    if linhas.is_empty() {
                         secao.itens.push(ItemRelatorio {
-                            texto,
-                            marcador: true,
-                            citacoes: citacoes_linha,
+                            texto: String::new(),
+                            marcador: false,
+                            citacoes: Vec::new(),
+                            posicoes_citacoes: Vec::new(),
                             enfase_inicial: false,
                             mono_inicial: false,
+                            tabela: Some(tabela),
+                            tabela_inicio: true,
+                            segmentos_cabecalho: Vec::new(),
+                            rotulo_marcador: None,
+                            recuo: 0.0,
                         });
-                        let _ = (indice, quantidade);
+                    } else {
+                        let quantidade = linhas.len();
+                        for (indice, linha) in linhas.iter().enumerate() {
+                            let texto = sanitizar_markdown(&linha.join(" — "));
+                            let citacoes_linha: Vec<usize> = tabela
+                                .linhas
+                                .get(indice)
+                                .map(|celulas| {
+                                    celulas
+                                        .iter()
+                                        .flat_map(|celula| celula.citacoes.iter().copied())
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            secao.itens.push(ItemRelatorio {
+                                texto,
+                                marcador: false,
+                                citacoes: citacoes_linha.clone(),
+                                posicoes_citacoes: vec![usize::MAX; citacoes_linha.len()],
+                                enfase_inicial: false,
+                                mono_inicial: false,
+                                tabela: Some(tabela.clone()),
+                                tabela_inicio: indice == 0,
+                                segmentos_cabecalho: Vec::new(),
+                                rotulo_marcador: None,
+                                recuo: 0.0,
+                            });
+                            let _ = (indice, quantidade);
+                        }
                     }
                 }
                 BlocoRelatorio::Codigo { conteudo, .. } => {
+                    primeiro_bloco = false;
                     let texto = conteudo.split_whitespace().collect::<Vec<_>>().join(" ");
                     if !texto.is_empty() {
                         let secao = secao_atual.get_or_insert_with(|| SecaoRelatorio {
@@ -1045,8 +1519,14 @@ impl TelaEstudio {
                             texto,
                             marcador: false,
                             citacoes: Vec::new(),
+                            posicoes_citacoes: Vec::new(),
                             enfase_inicial: false,
                             mono_inicial: true,
+                            tabela: None,
+                            tabela_inicio: false,
+                            segmentos_cabecalho: Vec::new(),
+                            rotulo_marcador: None,
+                            recuo: 0.0,
                         });
                     }
                 }
@@ -2279,48 +2759,84 @@ impl TelaEstudio {
                         let painter_rolagem = ui.painter().clone();
 
                         for (indice_secao, secao) in self.secoes.iter().enumerate() {
-                            let fonte_secao = tema::fonte_editorial_para(ctx, 18.0);
-                            desenhar_titulo_editorial(
-                                &painter_rolagem,
-                                Pos2::new(x_origem, y + LINHA_TITULO_SECAO / 2.0),
-                                &secao.titulo,
-                                fonte_secao,
-                                TEXTO_PRIMARIO,
-                                0.3,
-                            );
-                            y += LINHA_TITULO_SECAO;
-                            if !secao.citacoes_titulo.is_empty() {
-                                let mut tokens = Vec::new();
-                                for &indice in &secao.citacoes_titulo {
-                                    if let Some(citacao) = citacoes.get(indice) {
-                                        tokens.push(TokenInline::chip(
-                                            indice,
-                                            largura_chip(&painter_rolagem, citacao),
-                                        ));
-                                    }
-                                }
-                                let altura = desenhar_tokens_inline(
-                                    ui,
+                            if !secao.titulo.is_empty() {
+                                let fonte_secao = tema::fonte_editorial_para(ctx, 18.0);
+                                desenhar_titulo_editorial(
                                     &painter_rolagem,
-                                    &tokens,
-                                    &citacoes,
-                                    x_origem,
-                                    y,
-                                    content_width,
-                                    geo,
-                                    pendente,
-                                    self.paginas.as_ref(),
+                                    Pos2::new(x_origem, y + LINHA_TITULO_SECAO / 2.0),
+                                    &secao.titulo,
+                                    fonte_secao,
+                                    TEXTO_PRIMARIO,
+                                    0.3,
                                 );
-                                y += altura;
+                                y += LINHA_TITULO_SECAO;
+                                if !secao.citacoes_titulo.is_empty() {
+                                    let mut tokens = Vec::new();
+                                    for &indice in &secao.citacoes_titulo {
+                                        if let Some(citacao) = citacoes.get(indice) {
+                                            tokens.push(TokenInline::chip(
+                                                indice,
+                                                largura_chip(&painter_rolagem, citacao),
+                                            ));
+                                        }
+                                    }
+                                    let altura = desenhar_tokens_inline(
+                                        ui,
+                                        &painter_rolagem,
+                                        &tokens,
+                                        &citacoes,
+                                        x_origem,
+                                        y,
+                                        content_width,
+                                        geo,
+                                        pendente,
+                                        self.paginas.as_ref(),
+                                    );
+                                    y += altura;
+                                }
+                                y += secao.gap_titulo;
                             }
-                            y += secao.gap_titulo;
 
                             for (indice_item, item) in secao.itens.iter().enumerate() {
-                                let texto_x = if item.marcador {
-                                    x_origem + 16.0
+                                let proxima_continuacao = secao
+                                    .itens
+                                    .get(indice_item + 1)
+                                    .map(|proximo| {
+                                        proximo.tabela.is_some() && !proximo.tabela_inicio
+                                    })
+                                    .unwrap_or(false);
+                                if let Some(tabela) = &item.tabela {
+                                    if item.tabela_inicio {
+                                        let layout = montar_layout_tabela(
+                                            &painter_rolagem,
+                                            tabela,
+                                            &citacoes,
+                                            content_width,
+                                        );
+                                        let altura = desenhar_layout_tabela(
+                                            ui,
+                                            &painter_rolagem,
+                                            &layout,
+                                            x_origem,
+                                            y,
+                                            &citacoes,
+                                            geo,
+                                            pendente,
+                                            self.paginas.as_ref(),
+                                        );
+                                        y += altura;
+                                    }
+                                    if indice_item + 1 < secao.itens.len() && !proxima_continuacao {
+                                        y += 8.0;
+                                    }
+                                    continue;
+                                }
+                                let recuo = if item.marcador {
+                                    16.0 + item.recuo
                                 } else {
-                                    x_origem
+                                    0.0
                                 };
+                                let texto_x = x_origem + recuo;
                                 let largura_item = (x_origem + content_width - texto_x).max(0.0);
                                 if item.marcador {
                                     let ativa = item.citacoes.iter().any(|indice| {
@@ -2331,11 +2847,22 @@ impl TelaEstudio {
                                     } else {
                                         TEXTO_SECUNDARIO
                                     };
-                                    painter_rolagem.circle_filled(
-                                        Pos2::new(x_origem + 3.0, y + 10.0),
-                                        3.0,
-                                        cor,
-                                    );
+                                    let marcador_x = x_origem + item.recuo;
+                                    if let Some(rotulo) = &item.rotulo_marcador {
+                                        painter_rolagem.text(
+                                            Pos2::new(marcador_x + 13.0, y + LINHA_CORPO / 2.0),
+                                            Align2::RIGHT_CENTER,
+                                            rotulo,
+                                            tema::fonte_ui(14.0),
+                                            cor,
+                                        );
+                                    } else {
+                                        painter_rolagem.circle_filled(
+                                            Pos2::new(marcador_x + 4.0, y + LINHA_CORPO / 2.0),
+                                            3.0,
+                                            cor,
+                                        );
+                                    }
                                 }
                                 let tokens = tokens_do_item(&painter_rolagem, item, &citacoes);
                                 let altura = desenhar_tokens_inline(
@@ -2351,7 +2878,7 @@ impl TelaEstudio {
                                     self.paginas.as_ref(),
                                 );
                                 y += altura.max(LINHA_CORPO);
-                                if indice_item + 1 < secao.itens.len() {
+                                if indice_item + 1 < secao.itens.len() && !proxima_continuacao {
                                     y += 8.0;
                                 }
                             }
@@ -3499,25 +4026,49 @@ impl TelaEstudio {
         y += (25.0 + 20.0) * e;
 
         for linha in &linhas_titulo {
-            desenhar_titulo_editorial(
-                painter,
-                Pos2::new(esquerda, y + linha_titulo / 2.0),
-                linha,
-                fonte_titulo.clone(),
-                TEXTO_PRIMARIO,
-                0.4 * e,
-            );
+            if linha.chars().any(emoji_vetorial) {
+                desenhar_texto_com_emojis(
+                    painter,
+                    linha,
+                    &fonte_titulo,
+                    TEXTO_PRIMARIO,
+                    false,
+                    esquerda,
+                    y + linha_titulo / 2.0,
+                );
+            } else {
+                desenhar_titulo_editorial(
+                    painter,
+                    Pos2::new(esquerda, y + linha_titulo / 2.0),
+                    linha,
+                    fonte_titulo.clone(),
+                    TEXTO_PRIMARIO,
+                    0.4 * e,
+                );
+            }
             y += linha_titulo;
         }
         y += 16.0 * e;
         for linha in &linhas_corpo {
-            painter.text(
-                Pos2::new(esquerda, y + linha_corpo / 2.0),
-                Align2::LEFT_CENTER,
-                linha,
-                fonte_corpo.clone(),
-                TEXTO_PRIMARIO,
-            );
+            if linha.chars().any(emoji_vetorial) {
+                desenhar_texto_com_emojis(
+                    painter,
+                    linha,
+                    &fonte_corpo,
+                    TEXTO_PRIMARIO,
+                    false,
+                    esquerda,
+                    y + linha_corpo / 2.0,
+                );
+            } else {
+                painter.text(
+                    Pos2::new(esquerda, y + linha_corpo / 2.0),
+                    Align2::LEFT_CENTER,
+                    linha,
+                    fonte_corpo.clone(),
+                    TEXTO_PRIMARIO,
+                );
+            }
             y += linha_corpo;
         }
         let linha_rodape = y + 36.0 * e;
@@ -3581,12 +4132,14 @@ fn desenhar_retangulo_destaque(painter: &Painter, pagina: Rect, retangulo: &Reta
     );
 }
 
+#[derive(Clone)]
 struct TokenInline {
     texto: String,
     fonte: FontId,
     cor: Color32,
     negrito: bool,
     espaco_antes: bool,
+    gap_antes: f32,
     chip: Option<(usize, f32)>,
 }
 
@@ -3598,6 +4151,7 @@ impl TokenInline {
             cor: ACENTO_TEXTO_ATIVO,
             negrito: false,
             espaco_antes: true,
+            gap_antes: 0.0,
             chip: Some((indice, largura)),
         }
     }
@@ -3617,69 +4171,850 @@ fn largura_chip(painter: &Painter, citacao: &CitacaoEstudio) -> f32 {
         }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn adicionar_tokens_texto(
+    painter: &Painter,
+    tokens: &mut Vec<TokenInline>,
+    texto: &str,
+    fonte: FontId,
+    cor: Color32,
+    negrito_padrao: bool,
+    negritos: &[(usize, usize)],
+    citacoes_indices: &[usize],
+    posicoes_citacoes: &[usize],
+    citacoes: &[CitacaoEstudio],
+) {
+    #[allow(clippy::too_many_arguments)]
+    fn emitir_segmento(
+        tokens: &mut Vec<TokenInline>,
+        segmento: &str,
+        offset: usize,
+        fonte: &FontId,
+        cor: Color32,
+        negrito_padrao: bool,
+        negritos: &[(usize, usize)],
+        forcar_espaco_inicial: bool,
+    ) {
+        let mut inicio_palavra: Option<usize> = None;
+        let mut espaco_palavra = false;
+        let mut pendente_espaco = false;
+        let mut primeira_palavra_segmento = true;
+        let emitir = |tokens: &mut Vec<TokenInline>,
+                      inicio_rel: usize,
+                      fim_rel: usize,
+                      espaco_antes: bool| {
+            let inicio_abs = offset + inicio_rel;
+            let fim_abs = offset + fim_rel;
+            let negrito = negrito_padrao
+                || negritos
+                    .iter()
+                    .any(|(a, b)| inicio_abs < *b && fim_abs > *a);
+            tokens.push(TokenInline {
+                texto: segmento[inicio_rel..fim_rel].to_string(),
+                fonte: fonte.clone(),
+                cor,
+                negrito,
+                espaco_antes,
+                gap_antes: 0.0,
+                chip: None,
+            });
+        };
+        for (indice_rel, caractere) in segmento.char_indices() {
+            if caractere.is_whitespace() {
+                if let Some(inicio) = inicio_palavra.take() {
+                    emitir(tokens, inicio, indice_rel, espaco_palavra);
+                }
+                pendente_espaco = true;
+            } else if inicio_palavra.is_none() {
+                inicio_palavra = Some(indice_rel);
+                espaco_palavra = !tokens.is_empty()
+                    && (pendente_espaco || (forcar_espaco_inicial && primeira_palavra_segmento));
+                primeira_palavra_segmento = false;
+                pendente_espaco = false;
+            }
+        }
+        if let Some(inicio) = inicio_palavra {
+            emitir(tokens, inicio, segmento.len(), espaco_palavra);
+        }
+    }
+
+    let mut ordenadas: Vec<(usize, usize)> = Vec::new();
+    let mut finais: Vec<usize> = Vec::new();
+    for (posicao_no_item, &indice) in citacoes_indices.iter().enumerate() {
+        if citacoes.get(indice).is_none() {
+            continue;
+        }
+        let posicao = posicoes_citacoes
+            .get(posicao_no_item)
+            .copied()
+            .unwrap_or(usize::MAX);
+        if posicao == usize::MAX {
+            finais.push(indice);
+        } else {
+            ordenadas.push((posicao.min(texto.len()), indice));
+        }
+    }
+    ordenadas.sort_by_key(|(posicao, indice)| (*posicao, *indice));
+
+    let mut cursor = 0usize;
+    for (posicao, indice) in ordenadas {
+        if posicao < cursor {
+            continue;
+        }
+        if posicao > cursor {
+            emitir_segmento(
+                tokens,
+                &texto[cursor..posicao],
+                cursor,
+                &fonte,
+                cor,
+                negrito_padrao,
+                negritos,
+                cursor == 0,
+            );
+            cursor = posicao;
+        }
+        if let Some(citacao) = citacoes.get(indice) {
+            let largura = largura_chip(painter, citacao);
+            let mut chip = TokenInline::chip(indice, largura);
+            chip.espaco_antes = !tokens.is_empty();
+            tokens.push(chip);
+        }
+    }
+    if cursor < texto.len() {
+        emitir_segmento(
+            tokens,
+            &texto[cursor..],
+            cursor,
+            &fonte,
+            cor,
+            negrito_padrao,
+            negritos,
+            cursor == 0,
+        );
+    }
+    for indice in finais {
+        if let Some(citacao) = citacoes.get(indice) {
+            let largura = largura_chip(painter, citacao);
+            let mut chip = TokenInline::chip(indice, largura);
+            chip.espaco_antes = !tokens.is_empty();
+            tokens.push(chip);
+        }
+    }
+}
+
 fn tokens_do_item(
     painter: &Painter,
     item: &ItemRelatorio,
     citacoes: &[CitacaoEstudio],
 ) -> Vec<TokenInline> {
-    let mut texto = item.texto.trim().to_string();
-    let mut pontuacao_final = None;
-    if !item.citacoes.is_empty() {
-        if let Some(ultimo) = texto.chars().last() {
-            if matches!(ultimo, '.' | '?' | '!' | ';' | ':') {
-                pontuacao_final = Some(ultimo);
-                texto.pop();
-                while texto.ends_with(char::is_whitespace) {
-                    texto.pop();
+    let mut tokens = Vec::new();
+    if !item.segmentos_cabecalho.is_empty() {
+        for (indice_segmento, segmento) in item.segmentos_cabecalho.iter().enumerate() {
+            let inicio = tokens.len();
+            adicionar_tokens_texto(
+                painter,
+                &mut tokens,
+                segmento,
+                tema::fonte_ui(14.0),
+                TEXTO_PRIMARIO,
+                false,
+                &[],
+                &[],
+                &[],
+                citacoes,
+            );
+            if indice_segmento > 0 {
+                if let Some(primeiro) = tokens.get_mut(inicio) {
+                    primeiro.espaco_antes = false;
+                    primeiro.gap_antes = 16.0;
                 }
             }
         }
-    }
-    let palavras: Vec<&str> = texto.split_whitespace().collect();
-    let mut tokens = Vec::with_capacity(palavras.len() + item.citacoes.len() + 1);
-    for (indice, palavra) in palavras.iter().enumerate() {
-        let primeira = indice == 0;
-        let mut fonte = tema::fonte_ui(14.0);
-        let mut negrito = false;
-        if primeira && item.mono_inicial {
-            fonte = tema::fonte_mono(12.0);
-        }
-        if primeira && item.enfase_inicial {
-            negrito = true;
-        }
-        tokens.push(TokenInline {
-            texto: (*palavra).to_string(),
-            fonte,
-            cor: TEXTO_PRIMARIO,
-            negrito,
-            espaco_antes: indice > 0,
-            chip: None,
-        });
-    }
-    if !item.citacoes.is_empty() {
-        for &indice in &item.citacoes {
-            if let Some(citacao) = citacoes.get(indice) {
+        for (indice, &indice_citacao) in item.citacoes.iter().enumerate() {
+            if let Some(citacao) = citacoes.get(indice_citacao) {
                 let largura = largura_chip(painter, citacao);
-                tokens.push(TokenInline::chip(indice, largura));
+                let mut chip = TokenInline::chip(indice_citacao, largura);
+                if indice == 0 {
+                    chip.espaco_antes = false;
+                    chip.gap_antes = 16.0;
+                }
+                tokens.push(chip);
             }
         }
-        if let Some(pontuacao) = pontuacao_final {
-            tokens.push(TokenInline {
-                texto: pontuacao.to_string(),
-                fonte: tema::fonte_ui(14.0),
-                cor: TEXTO_PRIMARIO,
-                negrito: false,
-                espaco_antes: false,
-                chip: None,
-            });
+        return tokens;
+    }
+
+    adicionar_tokens_texto(
+        painter,
+        &mut tokens,
+        &item.texto,
+        tema::fonte_ui(14.0),
+        TEXTO_PRIMARIO,
+        false,
+        &[],
+        &item.citacoes,
+        &item.posicoes_citacoes,
+        citacoes,
+    );
+    let palavras: Vec<usize> = tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, token)| token.chip.is_none())
+        .map(|(indice, _)| indice)
+        .collect();
+    if item.enfase_inicial {
+        let enfase_ate = if palavras
+            .get(1)
+            .map(|&indice| tokens[indice].texto.ends_with(':'))
+            .unwrap_or(false)
+        {
+            2
+        } else {
+            1
+        };
+        for &indice in palavras.iter().take(enfase_ate) {
+            tokens[indice].negrito = true;
+        }
+    }
+    if item.mono_inicial {
+        if let Some(&indice) = palavras.first() {
+            tokens[indice].fonte = tema::fonte_mono(12.0);
         }
     }
     tokens
 }
 
+const TABELA_MIN_COLUNA: f32 = 90.0;
+const TABELA_PAD_X: f32 = 8.0;
+const TABELA_PAD_Y: f32 = 8.0;
+
+#[derive(Clone)]
+struct CelulaLayout {
+    tokens: Vec<TokenInline>,
+    altura: f32,
+}
+
+#[derive(Clone)]
+struct LinhaTabelaLayout {
+    celulas: Vec<CelulaLayout>,
+    altura: f32,
+}
+
+#[derive(Clone)]
+struct BlocoTabelaLayout {
+    tokens: Vec<TokenInline>,
+    largura: f32,
+    altura: f32,
+    espaco_antes: f32,
+}
+
+#[derive(Clone)]
+struct TabelaLayout {
+    colunas: bool,
+    larguras: Vec<f32>,
+    cabecalho: Vec<CelulaLayout>,
+    altura_cabecalho: f32,
+    linhas: Vec<LinhaTabelaLayout>,
+    blocos: Vec<BlocoTabelaLayout>,
+    altura_total: f32,
+}
+
+fn altura_tokens(painter: &Painter, tokens: &[TokenInline], largura_max: f32) -> f32 {
+    if tokens.is_empty() || largura_max <= 0.0 {
+        LINHA_CORPO
+    } else {
+        posicionar_tokens_inline(painter, tokens, largura_max).len() as f32 * LINHA_CORPO
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn construir_celula_layout(
+    painter: &Painter,
+    texto: &str,
+    negritos: &[(usize, usize)],
+    citacoes_indices: &[usize],
+    posicoes_citacoes: &[usize],
+    citacoes: &[CitacaoEstudio],
+    fonte: FontId,
+    cor: Color32,
+    negrito: bool,
+    largura: f32,
+) -> CelulaLayout {
+    let mut tokens = Vec::new();
+    adicionar_tokens_texto(
+        painter,
+        &mut tokens,
+        texto,
+        fonte,
+        cor,
+        negrito,
+        negritos,
+        citacoes_indices,
+        posicoes_citacoes,
+        citacoes,
+    );
+    let altura = altura_tokens(painter, &tokens, largura.max(1.0));
+    CelulaLayout { tokens, altura }
+}
+
+fn largura_natural_celula(
+    painter: &Painter,
+    texto: &str,
+    citacoes_indices: &[usize],
+    citacoes: &[CitacaoEstudio],
+    tamanho_fonte: f32,
+) -> f32 {
+    let mut largura = largura_texto(painter, texto, tema::fonte_ui(tamanho_fonte));
+    for &indice in citacoes_indices {
+        if let Some(citacao) = citacoes.get(indice) {
+            largura += largura_chip(painter, citacao) + 4.0;
+        }
+    }
+    largura + TABELA_PAD_X * 2.0
+}
+
+fn largura_palavra_mais_longa(painter: &Painter, texto: &str, fonte: &FontId) -> f32 {
+    texto
+        .split_whitespace()
+        .map(|palavra| {
+            let normal = largura_texto_com_emojis(painter, palavra, fonte, false);
+            let enfatizada = largura_texto_com_emojis(painter, palavra, fonte, true);
+            normal.max(enfatizada)
+        })
+        .fold(0.0_f32, f32::max)
+}
+
+fn montar_layout_tabela(
+    painter: &Painter,
+    tabela: &TabelaRelatorio,
+    citacoes: &[CitacaoEstudio],
+    largura: f32,
+) -> TabelaLayout {
+    let n_colunas = tabela
+        .cabecalho
+        .len()
+        .max(tabela.linhas.iter().map(Vec::len).max().unwrap_or(0))
+        .max(1);
+    let largura = largura.max(1.0);
+    let cabecalho_inline: Vec<String> = (0..n_colunas)
+        .map(|coluna| {
+            tabela
+                .cabecalho
+                .get(coluna)
+                .map(|texto| limpar_inline_relatorio(texto))
+                .unwrap_or_default()
+        })
+        .collect();
+
+    let fonte_cabecalho = tema::fonte_ui(13.0);
+    let fonte_corpo = tema::fonte_ui(14.0);
+    let mut minimas = vec![TABELA_MIN_COLUNA; n_colunas];
+    for (coluna, minima_coluna) in minimas.iter_mut().enumerate() {
+        let mut minima = TABELA_MIN_COLUNA;
+        if let Some(cabecalho) = cabecalho_inline.get(coluna) {
+            if !cabecalho.is_empty() {
+                minima = minima.max(
+                    largura_palavra_mais_longa(painter, cabecalho, &fonte_cabecalho)
+                        + TABELA_PAD_X * 2.0,
+                );
+            }
+        }
+        for linha in &tabela.linhas {
+            if let Some(celula) = linha.get(coluna) {
+                if !celula.texto.is_empty() {
+                    minima = minima.max(
+                        largura_palavra_mais_longa(painter, &celula.texto, &fonte_corpo)
+                            + TABELA_PAD_X * 2.0,
+                    );
+                }
+            }
+        }
+        *minima_coluna = minima;
+    }
+    let soma_minimas: f32 = minimas.iter().sum();
+    if largura + 0.5 >= soma_minimas {
+        let mut naturais = minimas.clone();
+        for coluna in 0..n_colunas {
+            let largura_cabecalho =
+                largura_natural_celula(painter, &cabecalho_inline[coluna], &[], citacoes, 13.0);
+            naturais[coluna] = naturais[coluna].max(largura_cabecalho);
+            for linha in &tabela.linhas {
+                if let Some(celula) = linha.get(coluna) {
+                    let natural = largura_natural_celula(
+                        painter,
+                        &celula.texto,
+                        &celula.citacoes,
+                        citacoes,
+                        14.0,
+                    );
+                    naturais[coluna] = naturais[coluna].max(natural);
+                }
+            }
+        }
+
+        let extra = (largura - soma_minimas).max(0.0);
+        let pesos: Vec<f32> = naturais
+            .iter()
+            .enumerate()
+            .map(|(indice, natural)| (natural - minimas[indice]).max(0.0))
+            .collect();
+        let soma_pesos: f32 = pesos.iter().sum();
+        let mut larguras = minimas.clone();
+        if soma_pesos > 0.0 {
+            for (indice, largura_coluna) in larguras.iter_mut().enumerate() {
+                *largura_coluna += extra * pesos[indice] / soma_pesos;
+            }
+        } else {
+            for largura_coluna in &mut larguras {
+                *largura_coluna += extra / n_colunas as f32;
+            }
+        }
+        let soma_larguras: f32 = larguras.iter().sum();
+        if let Some(ultima) = larguras.last_mut() {
+            *ultima += largura - soma_larguras;
+        }
+
+        let cabecalho: Vec<CelulaLayout> = (0..n_colunas)
+            .map(|coluna| {
+                let largura_conteudo = (larguras[coluna] - TABELA_PAD_X * 2.0).max(1.0);
+                construir_celula_layout(
+                    painter,
+                    &cabecalho_inline[coluna],
+                    &[],
+                    &[],
+                    &[],
+                    citacoes,
+                    fonte_cabecalho.clone(),
+                    TEXTO_SECUNDARIO,
+                    false,
+                    largura_conteudo,
+                )
+            })
+            .collect();
+        let altura_cabecalho = cabecalho
+            .iter()
+            .map(|celula| celula.altura)
+            .fold(LINHA_CORPO, f32::max)
+            + TABELA_PAD_Y * 2.0;
+
+        let mut linhas = Vec::with_capacity(tabela.linhas.len());
+        for linha in &tabela.linhas {
+            let mut celulas = Vec::with_capacity(n_colunas);
+            for (coluna, largura_coluna) in larguras.iter().enumerate() {
+                let largura_conteudo = (largura_coluna - TABELA_PAD_X * 2.0).max(1.0);
+                let (texto, negritos, indices, posicoes) = linha
+                    .get(coluna)
+                    .map(|celula| {
+                        (
+                            celula.texto.as_str(),
+                            celula.negritos.as_slice(),
+                            celula.citacoes.as_slice(),
+                            celula.posicoes_citacoes.as_slice(),
+                        )
+                    })
+                    .unwrap_or(("", &[], &[], &[]));
+                celulas.push(construir_celula_layout(
+                    painter,
+                    texto,
+                    negritos,
+                    indices,
+                    posicoes,
+                    citacoes,
+                    fonte_corpo.clone(),
+                    TEXTO_PRIMARIO,
+                    false,
+                    largura_conteudo,
+                ));
+            }
+            let altura_celulas = celulas
+                .iter()
+                .map(|celula| celula.altura)
+                .fold(LINHA_CORPO, f32::max);
+            linhas.push(LinhaTabelaLayout {
+                celulas,
+                altura: altura_celulas + TABELA_PAD_Y * 2.0,
+            });
+        }
+        let altura_total = altura_cabecalho + linhas.iter().map(|linha| linha.altura).sum::<f32>();
+        return TabelaLayout {
+            colunas: true,
+            larguras,
+            cabecalho,
+            altura_cabecalho,
+            linhas,
+            blocos: Vec::new(),
+            altura_total,
+        };
+    }
+
+    let mut blocos: Vec<BlocoTabelaLayout> = Vec::new();
+    for linha in &tabela.linhas {
+        if let Some(primeira) = linha.first() {
+            let mut tokens = Vec::new();
+            adicionar_tokens_texto(
+                painter,
+                &mut tokens,
+                &primeira.texto,
+                fonte_corpo.clone(),
+                TEXTO_PRIMARIO,
+                false,
+                &primeira.negritos,
+                &primeira.citacoes,
+                &primeira.posicoes_citacoes,
+                citacoes,
+            );
+            let altura = altura_tokens(painter, &tokens, largura);
+            blocos.push(BlocoTabelaLayout {
+                tokens,
+                largura,
+                altura,
+                espaco_antes: if blocos.is_empty() { 0.0 } else { 10.0 },
+            });
+        }
+        for coluna in 1..n_colunas {
+            let (texto, negritos, indices, posicoes) = linha
+                .get(coluna)
+                .map(|celula| {
+                    (
+                        celula.texto.as_str(),
+                        celula.negritos.as_slice(),
+                        celula.citacoes.as_slice(),
+                        celula.posicoes_citacoes.as_slice(),
+                    )
+                })
+                .unwrap_or(("", &[], &[], &[]));
+            let rotulo = cabecalho_inline
+                .get(coluna)
+                .map(String::as_str)
+                .unwrap_or("");
+            if rotulo.is_empty() && texto.trim().is_empty() && indices.is_empty() {
+                continue;
+            }
+            let mut tokens = Vec::new();
+            if !rotulo.is_empty() {
+                adicionar_tokens_texto(
+                    painter,
+                    &mut tokens,
+                    &format!("{rotulo}:"),
+                    fonte_corpo.clone(),
+                    TEXTO_PRIMARIO,
+                    true,
+                    &[],
+                    &[],
+                    &[],
+                    citacoes,
+                );
+            }
+            adicionar_tokens_texto(
+                painter,
+                &mut tokens,
+                texto,
+                fonte_corpo.clone(),
+                TEXTO_PRIMARIO,
+                false,
+                negritos,
+                indices,
+                posicoes,
+                citacoes,
+            );
+            let altura = altura_tokens(painter, &tokens, largura);
+            blocos.push(BlocoTabelaLayout {
+                tokens,
+                largura,
+                altura,
+                espaco_antes: 2.0,
+            });
+        }
+    }
+    let altura_total = blocos
+        .iter()
+        .map(|bloco| bloco.altura + bloco.espaco_antes)
+        .sum();
+    TabelaLayout {
+        colunas: false,
+        larguras: Vec::new(),
+        cabecalho: Vec::new(),
+        altura_cabecalho: 0.0,
+        linhas: Vec::new(),
+        blocos,
+        altura_total,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn desenhar_layout_tabela(
+    ui: &mut Ui,
+    painter: &Painter,
+    layout: &TabelaLayout,
+    x0: f32,
+    y0: f32,
+    citacoes: &[CitacaoEstudio],
+    geo: &mut GeometriaEstudio,
+    pendente: &mut Option<Pendente>,
+    paginas: Option<&PaginasDisponiveis>,
+) -> f32 {
+    if layout.colunas {
+        let largura_total: f32 = layout.larguras.iter().sum();
+        let mut y = y0;
+        painter.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(x0, y),
+                Vec2::new(largura_total, layout.altura_cabecalho),
+            ),
+            0.0,
+            FUNDO_CHROME,
+        );
+        let mut x = x0;
+        for (indice, celula) in layout.cabecalho.iter().enumerate() {
+            let largura_coluna = layout.larguras[indice];
+            let _ = desenhar_tokens_inline(
+                ui,
+                painter,
+                &celula.tokens,
+                citacoes,
+                x + TABELA_PAD_X,
+                y + TABELA_PAD_Y,
+                (largura_coluna - TABELA_PAD_X * 2.0).max(1.0),
+                geo,
+                pendente,
+                paginas,
+            );
+            x += largura_coluna;
+        }
+        y += layout.altura_cabecalho;
+        painter.line_segment(
+            [Pos2::new(x0, y), Pos2::new(x0 + largura_total, y)],
+            Stroke::new(1.0_f32, DIVISORIA),
+        );
+        for linha in &layout.linhas {
+            let mut x = x0;
+            for (indice, celula) in linha.celulas.iter().enumerate() {
+                let largura_coluna = layout.larguras[indice];
+                let _ = desenhar_tokens_inline(
+                    ui,
+                    painter,
+                    &celula.tokens,
+                    citacoes,
+                    x + TABELA_PAD_X,
+                    y + TABELA_PAD_Y,
+                    (largura_coluna - TABELA_PAD_X * 2.0).max(1.0),
+                    geo,
+                    pendente,
+                    paginas,
+                );
+                x += largura_coluna;
+            }
+            y += linha.altura;
+            painter.line_segment(
+                [Pos2::new(x0, y), Pos2::new(x0 + largura_total, y)],
+                Stroke::new(1.0_f32, DIVISORIA),
+            );
+        }
+        layout.altura_total
+    } else {
+        let mut y = y0;
+        for bloco in &layout.blocos {
+            y += bloco.espaco_antes;
+            let _ = desenhar_tokens_inline(
+                ui,
+                painter,
+                &bloco.tokens,
+                citacoes,
+                x0,
+                y,
+                bloco.largura,
+                geo,
+                pendente,
+                paginas,
+            );
+            y += bloco.altura;
+        }
+        layout.altura_total
+    }
+}
+
 struct TokenPosicionado {
     token: TokenInline,
     dx: f32,
+}
+
+fn emoji_vetorial(caractere: char) -> bool {
+    matches!(caractere, '🔴' | '🟡' | '⚪' | '✅' | '❌' | '⚠')
+}
+
+fn largura_texto_com_emojis(painter: &Painter, texto: &str, fonte: &FontId, negrito: bool) -> f32 {
+    if !texto.chars().any(emoji_vetorial) {
+        let base = largura_texto(painter, texto, fonte.clone());
+        return if negrito { base + 1.0 } else { base };
+    }
+    let tamanho_emoji = fonte.size;
+    let mut largura = 0.0_f32;
+    let mut executar = String::new();
+    let fechar_executar = |executar: &mut String, largura: &mut f32| {
+        if !executar.is_empty() {
+            *largura += largura_texto(painter, executar, fonte.clone());
+            executar.clear();
+        }
+    };
+    for caractere in texto.chars() {
+        if emoji_vetorial(caractere) {
+            fechar_executar(&mut executar, &mut largura);
+            largura += tamanho_emoji;
+        } else {
+            executar.push(caractere);
+        }
+    }
+    fechar_executar(&mut executar, &mut largura);
+    if negrito && largura > 0.0 {
+        largura += 1.0;
+    }
+    largura
+}
+
+fn desenhar_emoji_vetorial(painter: &Painter, caractere: char, centro: Pos2, tamanho: f32) {
+    let raio = tamanho * 0.38;
+    match caractere {
+        '🔴' => {
+            painter.circle_filled(centro, raio, Color32::from_rgb(0xD9, 0x2D, 0x2D));
+        }
+        '🟡' => {
+            painter.circle_filled(centro, raio, Color32::from_rgb(0xF2, 0xB8, 0x1B));
+        }
+        '⚪' => {
+            painter.circle_filled(centro, raio, Color32::from_rgb(0xF5, 0xF3, 0xEE));
+            painter.circle_stroke(
+                centro,
+                raio,
+                Stroke::new(
+                    (tamanho * 0.08).max(1.0),
+                    Color32::from_rgb(0x8A, 0x86, 0x80),
+                ),
+            );
+        }
+        '✅' => {
+            let stroke = Stroke::new(
+                (tamanho * 0.12).max(1.5),
+                Color32::from_rgb(0x1F, 0x9D, 0x55),
+            );
+            painter.line_segment(
+                [
+                    centro + Vec2::new(-tamanho * 0.28, 0.0),
+                    centro + Vec2::new(-tamanho * 0.08, tamanho * 0.22),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    centro + Vec2::new(-tamanho * 0.08, tamanho * 0.22),
+                    centro + Vec2::new(tamanho * 0.30, -tamanho * 0.24),
+                ],
+                stroke,
+            );
+        }
+        '❌' => {
+            let stroke = Stroke::new(
+                (tamanho * 0.12).max(1.5),
+                Color32::from_rgb(0xD9, 0x2D, 0x2D),
+            );
+            painter.line_segment(
+                [
+                    centro + Vec2::new(-tamanho * 0.22, -tamanho * 0.22),
+                    centro + Vec2::new(tamanho * 0.22, tamanho * 0.22),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    centro + Vec2::new(tamanho * 0.22, -tamanho * 0.22),
+                    centro + Vec2::new(-tamanho * 0.22, tamanho * 0.22),
+                ],
+                stroke,
+            );
+        }
+        '⚠' => {
+            let ambar = Color32::from_rgb(0xE0, 0x9A, 0x1E);
+            let topo = centro + Vec2::new(0.0, -tamanho * 0.40);
+            let esquerda = centro + Vec2::new(-tamanho * 0.42, tamanho * 0.34);
+            let direita = centro + Vec2::new(tamanho * 0.42, tamanho * 0.34);
+            painter.add(egui::Shape::convex_polygon(
+                vec![topo, esquerda, direita],
+                ambar,
+                Stroke::NONE,
+            ));
+            let escuro = Color32::from_rgb(0x5A, 0x3A, 0x08);
+            let stroke = Stroke::new((tamanho * 0.11).max(1.5), escuro);
+            painter.line_segment(
+                [
+                    centro + Vec2::new(0.0, -tamanho * 0.18),
+                    centro + Vec2::new(0.0, tamanho * 0.08),
+                ],
+                stroke,
+            );
+            painter.circle_filled(
+                centro + Vec2::new(0.0, tamanho * 0.21),
+                tamanho * 0.06,
+                escuro,
+            );
+        }
+        _ => {}
+    }
+}
+
+fn desenhar_texto_com_emojis(
+    painter: &Painter,
+    texto: &str,
+    fonte: &FontId,
+    cor: Color32,
+    negrito: bool,
+    x: f32,
+    centro_y: f32,
+) {
+    fn desenhar_run(
+        painter: &Painter,
+        texto: &str,
+        fonte: &FontId,
+        cor: Color32,
+        negrito: bool,
+        x: f32,
+        centro_y: f32,
+    ) -> f32 {
+        if texto.is_empty() {
+            return 0.0;
+        }
+        let galeria = painter.layout_no_wrap(texto.to_owned(), fonte.clone(), cor);
+        let mut posicao = Pos2::new(x, centro_y - galeria.size().y / 2.0);
+        let largura = galeria.size().x;
+        if negrito {
+            let px = 1.0 / painter.ctx().pixels_per_point().max(1.0);
+            posicao = Pos2::new((posicao.x / px).round() * px, (posicao.y / px).round() * px);
+            painter.galley(posicao, galeria.clone(), cor);
+            painter.galley(posicao + Vec2::new(px, 0.0), galeria, cor);
+            largura + px
+        } else {
+            painter.galley(posicao, galeria, cor);
+            largura
+        }
+    }
+    let tamanho = fonte.size;
+    let mut cursor = x;
+    let mut run = String::new();
+    for caractere in texto.chars() {
+        if emoji_vetorial(caractere) {
+            cursor += desenhar_run(painter, &run, fonte, cor, negrito, cursor, centro_y);
+            run.clear();
+            desenhar_emoji_vetorial(
+                painter,
+                caractere,
+                Pos2::new(cursor + tamanho / 2.0, centro_y),
+                tamanho,
+            );
+            cursor += tamanho;
+        } else {
+            run.push(caractere);
+        }
+    }
+    desenhar_run(painter, &run, fonte, cor, negrito, cursor, centro_y);
 }
 
 fn posicionar_tokens_inline(
@@ -3689,21 +5024,70 @@ fn posicionar_tokens_inline(
 ) -> Vec<Vec<TokenPosicionado>> {
     let fonte_espaco = tema::fonte_ui(14.0);
     let largura_espaco = largura_texto(painter, " ", fonte_espaco);
+    let mut expandidos: Vec<TokenInline> = Vec::new();
+    for token in tokens {
+        if token.chip.is_none() && largura_max > 0.0 {
+            let base = largura_texto_com_emojis(painter, &token.texto, &token.fonte, token.negrito);
+            if base > largura_max && token.texto.chars().count() > 1 {
+                let mut parte = String::new();
+                let mut primeira_parte = true;
+                for caractere in token.texto.chars() {
+                    let candidato = format!("{parte}{caractere}");
+                    let largura_candidato =
+                        largura_texto_com_emojis(painter, &candidato, &token.fonte, token.negrito);
+                    if !parte.is_empty() && largura_candidato > largura_max {
+                        expandidos.push(TokenInline {
+                            texto: std::mem::take(&mut parte),
+                            fonte: token.fonte.clone(),
+                            cor: token.cor,
+                            negrito: token.negrito,
+                            espaco_antes: if primeira_parte {
+                                token.espaco_antes
+                            } else {
+                                false
+                            },
+                            gap_antes: if primeira_parte { token.gap_antes } else { 0.0 },
+                            chip: None,
+                        });
+                        primeira_parte = false;
+                    }
+                    parte.push(caractere);
+                }
+                if !parte.is_empty() {
+                    expandidos.push(TokenInline {
+                        texto: parte,
+                        fonte: token.fonte.clone(),
+                        cor: token.cor,
+                        negrito: token.negrito,
+                        espaco_antes: if primeira_parte {
+                            token.espaco_antes
+                        } else {
+                            false
+                        },
+                        gap_antes: if primeira_parte { token.gap_antes } else { 0.0 },
+                        chip: None,
+                    });
+                }
+                continue;
+            }
+        }
+        expandidos.push(token.clone());
+    }
+
     let mut linhas: Vec<Vec<TokenPosicionado>> = vec![Vec::new()];
     let mut x = 0.0_f32;
-    for token in tokens {
+    for token in &expandidos {
         let largura = if let Some((_, largura)) = token.chip {
             largura
         } else {
-            let base = largura_texto(painter, &token.texto, token.fonte.clone());
-            if token.negrito {
-                base + 0.45
-            } else {
-                base
-            }
+            largura_texto_com_emojis(painter, &token.texto, &token.fonte, token.negrito)
         };
-        let espaco = if x > 0.0 && token.espaco_antes {
-            largura_espaco
+        let espaco = if x > 0.0 {
+            (if token.espaco_antes {
+                largura_espaco
+            } else {
+                0.0
+            }) + token.gap_antes
         } else {
             0.0
         };
@@ -3711,8 +5095,12 @@ fn posicionar_tokens_inline(
             linhas.push(Vec::new());
             x = 0.0;
         }
-        let espaco_real = if x > 0.0 && token.espaco_antes {
-            largura_espaco
+        let espaco_real = if x > 0.0 {
+            (if token.espaco_antes {
+                largura_espaco
+            } else {
+                0.0
+            }) + token.gap_antes
         } else {
             0.0
         };
@@ -3720,14 +5108,7 @@ fn posicionar_tokens_inline(
         x = dx + largura;
         if let Some(linha) = linhas.last_mut() {
             linha.push(TokenPosicionado {
-                token: TokenInline {
-                    texto: token.texto.clone(),
-                    fonte: token.fonte.clone(),
-                    cor: token.cor,
-                    negrito: token.negrito,
-                    espaco_antes: token.espaco_antes,
-                    chip: token.chip,
-                },
+                token: token.clone(),
                 dx,
             });
         }
@@ -3750,26 +5131,44 @@ fn altura_conteudo_relatorio(
 ) -> f32 {
     let mut altura = 0.0_f32;
     for (indice_secao, secao) in secoes.iter().enumerate() {
-        altura += LINHA_TITULO_SECAO;
-        if !secao.citacoes_titulo.is_empty() {
-            let mut tokens = Vec::new();
-            for &indice in &secao.citacoes_titulo {
-                if let Some(citacao) = citacoes.get(indice) {
-                    tokens.push(TokenInline::chip(indice, largura_chip(painter, citacao)));
+        if !secao.titulo.is_empty() {
+            altura += LINHA_TITULO_SECAO;
+            if !secao.citacoes_titulo.is_empty() {
+                let mut tokens = Vec::new();
+                for &indice in &secao.citacoes_titulo {
+                    if let Some(citacao) = citacoes.get(indice) {
+                        tokens.push(TokenInline::chip(indice, largura_chip(painter, citacao)));
+                    }
                 }
+                altura += altura_tokens_inline(painter, &tokens, largura);
             }
-            altura += altura_tokens_inline(painter, &tokens, largura);
+            altura += secao.gap_titulo;
         }
-        altura += secao.gap_titulo;
         for (indice_item, item) in secao.itens.iter().enumerate() {
-            let largura_item = if item.marcador {
-                (largura - 16.0).max(0.0)
+            let proxima_continuacao = secao
+                .itens
+                .get(indice_item + 1)
+                .map(|proximo| proximo.tabela.is_some() && !proximo.tabela_inicio)
+                .unwrap_or(false);
+            if let Some(tabela) = &item.tabela {
+                if item.tabela_inicio {
+                    let layout = montar_layout_tabela(painter, tabela, citacoes, largura);
+                    altura += layout.altura_total;
+                }
+                if indice_item + 1 < secao.itens.len() && !proxima_continuacao {
+                    altura += 8.0;
+                }
+                continue;
+            }
+            let recuo = if item.marcador {
+                16.0 + item.recuo
             } else {
-                largura
+                0.0
             };
+            let largura_item = (largura - recuo).max(0.0);
             let tokens = tokens_do_item(painter, item, citacoes);
             altura += altura_tokens_inline(painter, &tokens, largura_item).max(LINHA_CORPO);
-            if indice_item + 1 < secao.itens.len() {
+            if indice_item + 1 < secao.itens.len() && !proxima_continuacao {
                 altura += 8.0;
             }
         }
@@ -3859,20 +5258,31 @@ fn desenhar_tokens_inline(
                 if resp.has_focus() {
                     desenhar_anel_foco(painter, rect, 4.0);
                 }
+            } else if posicionado.token.texto.chars().any(emoji_vetorial) {
+                desenhar_texto_com_emojis(
+                    painter,
+                    &posicionado.token.texto,
+                    &posicionado.token.fonte,
+                    posicionado.token.cor,
+                    posicionado.token.negrito,
+                    x0 + posicionado.dx,
+                    centro_y,
+                );
             } else {
                 let galeria = painter.layout_no_wrap(
                     posicionado.token.texto.clone(),
                     posicionado.token.fonte.clone(),
                     posicionado.token.cor,
                 );
-                let posicao = Pos2::new(x0 + posicionado.dx, centro_y - galeria.size().y / 2.0);
-                painter.galley(posicao, galeria.clone(), posicionado.token.cor);
+                let mut posicao = Pos2::new(x0 + posicionado.dx, centro_y - galeria.size().y / 2.0);
                 if posicionado.token.negrito {
-                    painter.galley(
-                        posicao + Vec2::new(0.45, 0.0),
-                        galeria,
-                        posicionado.token.cor,
-                    );
+                    let px = 1.0 / painter.ctx().pixels_per_point().max(1.0);
+                    posicao =
+                        Pos2::new((posicao.x / px).round() * px, (posicao.y / px).round() * px);
+                    painter.galley(posicao, galeria.clone(), posicionado.token.cor);
+                    painter.galley(posicao + Vec2::new(px, 0.0), galeria, posicionado.token.cor);
+                } else {
+                    painter.galley(posicao, galeria, posicionado.token.cor);
                 }
             }
         }
