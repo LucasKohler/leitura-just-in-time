@@ -474,28 +474,33 @@ fn inserir_marcadores_citacoes(
         candidata: usize,
     }
 
+    // Rótulos longos primeiro, e "p. 3" não vale dentro de "p. 30".
+    let mut ordem: Vec<usize> = (0..candidatas.len()).collect();
+    ordem.sort_by_key(|&indice| std::cmp::Reverse(candidatas[indice].0.trim().len()));
     let mut achadas: Vec<Achada> = Vec::new();
-    for (indice, (rotulo, _)) in candidatas.iter().enumerate() {
-        if consumidas.get(indice).copied().unwrap_or(false) {
+    for indice in ordem {
+        let rotulo = candidatas[indice].0.trim();
+        if rotulo.is_empty() || consumidas.get(indice).copied().unwrap_or(true) {
             continue;
         }
-        let rotulo = rotulo.trim();
-        if rotulo.is_empty() {
-            continue;
-        }
-        if let Some(inicio) = texto.find(rotulo) {
+        let livre = texto
+            .match_indices(rotulo)
+            .map(|(inicio, _)| (inicio, inicio + rotulo.len()))
+            .find(|&(inicio, fim)| {
+                !texto[fim..].starts_with(|c: char| c.is_ascii_digit())
+                    && achadas
+                        .iter()
+                        .all(|achada| fim <= achada.inicio || inicio >= achada.fim)
+            });
+        if let Some((inicio, fim)) = livre {
             achadas.push(Achada {
                 inicio,
-                fim: inicio + rotulo.len(),
+                fim,
                 candidata: indice,
             });
         }
     }
-    achadas.sort_by(|a, b| {
-        a.inicio
-            .cmp(&b.inicio)
-            .then_with(|| (b.fim - b.inicio).cmp(&(a.fim - a.inicio)))
-    });
+    achadas.sort_by_key(|achada| achada.inicio);
 
     let bytes = texto.as_bytes();
     let mut bruto = String::with_capacity(texto.len());
@@ -1502,10 +1507,7 @@ impl TelaEstudio {
                 }
                 BlocoRelatorio::Codigo { conteudo, .. } => {
                     primeiro_bloco = false;
-                    let texto = sanitizar_markdown(conteudo)
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                    let texto = conteudo.split_whitespace().collect::<Vec<_>>().join(" ");
                     if !texto.is_empty() {
                         let secao = secao_atual.get_or_insert_with(|| SecaoRelatorio {
                             titulo: String::new(),

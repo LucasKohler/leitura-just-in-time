@@ -6,8 +6,9 @@ use leitura_just_in_time::estado::EstadoLocal;
 use leitura_just_in_time::modelos::{
     BlocoRelatorio, FormatoLivro, PerguntaFixacao, Prioridade, RelatorioCapitulo,
 };
-use leitura_just_in_time::parsers::mapa::parse_mapa;
+use leitura_just_in_time::parsers::mapa::{parse_mapa, separar_lista_numerada};
 use leitura_just_in_time::parsers::relatorio::parse_relatorio;
+use leitura_just_in_time::parsers::{sanitizar_markdown, sanitizar_markdown_com_negritos};
 use leitura_just_in_time::ui::busca::{self, BuscaGlobal, GrupoBusca, ResultadoBusca};
 use leitura_just_in_time::ui::leitura::ModoLeitura;
 use leitura_just_in_time::ui::telas::biblioteca::TelaBiblioteca;
@@ -1156,4 +1157,71 @@ fn listas_com_subitens_e_numeradas_tem_recuo_marcador_e_citacao_clicavel() {
     );
     clicar_estudio(&mut tela, &ctx, 1440.0, 900.0, chip.center());
     assert_eq!(tela.pagina_atual, 26, "p. 12 + offset 14 = PDF 26");
+}
+
+#[test]
+fn rascunho_volta_quando_o_enunciado_tem_marcacao_literal() {
+    let md = "# Cap. 1 — Ponteiros\n\n## Perguntas de fixação\n\n1. O que `*ptr*` devolve?\n";
+    let relatorio = parse_relatorio(md, None);
+    assert!(relatorio.perguntas[0].enunciado.contains("*ptr*"));
+    let mut tela = TelaFixacao::de_relatorio(&relatorio, &EstadoLocal::default());
+    tela.perguntas[0].resposta = "O valor apontado".to_string();
+    tela.guardar_rascunhos();
+
+    let reaberta = TelaFixacao::de_relatorio(&relatorio, &tela.estado_local);
+    assert_eq!(reaberta.perguntas[0].resposta, "O valor apontado");
+}
+
+#[test]
+fn negrito_depois_de_emoji_com_seletor_cobre_so_o_trecho() {
+    let (texto, negritos) = sanitizar_markdown_com_negritos("\u{26A0}\u{FE0F} **forte** e fraco");
+    let trechos: Vec<&str> = negritos.iter().map(|&(a, b)| &texto[a..b]).collect();
+    assert_eq!(trechos, ["forte"]);
+}
+
+#[test]
+fn citacao_curta_nao_corta_a_citacao_longa_de_mesmo_comeco() {
+    let relatorio = parse_relatorio(
+        "# Cap. 1 — Teste\n\n## Seção\n\n- Compare p. 35\n- Depois veja p. 3 e p. 30\n",
+        Some(0),
+    );
+    let tela = TelaEstudio::de_relatorio("Livro", &relatorio);
+    let itens: Vec<_> = tela.secoes.iter().flat_map(|secao| &secao.itens).collect();
+    assert_eq!(itens[0].texto, "Compare");
+    assert_eq!(itens[1].texto, "Depois veja e");
+    assert_eq!(itens[0].citacoes.len(), 1);
+    assert_eq!(itens[1].citacoes.len(), 2);
+    assert!(itens[1].posicoes_citacoes.iter().all(|p| *p != usize::MAX));
+
+    let relatorio = parse_relatorio(
+        "# Cap. 1 — Teste\n\n## Seção\n\nCompare p. 30 com p. 3 no texto\n",
+        Some(0),
+    );
+    let tela = TelaEstudio::de_relatorio("Livro", &relatorio);
+    let item = &tela.secoes[0].itens[0];
+    assert_eq!(item.texto, "Compare com no texto");
+    assert!(item.posicoes_citacoes.iter().all(|p| *p != usize::MAX));
+}
+
+#[test]
+fn bloco_de_codigo_mantem_o_que_parece_marcacao() {
+    let relatorio = parse_relatorio(
+        "# Cap. 1 — Teste\n\n## Seção\n\n```\n# instalar\nrode *tudo*\n```\n",
+        None,
+    );
+    let tela = TelaEstudio::de_relatorio("Livro", &relatorio);
+    assert_eq!(tela.secoes[0].itens[0].texto, "# instalar rode *tudo*");
+}
+
+#[test]
+fn tese_so_quebra_em_lista_de_verdade() {
+    assert_eq!(
+        separar_lista_numerada("O livro tem capítulos até o 12. O resto é apêndice."),
+        "O livro tem capítulos até o 12. O resto é apêndice."
+    );
+    assert_eq!(
+        separar_lista_numerada("Três ideias: 1. uma 2. duas 3. três"),
+        "Três ideias:\n1. uma\n2. duas\n3. três"
+    );
+    assert_eq!(sanitizar_markdown("-"), "-");
 }

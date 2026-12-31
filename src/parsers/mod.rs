@@ -15,8 +15,10 @@ pub fn sanitizar_markdown(texto: &str) -> String {
 /// Como `sanitizar_markdown`, mas também devolve os intervalos de bytes
 /// (no texto resultante) que estavam em negrito no Markdown original.
 pub fn sanitizar_markdown_com_negritos(texto: &str) -> (String, Vec<(usize, usize)>) {
+    // Sai antes do parse: removido depois, deslocaria os intervalos de negrito.
+    let texto = &texto.replace('\u{FE0F}', "");
     if texto.trim().is_empty() {
-        return (texto.replace('\u{FE0F}', ""), Vec::new());
+        return (texto.clone(), Vec::new());
     }
 
     let mut saida = String::with_capacity(texto.len());
@@ -116,9 +118,9 @@ pub fn sanitizar_markdown_com_negritos(texto: &str) -> (String, Vec<(usize, usiz
     {
         linhas.pop();
     }
-    let mut resultado = linhas.join("\n").replace('\u{FE0F}', "");
-    if resultado.is_empty() {
-        resultado = texto.trim().replace('\u{FE0F}', "");
+    let mut resultado = linhas.join("\n");
+    if resultado.is_empty() || resultado == "•" {
+        resultado = texto.trim().to_string();
     }
     let mut negritos_ajustados: Vec<(usize, usize)> = Vec::new();
     for (inicio, fim) in negritos {

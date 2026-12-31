@@ -69,6 +69,8 @@ pub struct PerguntaTela {
     pub numero: usize,
     pub hash_enunciado: String,
     pub enunciado: String,
+    /// Enunciado como veio do relatório: é ele que identifica a resposta salva.
+    pub enunciado_original: String,
     pub estado: EstadoPergunta,
     pub resposta: String,
     pub resposta_verificada: Option<String>,
@@ -598,6 +600,7 @@ fn pergunta_da_fixture(
         numero: pergunta.numero as usize,
         hash_enunciado: hash_enunciado(pergunta.enunciado),
         enunciado: pergunta.enunciado.to_string(),
+        enunciado_original: pergunta.enunciado.to_string(),
         estado,
         resposta: resposta.clone(),
         resposta_verificada: if estado == EstadoPergunta::Respondida {
@@ -787,6 +790,7 @@ impl TelaFixacao {
                 },
                 hash_enunciado: hash,
                 enunciado: pergunta.enunciado.clone(),
+                enunciado_original: pergunta.enunciado.clone(),
                 estado: estado_pergunta,
                 resposta: resposta.clone(),
                 resposta_verificada: if salva.verificada {
@@ -1167,10 +1171,6 @@ impl TelaFixacao {
             pergunta.feedback = pergunta.feedback.as_ref().map(|f| limpar(f));
             pergunta.rotulo_pagina = limpar(&pergunta.rotulo_pagina);
             pergunta.placeholder = limpar(&pergunta.placeholder);
-            pergunta.resposta_verificada = pergunta
-                .resposta_verificada
-                .as_ref()
-                .map(|texto| limpar(texto));
             pergunta.link_aprofundar = pergunta.link_aprofundar.as_ref().map(|texto| limpar(texto));
             pergunta.erro_validacao = pergunta.erro_validacao.as_ref().map(|texto| limpar(texto));
             for acao in &mut pergunta.acoes {
@@ -2626,7 +2626,7 @@ impl TelaFixacao {
                     &mut self.estado_local,
                     &self.livro_slug,
                     &self.capitulo_id,
-                    &pergunta.enunciado,
+                    &pergunta.enunciado_original,
                     &pergunta.resposta,
                 );
             }
@@ -2640,7 +2640,7 @@ impl TelaFixacao {
         // Sem pontos extraídos no relatório, não reutilizamos resposta do
         // usuário, feedback nem destaque do PDF: a tela mostra um aviso próprio.
         pergunta.gabarito_revelado = true;
-        let enunciado = self.perguntas[indice].enunciado.clone();
+        let enunciado = self.perguntas[indice].enunciado_original.clone();
         estado::revelar_gabarito(
             &mut self.estado_local,
             &self.livro_slug,
@@ -2661,7 +2661,7 @@ impl TelaFixacao {
             }
             return true;
         }
-        let enunciado = pergunta.enunciado.clone();
+        let enunciado = pergunta.enunciado_original.clone();
         let pontos = pergunta.pontos_gabarito.clone();
         let resultado = estado::registrar_resposta(
             &mut self.estado_local,

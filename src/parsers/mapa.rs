@@ -114,13 +114,19 @@ fn limpar_inline(texto: &str) -> String {
 pub fn separar_lista_numerada(texto: &str) -> String {
     static RE_ITEM: OnceLock<Regex> = OnceLock::new();
     let re =
-        RE_ITEM.get_or_init(|| Regex::new(r"(^|\s)(\d{1,3}\.\s)").expect("regex lista numerada"));
+        RE_ITEM.get_or_init(|| Regex::new(r"(^|\s)((\d{1,3})\.\s)").expect("regex lista numerada"));
     let mut saida = String::new();
     let mut cursor = 0usize;
+    let mut proximo = 1u32;
     for capturas in re.captures_iter(texto) {
         let Some(marcador) = capturas.get(2) else {
             continue;
         };
+        // Só a sequência 1, 2, 3… é lista; um número no fim da frase não é.
+        if capturas[3].parse() != Ok(proximo) {
+            continue;
+        }
+        proximo += 1;
         let prefixo = texto[cursor..marcador.start()].trim();
         if !prefixo.is_empty() {
             if !saida.is_empty() {
