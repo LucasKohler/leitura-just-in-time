@@ -2001,6 +2001,9 @@ impl TelaFixacao {
     }
 
     fn processar_scroll(&mut self, ctx: &Context, geo: &GeometriaFixacao) -> bool {
+        if crate::ui::busca::entrada_bloqueada(ctx) {
+            return false;
+        }
         let Some(pos) = ctx.pointer_hover_pos() else {
             return false;
         };
@@ -2331,6 +2334,9 @@ impl TelaFixacao {
         }
         let mut modo = self.preferencias.modo;
         if leitura::interagir_controle_modo(ui, geo.controle_modo, &mut modo, ROTULOS_MODO) {
+            if modo != self.preferencias.modo {
+                self.foco_busca_pdf = false;
+            }
             self.preferencias.modo = modo;
             self.erro_pdf = None;
             mudou = true;
@@ -2350,14 +2356,18 @@ impl TelaFixacao {
             }
         }
 
-        let (eventos, clicou_primario, pos_clique) = ctx.input(|entrada| {
-            let clicou = entrada.pointer.button_clicked(PointerButton::Primary);
-            (
-                entrada.events.clone(),
-                clicou,
-                entrada.pointer.interact_pos(),
-            )
-        });
+        let (eventos, clicou_primario, pos_clique) = if crate::ui::busca::entrada_bloqueada(ctx) {
+            (Vec::new(), false, None)
+        } else {
+            ctx.input(|entrada| {
+                let clicou = entrada.pointer.button_clicked(PointerButton::Primary);
+                (
+                    entrada.events.clone(),
+                    clicou,
+                    entrada.pointer.interact_pos(),
+                )
+            })
+        };
         if clicou_primario {
             if let Some(pos) = pos_clique {
                 let em_textarea = geo.perguntas.iter().any(|gp| {

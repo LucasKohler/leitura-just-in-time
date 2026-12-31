@@ -58,8 +58,7 @@ fn desenhar_icone_sidebar(painter: &egui::Painter, centro: Pos2, cor: Color32) {
     );
 }
 
-fn desenhar_icone_busca(painter: &egui::Painter, centro: Pos2) {
-    let cor = TEXTO_SECUNDARIO;
+fn desenhar_icone_busca(painter: &egui::Painter, centro: Pos2, cor: Color32) {
     painter.circle_stroke(
         Pos2::new(centro.x - 1.0, centro.y - 1.0),
         4.5,
@@ -74,15 +73,47 @@ fn desenhar_icone_busca(painter: &egui::Painter, centro: Pos2) {
     );
 }
 
-fn desenhar_campo_busca(painter: &egui::Painter, rect: Rect, texto_busca: &str) {
+fn desenhar_campo_busca(
+    painter: &egui::Painter,
+    rect: Rect,
+    texto_busca: &str,
+    desabilitado: bool,
+    hover: bool,
+) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
     let painter = painter.with_clip_rect(painter.clip_rect().intersect(rect));
     let painter = &painter;
-    painter.rect_filled(rect, 6.0, FUNDO_VIEWPORT_PDF);
+    let fundo = if desabilitado {
+        FUNDO_CHROME
+    } else if hover {
+        FUNDO_PRINCIPAL
+    } else {
+        FUNDO_VIEWPORT_PDF
+    };
+    painter.rect_filled(rect, 6.0, fundo);
+    if desabilitado {
+        painter.rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(1.0_f32, DIVISORIA),
+            StrokeKind::Inside,
+        );
+    }
+    let cor_conteudo = if desabilitado {
+        TEXTO_DISCRETO
+    } else if hover {
+        TEXTO_PRIMARIO
+    } else {
+        TEXTO_SECUNDARIO
+    };
     let centro_y = rect.center().y;
-    desenhar_icone_busca(painter, Pos2::new(rect.left() + 16.0, centro_y));
+    desenhar_icone_busca(
+        painter,
+        Pos2::new(rect.left() + 16.0, centro_y),
+        cor_conteudo,
+    );
 
     let fonte_texto = fonte_ui(13.0);
     let texto = if texto_busca.is_empty() {
@@ -103,7 +134,15 @@ fn desenhar_campo_busca(painter: &egui::Painter, rect: Rect, texto_busca: &str) 
             ),
             egui::vec2(largura_kbd, altura_kbd),
         );
-        painter.rect_filled(kbd, 4.0, FUNDO_FOLHA);
+        painter.rect_filled(
+            kbd,
+            4.0,
+            if desabilitado {
+                FUNDO_CHROME
+            } else {
+                FUNDO_FOLHA
+            },
+        );
         painter.rect_stroke(
             kbd,
             4.0,
@@ -131,7 +170,7 @@ fn desenhar_campo_busca(painter: &egui::Painter, rect: Rect, texto_busca: &str) 
             Align2::LEFT_CENTER,
             texto,
             fonte_texto,
-            TEXTO_SECUNDARIO,
+            cor_conteudo,
         );
     }
 }
@@ -174,6 +213,15 @@ pub fn desenhar_barra_superior_com_lateral(
     ctx: &egui::Context,
     cfg: &ConfigChrome<'_>,
     lateral_visivel: bool,
+) -> RespostaTopo {
+    desenhar_barra_superior_com_lateral_e_busca(ctx, cfg, lateral_visivel, false)
+}
+
+pub fn desenhar_barra_superior_com_lateral_e_busca(
+    ctx: &egui::Context,
+    cfg: &ConfigChrome<'_>,
+    lateral_visivel: bool,
+    busca_desabilitada: bool,
 ) -> RespostaTopo {
     egui::TopBottomPanel::top("editorial_barra_superior")
         .exact_height(ALTURA_CHROME)
@@ -318,7 +366,53 @@ pub fn desenhar_barra_superior_com_lateral(
                     Pos2::new(limite_direito_controles - largura_busca, centro_y - 14.0),
                     egui::vec2(largura_busca, 28.0),
                 );
-                desenhar_campo_busca(&painter, rect, cfg.texto_busca);
+                let resposta = ui.interact(
+                    rect,
+                    Id::new("chrome_campo_busca"),
+                    if busca_desabilitada {
+                        Sense::hover()
+                    } else {
+                        Sense::click()
+                    },
+                );
+                let hover = resposta.hovered();
+                if hover && !busca_desabilitada {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                desenhar_campo_busca(
+                    &painter,
+                    rect,
+                    cfg.texto_busca,
+                    busca_desabilitada,
+                    hover && !busca_desabilitada,
+                );
+                if hover && busca_desabilitada {
+                    let texto_tooltip = "Disponível quando a geração terminar";
+                    let fonte_tooltip = fonte_ui(12.0);
+                    let camada = egui::LayerId::new(
+                        egui::Order::Tooltip,
+                        Id::new("chrome_tooltip_busca_desabilitada"),
+                    );
+                    let painter_tooltip = ctx.layer_painter(camada);
+                    let galeria = painter_tooltip.layout_no_wrap(
+                        texto_tooltip.to_owned(),
+                        fonte_tooltip,
+                        TEXTO_PRIMARIO,
+                    );
+                    let tamanho = galeria.size() + egui::vec2(16.0, 8.0);
+                    let x = (rect.right() - tamanho.x).max(base_x + 8.0);
+                    let rect_tooltip =
+                        Rect::from_min_size(Pos2::new(x, rect.bottom() + 6.0), tamanho);
+                    painter_tooltip.rect_filled(rect_tooltip, 4.0, FUNDO_FOLHA);
+                    painter_tooltip.rect_stroke(
+                        rect_tooltip,
+                        4.0,
+                        Stroke::new(1.0_f32, DIVISORIA),
+                        StrokeKind::Inside,
+                    );
+                    let posicao = rect_tooltip.min + egui::vec2(8.0, 4.0);
+                    painter_tooltip.galley(posicao, galeria, TEXTO_PRIMARIO);
+                }
                 Some(rect)
             } else {
                 None
@@ -511,7 +605,10 @@ pub fn desenhar_barra_superior_com_lateral(
 }
 
 pub fn tratar_escape_seletor(ctx: &egui::Context, aberto: &mut bool) -> bool {
-    if *aberto && ctx.input_mut(|entrada| entrada.consume_key(Modifiers::NONE, Key::Escape)) {
+    if *aberto
+        && !crate::ui::busca::entrada_bloqueada(ctx)
+        && ctx.input_mut(|entrada| entrada.consume_key(Modifiers::NONE, Key::Escape))
+    {
         *aberto = false;
         true
     } else {
@@ -727,7 +824,7 @@ pub fn mostrar_lista_livros(
     scroll: &mut f32,
     fechar_fora: bool,
 ) -> Option<String> {
-    if !*aberto || livros.len() <= 1 {
+    if !*aberto || livros.len() <= 1 || crate::ui::busca::entrada_bloqueada(ctx) {
         return None;
     }
     let layout_inicial = layout_lista_livros(seletor, tela, livros.len(), *scroll);

@@ -998,3 +998,164 @@ fn captura_05_enviar_livro_1440x900_com_dados_da_fixture() {
         "borda do perfil ativo deveria usar #B84A27 ({pixels_borda_ativa})"
     );
 }
+
+fn executar_com_ponteiro(
+    tela: &mut TelaEnviar,
+    ctx: &egui::Context,
+    tempo: &mut f64,
+    eventos: Vec<Event>,
+) -> egui::FullOutput {
+    *tempo += 0.016;
+    let entrada = RawInput {
+        screen_rect: Some(tela_input()),
+        time: Some(*tempo),
+        events: eventos,
+        ..Default::default()
+    };
+    ctx.run(entrada, |ctx| tela.mostrar(ctx))
+}
+
+fn cor_em(saida: &egui::FullOutput, ponto: Pos2) -> Option<Color32> {
+    fn percorrer(shape: &egui::Shape, ponto: Pos2, cor: &mut Option<Color32>) {
+        match shape {
+            egui::Shape::Rect(retangulo)
+                if retangulo.rect.contains(ponto) && retangulo.fill.a() > 0 =>
+            {
+                *cor = Some(retangulo.fill);
+            }
+            egui::Shape::Vec(formas) => {
+                for forma in formas {
+                    percorrer(forma, ponto, cor);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut cor = None;
+    for clipped in &saida.shapes {
+        percorrer(&clipped.shape, ponto, &mut cor);
+    }
+    cor
+}
+
+fn textos_saida(saida: &egui::FullOutput) -> Vec<String> {
+    let mut textos = Vec::new();
+    for clipped in &saida.shapes {
+        coletar_shape(&clipped.shape, &mut textos);
+    }
+    textos
+}
+
+#[test]
+fn busca_do_topo_fica_desabilitada_com_explicacao_durante_geracao() {
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let mut tela = TelaEnviar::da_fixture();
+    let mut tempo = 0.0;
+    let _ = executar_com_ponteiro(&mut tela, &ctx, &mut tempo, Vec::new());
+    let _ = executar_com_ponteiro(&mut tela, &ctx, &mut tempo, Vec::new());
+    let rect = tela.ultimo_topo.busca.expect("campo de busca do topo");
+    let ponto_fundo = Pos2::new(rect.left() + 24.0, rect.top() + 4.0);
+
+    let _ = executar_com_ponteiro(
+        &mut tela,
+        &ctx,
+        &mut tempo,
+        vec![Event::PointerMoved(Pos2::new(20.0, 400.0))],
+    );
+    let saida_base = executar_com_ponteiro(&mut tela, &ctx, &mut tempo, Vec::new());
+    let fundo_base = cor_em(&saida_base, ponto_fundo).expect("fundo do campo de busca");
+
+    let _ = executar_com_ponteiro(
+        &mut tela,
+        &ctx,
+        &mut tempo,
+        vec![Event::PointerMoved(rect.center())],
+    );
+    let saida_hover = executar_com_ponteiro(&mut tela, &ctx, &mut tempo, Vec::new());
+    let fundo_hover = cor_em(&saida_hover, ponto_fundo).expect("fundo do campo em hover");
+    assert_eq!(
+        fundo_base,
+        tema::FUNDO_VIEWPORT_PDF,
+        "campo normal deve manter o fundo padrão"
+    );
+    assert_ne!(
+        fundo_hover, fundo_base,
+        "campo ativo deve responder visualmente ao hover"
+    );
+    assert_eq!(
+        saida_hover.platform_output.cursor_icon,
+        egui::CursorIcon::PointingHand,
+        "campo ativo deve mostrar cursor de clique"
+    );
+    assert!(!textos_saida(&saida_hover)
+        .iter()
+        .any(|texto| texto.contains("Disponível quando a geração terminar")));
+
+    tela.carregando = true;
+    let _ = executar_com_ponteiro(
+        &mut tela,
+        &ctx,
+        &mut tempo,
+        vec![Event::PointerMoved(Pos2::new(20.0, 400.0))],
+    );
+    let saida_load_fora = executar_com_ponteiro(&mut tela, &ctx, &mut tempo, Vec::new());
+    let fundo_load_fora =
+        cor_em(&saida_load_fora, ponto_fundo).expect("fundo do campo durante geração");
+    let _ = executar_com_ponteiro(
+        &mut tela,
+        &ctx,
+        &mut tempo,
+        vec![Event::PointerMoved(rect.center())],
+    );
+    let saida_load_hover = executar_com_ponteiro(&mut tela, &ctx, &mut tempo, Vec::new());
+    let fundo_load_hover =
+        cor_em(&saida_load_hover, ponto_fundo).expect("fundo do campo em hover bloqueado");
+    assert_eq!(
+        fundo_load_fora, fundo_load_hover,
+        "campo bloqueado não pode responder ao hover"
+    );
+    assert_ne!(
+        fundo_load_fora, fundo_base,
+        "campo bloqueado deve aparecer apagado (dimmed)"
+    );
+    assert_eq!(fundo_load_fora, tema::FUNDO_CHROME);
+    assert_ne!(
+        saida_load_hover.platform_output.cursor_icon,
+        egui::CursorIcon::PointingHand,
+        "campo bloqueado não pode mostrar cursor de clique"
+    );
+    assert!(
+        textos_saida(&saida_load_hover)
+            .iter()
+            .any(|texto| texto.contains("Disponível quando a geração terminar")),
+        "hover no campo bloqueado deve explicar o motivo"
+    );
+    assert_eq!(
+        tela.ultimo_topo.busca,
+        Some(rect),
+        "estado de geração não pode mudar tamanho nem posição do campo"
+    );
+
+    tela.carregando = false;
+    let _ = executar_com_ponteiro(
+        &mut tela,
+        &ctx,
+        &mut tempo,
+        vec![Event::PointerMoved(rect.center())],
+    );
+    let saida_fim = executar_com_ponteiro(&mut tela, &ctx, &mut tempo, Vec::new());
+    assert_eq!(
+        cor_em(&saida_fim, ponto_fundo),
+        Some(fundo_hover),
+        "ao terminar a geração o campo volta ao normal"
+    );
+    assert_eq!(
+        saida_fim.platform_output.cursor_icon,
+        egui::CursorIcon::PointingHand
+    );
+    assert!(!textos_saida(&saida_fim)
+        .iter()
+        .any(|texto| texto.contains("Disponível quando a geração terminar")));
+    assert_eq!(tela.ultimo_topo.busca, Some(rect));
+}

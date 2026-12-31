@@ -1,13 +1,19 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
 use egui::{
     Align2, Color32, Context, CornerRadius, CursorIcon, Event, FontId, Id, Key, Painter,
     PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
 
+use crate::app::{contexto_busca_do_livro, total_paginas_do_livro, ContextoBuscaLivro};
 use crate::biblioteca::{
     buscar_rapido, filtrar_livros, FiltroBiblioteca, ResultadoBuscaRapida, ResumoLivro, StatusLivro,
 };
 use crate::estado::{EstadoLocal, UltimaLeitura};
 use crate::modelos::{FormatoLivro, Prioridade};
+use crate::paginas::pagina_do_conceito_disponivel;
 use crate::ui::chrome::{self, ConfigChrome};
 use crate::ui::componentes;
 use crate::ui::fixtures::{self, LivroBiblioteca, PrioridadesLivro, RetomarLeitura};
@@ -444,6 +450,8 @@ pub struct TelaBiblioteca {
     pub lateral_visivel: bool,
     pub ultimo_topo: chrome::RespostaTopo,
     area_principal: Rect,
+    raiz_busca: Option<PathBuf>,
+    contextos_busca: RefCell<(String, HashMap<String, ContextoBuscaLivro>)>,
 }
 
 impl std::fmt::Debug for TelaBiblioteca {
@@ -482,6 +490,8 @@ impl Clone for TelaBiblioteca {
             lateral_visivel: self.lateral_visivel,
             ultimo_topo: self.ultimo_topo.clone(),
             area_principal: self.area_principal,
+            raiz_busca: self.raiz_busca.clone(),
+            contextos_busca: RefCell::new(self.contextos_busca.borrow().clone()),
         }
     }
 }
@@ -523,6 +533,8 @@ impl TelaBiblioteca {
             lateral_visivel: true,
             ultimo_topo: chrome::RespostaTopo::default(),
             area_principal: area_principal_padrao(),
+            raiz_busca: None,
+            contextos_busca: RefCell::default(),
         }
     }
 
@@ -580,6 +592,15 @@ impl TelaBiblioteca {
             lateral_visivel: true,
             ultimo_topo: chrome::RespostaTopo::default(),
             area_principal: area_principal_padrao(),
+            raiz_busca: None,
+            contextos_busca: RefCell::default(),
+        }
+    }
+
+    pub fn definir_raiz_busca(&mut self, raiz: Option<PathBuf>) {
+        if self.raiz_busca != raiz {
+            self.raiz_busca = raiz;
+            *self.contextos_busca.get_mut() = Default::default();
         }
     }
 
@@ -649,9 +670,59 @@ impl TelaBiblioteca {
         if self.resumos.is_empty() || self.busca.trim().is_empty() {
             return Vec::new();
         }
-        buscar_rapido(&self.resumos, &self.busca)
+        let resultados = buscar_rapido(&self.resumos, &self.busca);
+        let Some(raiz) = self.raiz_busca.as_deref() else {
+            return resultados
+                .into_iter()
+                .filter(|resultado| matches!(resultado, ResultadoBuscaRapida::Conceito { .. }))
+                .collect();
+        };
+        // Cada busca nova relê os relatórios; repetir o quadro com o mesmo texto não lê nada.
+        let mut busca_em_cache = self.contextos_busca.borrow_mut();
+        let (termo, cache) = &mut *busca_em_cache;
+        if *termo != self.busca {
+            termo.clone_from(&self.busca);
+            cache.clear();
+        }
+        resultados
             .into_iter()
-            .filter(|resultado| matches!(resultado, ResultadoBuscaRapida::Conceito { .. }))
+            .filter_map(|resultado| match resultado {
+                ResultadoBuscaRapida::Conceito {
+                    slug_livro,
+                    titulo_livro,
+                    conceito,
+                    paginas,
+                    ..
+                } => {
+                    let resumo = self
+                        .resumos
+                        .iter()
+                        .find(|resumo| resumo.slug == slug_livro)?;
+                    let mapa = resumo.mapa.as_ref()?;
+                    let conceito_ref = mapa
+                        .conceitos
+                        .iter()
+                        .find(|item| item.conceito == conceito && item.paginas == paginas)?;
+                    let contexto = cache.entry(slug_livro.clone()).or_insert_with(|| {
+                        let total = total_paginas_do_livro(raiz, resumo);
+                        contexto_busca_do_livro(raiz, resumo, total)
+                    });
+                    let pagina = pagina_do_conceito_disponivel(
+                        conceito_ref,
+                        mapa.offset_pdf,
+                        &contexto.capitulos,
+                        &contexto.com_paginas,
+                    )?;
+                    Some(ResultadoBuscaRapida::Conceito {
+                        slug_livro,
+                        titulo_livro,
+                        conceito,
+                        paginas,
+                        pagina_pdf: Some(pagina),
+                    })
+                }
+                ResultadoBuscaRapida::Livro { .. } => None,
+            })
             .collect()
     }
 

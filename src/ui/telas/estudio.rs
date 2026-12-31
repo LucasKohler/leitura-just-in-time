@@ -1181,6 +1181,15 @@ impl TelaEstudio {
         self.scroll_pdf_geracao = proxima_geracao_scroll();
     }
 
+    pub fn termo_busca_ativo(&self) -> Option<&str> {
+        self.termo_busca_ativo.as_deref()
+    }
+
+    pub fn definir_termo_busca_ativo(&mut self, termo: Option<String>) {
+        self.termo_busca_ativo = termo;
+        self.render_cache = None;
+    }
+
     pub fn ir_para_pagina(&mut self, pagina: u32) {
         self.definir_pagina_manual(pagina as usize);
     }
@@ -1247,7 +1256,7 @@ impl TelaEstudio {
     }
 
     fn processar_entrada_pagina(&mut self, ctx: &Context) {
-        if !self.foco_pagina {
+        if !self.foco_pagina || crate::ui::busca::entrada_bloqueada(ctx) {
             return;
         }
         let eventos = ctx.input(|entrada| entrada.events.clone());
@@ -1297,9 +1306,9 @@ impl TelaEstudio {
     }
 
     fn processar_teclas_navegacao(&mut self, ctx: &Context) {
-        if self.seletor_livro_aberto
+        if crate::ui::busca::entrada_bloqueada(ctx)
+            || self.seletor_livro_aberto
             || self.foco_pagina
-            || self.busca_pdf_aberta
             || self.busca_pdf_focada
         {
             return;
@@ -1572,6 +1581,9 @@ impl TelaEstudio {
     }
 
     fn processar_entrada_busca_pdf(&mut self, ctx: &Context) {
+        if crate::ui::busca::entrada_bloqueada(ctx) {
+            return;
+        }
         if !self.busca_pdf_aberta || !self.busca_pdf_focada {
             return;
         }
@@ -1618,7 +1630,11 @@ impl TelaEstudio {
             Pendente::ZoomMenos => self.diminuir_zoom(),
             Pendente::ZoomMais => self.aumentar_zoom(),
             Pendente::MudarModo(modo) => {
+                let modo_anterior = self.preferencias.modo;
                 self.preferencias.modo = modo;
+                if modo != modo_anterior {
+                    self.busca_pdf_focada = false;
+                }
             }
             Pendente::AjustarLargura => self.ajustar_largura(),
             Pendente::AbrirBuscaPdf => self.abrir_busca_pdf(),

@@ -5,7 +5,9 @@ use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use leitura_just_in_time::biblioteca::{ResumoLivro, StatusLivro};
 use leitura_just_in_time::captura;
 use leitura_just_in_time::modelos::{FormatoLivro, MapaLivro};
+use leitura_just_in_time::paginas::PaginasDisponiveis;
 use leitura_just_in_time::parsers::mapa::parse_mapa;
+use leitura_just_in_time::parsers::relatorio::parse_relatorio;
 use leitura_just_in_time::ui::telas::mapa::{self, AcaoMapa, TelaMapa};
 use leitura_just_in_time::ui::tema;
 
@@ -909,5 +911,72 @@ fn captura_02_mapa_livro_1440x900_com_dados_da_fixture() {
     assert!(
         prioridade_referencia > 20,
         "pontos ⚪ deveriam aparecer na tabela"
+    );
+}
+
+#[test]
+fn conceito_usa_offset_do_capitulo_declarado_fora_da_faixa_impressa() {
+    let mapa_md = r#"# Mapa do livro — Teste
+
+**Como achar as páginas no PDF:** a página do PDF é a página impressa + 20.
+
+## 3. Classificação dos capítulos
+
+| Cap. | Título | Páginas | Classe | Arquivo |
+|---|---|---|---|---|
+| 1 | Fundamentos | 1–10 | 🔴 | 01-fundamentos.md |
+| 2 | Estilos | 17–36 | 🟡 | 02-estilos.md |
+
+## 5. Índice de conceitos
+
+| Conceito | Cap. | Páginas |
+|---|---|---|
+| Conceito fora da faixa | 2 | 39 |
+"#;
+    let mapa = parse_mapa(mapa_md);
+    assert_eq!(mapa.offset_pdf, Some(20));
+    assert_eq!(
+        mapa.conceitos[0].capitulos.as_slice(),
+        &["2".to_string()],
+        "coluna Cap. deve declarar o capítulo 2"
+    );
+
+    let relatorio_md = r#"# Cap. 2 — Estilos
+
+> 🟡 **Só relatório** · páginas 17–36 (PDF 41–60)
+
+## Ideia central
+
+Texto (p. 39).
+"#;
+    let relatorio = parse_relatorio(relatorio_md, Some(24));
+    let paginas_cap2 =
+        PaginasDisponiveis::calcular(Some(&relatorio), Some(&mapa), 2, 100, FormatoLivro::Pdf);
+    assert_eq!(paginas_cap2.offset_pdf(), Some(24));
+
+    let mut tela = TelaMapa::de_resumo(&resumo_com_mapa(
+        "teste",
+        "Livro Teste",
+        &["Autor"],
+        Some(mapa.clone()),
+    ));
+    tela.aplicar_paginas_por_capitulo(&[(2, paginas_cap2)], Some(&mapa));
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(1.0);
+    let _ = aquecer(&mut tela, &ctx);
+
+    assert_eq!(
+        tela.conceitos[0].destinos[0].pagina_pdf,
+        Some(63),
+        "capítulo declarado (offset +24) deve prevalecer sobre o mapa (+20)"
+    );
+    let geo = tela.geometria();
+    clicar(&mut tela, &ctx, geo.conceitos[0].center());
+    assert_eq!(
+        tela.ultima_acao,
+        Some(AcaoMapa::AbrirConceito {
+            conceito: "Conceito fora da faixa".to_string(),
+            pagina_pdf: Some(63),
+        })
     );
 }
